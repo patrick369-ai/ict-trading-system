@@ -1,0 +1,175 @@
+id: DEALING_RANGE
+name_cn: 交易区间
+name_en: Dealing Range
+aliases: [Dealing Range, Range]
+category: structure
+subcategory: price_zone
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m04.md
+    section: "m04 Dealing Range 定义"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 33 IPDA 20-day Range / 0.25-0.75 Heart of Price Delivery"
+  - file: docs/reading-reports/ict-5-entry-models.md
+    section: "OTE Model 中的 Dealing Range 回撤"
+  - file: docs_extraction/ict_core_framework.md
+    section: "Dealing Range 节"
+  - inventory_ref: "concepts_inventory.md › structure/patterns › DEALING_RANGE"
+
+# ========== 定义层 ==========
+definition:
+  short: "由 swing 高点和 swing 低点定义的价格区间;Premium/Discount 和 OTE 的计算基础。"
+  detailed: >
+    Dealing Range 是一段被"双向交易过"的价格区间,由两个关键 swing 点界定:
+    - 起点: swing high 或 swing low
+    - 终点: 对侧 swing low 或 swing high
+    在这个区间内,算法定义:
+    - Equilibrium (50% 中点) = 分界线
+    - Premium (50% 以上) = 做空区域
+    - Discount (50% 以下) = 做多区域
+    - OTE (62%-79%) = 高概率入场区域
+    - Heart of Price Delivery (0.25-0.75) = 核心交付区域 (Advanced Ch 33)
+
+    Dealing Range 可以存在于任何 TF: monthly / weekly / daily / intraday。
+
+# ========== 关键水平 ==========
+key_levels:
+  - name: range_high
+    cn: 区间高点
+    definition: "Swing High"
+  - name: range_low
+    cn: 区间低点
+    definition: "Swing Low"
+  - name: equilibrium
+    cn: 均衡点
+    definition: "(range_high + range_low) / 2 = 50%"
+    significance: "最重要的分界线;Premium/Discount 的划分依据"
+  - name: premium_edge
+    cn: 溢价边缘
+    definition: "高于 EQ 的区域 (50%-100%)"
+  - name: discount_edge
+    cn: 折扣边缘
+    definition: "低于 EQ 的区域 (0%-50%)"
+  - name: heart_inner_range_top
+    cn: 交付核心上沿
+    definition: "0.75 水平 (from range_low to range_high)"
+    source: "Advanced Ch 33"
+  - name: heart_inner_range_bottom
+    cn: 交付核心下沿
+    definition: "0.25 水平"
+  - name: ote_top
+    cn: OTE 上沿
+    definition: "79% 回撤"
+  - name: ote_bottom
+    cn: OTE 下沿
+    definition: "62% 回撤"
+  - name: ote_sweet_spot
+    cn: OTE 最佳点
+    definition: "70.5% 回撤"
+
+# ========== 形成条件 ==========
+formation_conditions:
+  required:
+    - "至少一对明确的 swing H 和 swing L"
+    - "两侧都有价格反应 (双向交易证据)"
+  preferred:
+    - "Swing 点被多次触及 (流动性池)"
+    - "Displacement 从 swing 反向启动 (MSS 候选)"
+
+# ========== 分级 (按时间框架) ==========
+timeframe_variants:
+  - id: monthly_dealing_range
+    cn: 月线 Dealing Range
+    tf: monthly
+    usage: "HTF Bias 基础"
+  - id: weekly_dealing_range
+    cn: 周线 Dealing Range
+    tf: weekly
+    usage: "Weekly Bias"
+  - id: ipda_20_day_range
+    cn: IPDA 20 日 Dealing Range
+    tf: daily
+    usage: "核心 DOL 框架 (Advanced Ch 33)"
+    ref: IPDA_LOOKBACK
+  - id: daily_dealing_range
+    cn: 日线 Dealing Range
+    tf: daily
+    usage: "Daily Bias"
+  - id: first_hour_dealing_range
+    cn: First Hour Dealing Range (FHDR)
+    tf: intraday
+    usage: "日内算法 dealing range (9:30-10:30 ET, 2026 Lec)"
+
+# ========== 状态机 ==========
+states:
+  - id: active
+    cn: 活跃
+    description: "两侧 swing 未被突破"
+  - id: premium_expansion
+    cn: 溢价扩张
+    description: "价格突破 range_high,new swing 形成"
+  - id: discount_expansion
+    cn: 折扣扩张
+    description: "价格突破 range_low,new swing 形成"
+  - id: rebalance
+    cn: 再平衡中
+    description: "价格回到区间内部,测试 EQ 或 OTE"
+
+# ========== 使用规则 ==========
+usage:
+  as_premium_discount_reference:
+    description: "PREMIUM_DISCOUNT 以 Dealing Range 为基础"
+    ref: PREMIUM_DISCOUNT
+  as_ote_base:
+    description: "OTE 以 Dealing Range 为 Fib 基准"
+    ref: OTE_ZONE
+  as_dol_framework:
+    description: "IPDA Dealing Range 定义 DOL 的候选空间"
+  for_heart_of_delivery:
+    description: "0.25-0.75 inner range 是交付核心区域 (关注这里的 PDA)"
+
+# ========== 关系 ==========
+related:
+  contains:
+    - PREMIUM_DISCOUNT        # Dealing Range 内的分区
+    - OTE_ZONE                # 在回撤中
+    - CE                      # 50% 中点
+  depends_on:
+    - OLD_HIGH_LOW            # tier2, deferred (Dealing Range 的 swing 点来自 Old H/L)
+  used_by:
+    - IPDA_LOOKBACK
+    - WEEKLY_BIAS_SOP
+    - DAILY_BIAS_SOP
+    - OTE_ENTRY_SOP
+    - ICT_2022_ENTRY_SOP
+    - UNICORN_ENTRY_SOP
+    - HTF_PDA_DETECTION_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: min_range_height_atr_multiple
+    type: float
+    default: 1.0
+    description: "Dealing Range 最小高度 (相对 ATR)"
+  - name: heart_inner_range
+    type: list
+    default: [0.25, 0.75]
+    description: "核心交付区域 (Advanced Ch 33 Heart of Price Delivery)"
+  - name: swing_lookback_bars
+    type: int
+    default: 100
+    description: "寻找 swing 点的回溯 K 线数"
+  - name: swing_min_bars_between
+    type: int
+    default: 5
+    description: "两个 swing 之间的最小 K 线间隔"
+
+# ========== 备注 ==========
+notes: |
+  - Dealing Range 不是 fixed 实体,是动态计算的区间
+  - IPDA 20-Day Range 是 Dealing Range 的一种,作为 DOL 核心框架
+  - Heart of Price Delivery (0.25-0.75) 是 Advanced Ch 33 的独特观察
+  - FHDR (9:30-10:30 ET) 是日内版 Dealing Range,参见 MACRO_WINDOW 变体 (tier2)
+  - 本 entity 是计算基础,Premium/Discount/OTE/CE 都依赖它
+
+version: "1.0"

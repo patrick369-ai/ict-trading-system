@@ -1,0 +1,144 @@
+id: KEY_LEVEL_MARKING_SOP
+name_cn: 关键水平标注
+name_en: Key Level Marking
+version: "1.0"
+type: marking
+executor: code_primary
+source_refs:
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 2 Step 2.3 关键水平 + Part 3 Step 3.3"
+  - file: docs/reading-reports/pd-arrays-explained.md
+    section: "§22 Old H/L + §23 NWOG/NDOG"
+  - inventory_ref: "sops_inventory.md › analysis › KEY_LEVEL_MARKING_SOP"
+
+trigger:
+  mode: scheduled
+  events:
+    - frequency: weekly
+      time: "Mon 04:30"
+      label: "每周一全量"
+    - frequency: daily
+      time: "00:20"
+      label: "每日盘前"
+    - event: KEY_LEVEL_CROSSED
+      label: "事件驱动: 价格突破 key level"
+  timezone: "America/New_York"
+
+depends_on_concepts:
+  - HTF_KEY_LEVELS
+  - NWOG
+  - NDOG
+  - BSL
+  - SSL
+  - EQUAL_HIGHS_LOWS
+  - OLD_HIGH_LOW               # tier2, deferred (MVP 由 HTF_KEY_LEVELS + BSL/SSL 覆盖)
+
+depends_on_sops:
+  - IPDA_LOOKBACK_SOP
+
+inputs:
+  required:
+    - name: weekly_candles_10w
+      type: "list[Candle]"
+    - name: daily_candles_30d
+      type: "list[Candle]"
+    - name: h1_candles_5d
+      type: "list[Candle]"
+    - name: symbol
+      type: str
+
+detection_sequence:
+  - step: 1
+    name: "标注 PMH/PML/PWH/PWL/PDH/PDL"
+    logic: |
+      - PMH/PML: 上一完整月的 high/low
+      - PWH/PWL: 上一完整周的 high/low (Friday close)
+      - PDH/PDL: 上一完整日的 high/low (16:00 RTH close)
+
+  - step: 2
+    name: "标注 NWOG"
+    logic: |
+      - 最近 5 个 NWOG (4 历史 + 当周)
+      - 每个 NWOG: high/low/CE + age_weeks
+
+  - step: 3
+    name: "标注 NDOG"
+    logic: |
+      - 最近 5 个 NDOG
+      - 每个: high/low/CE + age_days
+
+  - step: 4
+    name: "标注 EQH / EQL"
+    logic: |
+      扫描最近 N 根 K 线找 EQH/EQL 簇:
+      - 相近高低点在 equal_threshold_ticks 内
+      - smooth 侧作为 DOL 候选
+
+  - step: 5
+    name: "标注 Session H/L"
+    logic: |
+      - Asia H/L (19:00-00:00)
+      - London H/L (02:00-05:00)
+      - NY H/L (07:00-16:00)
+
+  - step: 6
+    name: "BSL / SSL 池生成"
+    logic: |
+      - BSL = Old Highs 的并集
+      - SSL = Old Lows 的并集
+      - 标 tier (major/medium/minor)
+
+  - step: 7
+    name: "Midnight Open / 830 Open / 930 Open"
+    logic: |
+      - NMO = 今日 00:00 的 open
+      - 8:30 AM Open = 今日 08:30 的 open
+      - 9:30 AM Open = 今日 09:30 的 open (Index RTH)
+
+output_schema:
+  type: KeyLevelList
+  fields:
+    - name: htf_levels
+      type: "list[Level]"
+      description: "含 PMH/PML/PWH/PWL/PDH/PDL"
+    - name: gaps
+      type: "list[Gap]"
+      description: "含 NWOG/NDOG"
+    - name: equal_highs_lows
+      type: "list[EqualLevelCluster]"
+    - name: session_extremes
+      type: "list[Level]"
+    - name: bsl_pool
+      type: "list[Level]"
+    - name: ssl_pool
+      type: "list[Level]"
+    - name: opens
+      type: dict
+      description: "含 nmo / 830_open / 930_open"
+
+cache:
+  backend: redis
+  key: "key_levels:{symbol}:{date}"
+  ttl_seconds: 86400
+
+performance:
+  max_execution_time_ms: 1000
+
+parameters:
+  - name: eq_threshold_ticks
+    type: int
+    default: 3
+  - name: min_level_age_bars
+    type: int
+    default: 10
+  - name: nwog_retain_count
+    type: int
+    default: 5
+  - name: ndog_retain_count
+    type: int
+    default: 5
+
+notes: |
+  - 纯代码实现
+  - 所有 level 带 state (active / swept / broken / mitigated) — 由 LIQUIDITY_SWEEP_DETECTION_SOP 更新
+  - 输出供 TradingView draw_shape 标注 (Patrick Playbook §4.2 色彩规范)

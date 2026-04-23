@@ -1,0 +1,112 @@
+id: DXY_FILTER_SOP
+name_cn: DXY 过滤分析
+name_en: DXY Filter Analysis
+version: "1.0"
+type: filter_analysis
+executor: code_primary
+source_refs:
+  - file: docs_extraction/ict_execution_rules.md
+    section: "DXY 过滤规则"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 3 Step 3.4 DXY/SMT 过滤"
+  - inventory_ref: "sops_inventory.md › analysis › DXY_FILTER_SOP"
+
+trigger:
+  mode: scheduled
+  events:
+    - frequency: daily
+      time: "06:30"
+    - event: DAILY_BIAS_REQUESTED
+  timezone: "America/New_York"
+
+depends_on_concepts:
+  - DXY_EXTERNAL_REFERENCE
+  - ORDER_BLOCK
+  - HTF_PDA_DETECTION_SOP
+
+inputs:
+  required:
+    - name: dxy_daily_candles_30d
+      type: "list[Candle]"
+      source: external_data
+      symbol: "TVC:DXY or DXY"
+    - name: target_instrument
+      type: "enum[MNQ, MES, MYM, MGC, SIL, MCL, etc]"
+    - name: intended_bias_for_target
+      type: "enum[bullish, bearish, neutral]"
+
+detection_sequence:
+  - step: 1
+    name: "DXY Daily 订单流方向"
+    logic: |
+      基于最近 N 根 daily K 线:
+      - HH + HL = DXY bullish
+      - LH + LL = DXY bearish
+      - 混合 = neutral
+
+  - step: 2
+    name: "DXY 是否在 Daily OB 处被拒绝"
+    logic: |
+      - 识别 DXY 当前是否触及 Daily OB
+      - 被 rejected (wick + body close 回原侧) → signal for target
+
+  - step: 3
+    name: "DXY vs Target 相关性判定"
+    logic: |
+      - Index (MNQ/MES/MYM) vs DXY: 负相关 (medium)
+      - Metals (MGC/SI) vs DXY: 负相关 (strong)
+      - Energy (MCL) vs DXY: 负相关 (medium)
+      - 参照 DXY_EXTERNAL_REFERENCE.correlation_with_target_assets
+
+  - step: 4
+    name: "Filter 结果计算"
+    logic: |
+      - DXY 方向 × 目标预期 bias:
+        - 负相关 + 冲突 (DXY ↑ & target bullish) → low probability
+        - 负相关 + 一致 (DXY ↓ & target bullish) → high probability confirmation
+        - neutral DXY → neutral filter
+
+output_schema:
+  type: DXYFilterResult
+  fields:
+    - name: dxy_direction
+      type: "enum[bullish, bearish, neutral]"
+    - name: dxy_rejected_daily_ob
+      type: bool
+    - name: target_instrument
+      type: str
+    - name: filter_verdict
+      type: "enum[supports, conflicts, neutral]"
+      required: true
+    - name: confidence_adjustment
+      type: float
+      description: "对 target bias 的 confidence 调整 (-0.3 到 +0.2)"
+    - name: narrative
+      type: string
+      language: zh
+
+cache:
+  backend: redis
+  key: "dxy_filter:{target_instrument}:{date}"
+  ttl_seconds: 86400
+
+performance:
+  max_execution_time_seconds: 10
+
+parameters:
+  - name: dxy_symbol
+    type: str
+    default: "DXY"
+  - name: filter_strength_threshold
+    type: float
+    default: 0.3
+    description: "冲突时 confidence 下调比例"
+  - name: require_for_metals
+    type: bool
+    default: true
+    description: "交易金属时强制 DXY 分析"
+
+notes: |
+  - Index: DXY filter 作辅助;Metals: 必须检查;Energy: 辅助
+  - Target 是期货 (不是外汇),DXY 仅作 filter
+  - 冲突 E-02 裁决: DXY 纳入作为 meta/external_reference

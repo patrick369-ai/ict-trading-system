@@ -1,0 +1,159 @@
+id: MMBM
+name_cn: 做市商买入模型
+name_en: Market Maker Buy Model
+aliases: [MMBM, Market Maker Buy Model]
+category: structure
+subcategory: market_model
+complexity: composite
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 29 MMXM (MMBM 是 MMXM 的 Buy 版本)"
+  - file: docs/reading-reports/bias-to-execution.md
+    section: "p14 Friday 转向 MMBM"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 6 MMXM 框架"
+  - inventory_ref: "concepts_inventory.md › structure/market_model › MMBM"
+
+# ========== 定义层 ==========
+definition:
+  short: "MMXM 的 Bullish 版本;4 阶段 curve 从 Sell-side 到 Buy-side 完成 bullish 交付。"
+  detailed: >
+    Market Maker Buy Model (MMBM) 是 MMXM 父模型在 bullish 方向上的具体实例。
+    对称镜像: 所有 Sell-Side Curve 的诱空 + Accumulation → SMR 从 bearish 翻 bullish →
+    Buy-Side Curve 的 Distribution → 价格回到 Original Consolidation 上方。
+
+    典型场景:
+    - Friday TGIF 在 bearish 周末段发生 SMR → 切入 MMBM (bias-to-execution p14)
+    - Monday 的 premium redistribution 过后,准备 MMBM 在下一阶段
+    - HTF discount PDA (OB/FVG) 处的 SMR 启动 MMBM
+
+# ========== 4 阶段 Curve (Bullish 版本) ==========
+four_phase_curve_bullish:
+  - phase: 1
+    name: Original_Consolidation
+    cn: 原始盘整
+    description: "价格在区间内横盘;下方 SSL 被工程化 (Equal Lows 形成)"
+    typical_duration: "varies by TF"
+
+  - phase: 2
+    name: Sell_Side_Curve_Engineering
+    cn: 卖方曲线 (诱空工程)
+    description: "价格阶梯式下推,诱导散户做空;在 low 累积流动性 (sell stops)"
+    appearance: "像 bearish trend"
+    purpose: "让散户以为要大跌"
+    final_event: "触及 HTF discount PD Array (bullish OB / BISI / etc)"
+
+  - phase: 3
+    name: SMR_Bullish_Turn
+    cn: SMR 看涨反转
+    description: "HTF PDA 处 final SSL sweep + MSS → 程序从卖翻买"
+    key_signals:
+      - "Final sweep of Sell-Side liquidity"
+      - "MSS (Bullish Market Structure Shift)"
+      - "CISD 确认"
+    resulting_ob: "Bullish OB 在反转点形成"
+
+  - phase: 4
+    name: Buy_Side_Distribution
+    cn: 买方分配段
+    description: "价格回到 Original Consolidation 甚至突破;算法收割 Phase 1+2 的 BSL"
+    substages:
+      - id: STAGE_1_RE_ACCUMULATION
+        description: "第一次 re-accumulation,部分 BSL 被收割"
+      - id: STAGE_2_RE_ACCUMULATION
+        description: "第二次 re-accumulation (Second Stage Re-accumulation)"
+        critical_gate: "第一腿必须达到 SMR-to-BSL 50%"
+        ref: SECOND_STAGE_DISTRIBUTION        # tier2, deferred
+    expected_target: "HTF Buyside Liquidity (BSL,Old Highs)"
+
+# ========== 关键水平 ==========
+key_levels:
+  - name: original_consolidation_range
+    cn: 原始盘整区
+    definition: "Phase 1 的 high/low"
+  - name: engineered_ssl
+    cn: 工程化 SSL
+    definition: "Phase 2 产生的 Equal Lows / 下方止损簇"
+  - name: smr_low
+    cn: SMR 低点
+    definition: "Phase 3 的最终 sweep 低点"
+  - name: phase_4_target
+    cn: Phase 4 目标
+    definition: "Phase 2 中残留的 BSL / HTF Buyside"
+
+# ========== 状态机 ==========
+states:
+  - id: consolidation_active
+    cn: 盘整中
+    description: "Phase 1 进行中"
+  - id: engineering_liquidity
+    cn: 工程化中
+    description: "Phase 2 阶梯下推"
+  - id: smr_forming
+    cn: SMR 形成中
+    description: "Phase 3 前置: HTF PDA 接近 + 流动性扫荡"
+  - id: smr_confirmed
+    cn: SMR 已确认
+    description: "MSS + CISD 完成"
+  - id: buy_side_distributing
+    cn: 买方分配中
+    description: "Phase 4 进行中"
+  - id: completed
+    cn: 已完成
+    description: "到达 Phase 4 目标,MMBM 完成一轮"
+  - id: failed
+    cn: 已失败
+    description: "SMR 后未能延续 bullish,无法进入 Phase 4"
+
+# ========== 使用规则 ==========
+usage:
+  for_swing_trading:
+    description: "Weekly/Daily MMBM 是主要 swing 机会"
+  for_intraday:
+    description: "1H/15m MMBM 作为日内方向框架"
+  entry_during_phase_4:
+    description: "Phase 4 是最肥段;Stage-2 Re-accumulation 是 ICT 最爱的单一模型"
+  invalidation:
+    description: "Phase 3 SMR 后未进入 bullish distribution → MMBM failed"
+
+# ========== 关系 ==========
+related:
+  parent:
+    - MMXM                      # 父概念
+  siblings:
+    - MMSM                      # 镜像对称
+  composed_of:
+    - SMR
+    - MSS
+    - ORDER_BLOCK
+    - FVG
+    - LIQUIDITY_SWEEP
+    - HTF_KEY_LEVELS
+  used_by:
+    - MMXM_PHASE_TRACKING_SOP
+    - WEEKLY_BIAS_SOP
+    - DAILY_BIAS_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: smr_requires_htf_discount_pda
+    type: bool
+    default: true
+    description: "SMR 是否必须在 HTF discount PDA 处"
+  - name: max_phase_2_bars
+    type: int
+    default: 30
+    description: "Phase 2 (Sell-Side Curve) 持续的最大 K 线数"
+  - name: phase_4_stage_2_50pct_rule
+    type: bool
+    default: true
+    description: "Phase 4 Stage-2 要求第一腿达到 50% (参见 SECOND_STAGE_DISTRIBUTION)"
+
+# ========== 备注 ==========
+notes: |
+  - MMBM 独立建档 (合并规则 4.5);与 MMSM 对称但各自保留 4 阶段的具体描述
+  - Phase 4 Stage-2 Re-accumulation 是"ICT 最爱的单一模型" (Advanced Ch 17)
+  - Friday TGIF 后的 MMBM 切换是 bias-to-execution p14 的典型案例
+  - MMBM 的 SMR 在 HTF discount PDA 处发生,不在 premium
+
+version: "1.0"

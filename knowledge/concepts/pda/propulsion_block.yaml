@@ -1,0 +1,198 @@
+id: PROPULSION_BLOCK
+name_cn: 推进块
+name_en: Propulsion Block
+aliases: [PB, Propulsion Block, Propulsion]
+category: pda
+subcategory: order_block_family
+complexity: composite
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 13 Propulsion Block (含 50% body 硬失效线)"
+  - file: docs/reading-reports/pd-arrays-explained.md
+    section: "§6 Propulsion Block"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m04.md
+    section: "m04_08 Propulsion Block 原版"
+  - file: docs_extraction/ict_pd_arrays.md
+    section: "#6 Propulsion Block (明文 50% body)"
+  - inventory_ref: "concepts_inventory.md › pda/order_block_family › PROPULSION_BLOCK"
+
+# ========== 定义层 ==========
+definition:
+  short: "回踩到已存在的 aligned OB 的反向蜡烛;执行工具,非分析工具。"
+  detailed: >
+    Propulsion Block (PB) 是一种特殊的 continuation 结构:
+    - 一根反向蜡烛回踩到 pre-existing aligned OB 内
+    - 立即充当动态 S/R,推动价格快速到下一个 DOL
+    - 需要 5 条硬性条件同时满足 (ALL must be true)
+
+    核心特征 (Advanced Ch 13):
+    - Bullish 语境下 PB = down-close candle (反色)
+    - Bearish 语境下 PB = up-close candle (反色)
+    - Mean Threshold (body 50%) 是硬失效线
+
+    **冲突 #002 裁决**:
+    - PB Mean Threshold = **50% of candle body** (不含影线)
+    - Playbook 三处 80% 为 v1 笔记错误
+    - 本项目采用 50% body (Drevax 原文 + ict_pd_arrays 权威)
+
+    关键哲学:
+    - "Do not create bias — they execute it" (不创造方向,只执行)
+    - "Execution tool, not analysis tool"
+
+# ========== 5 条硬性条件 (ALL must be true) ==========
+formation_conditions_strict:
+  all_must_be_true:
+    - id: market_on_correct_side
+      description: "Market is already on the correct side of the curve"
+      detail: "Bullish PB = buy-side of range;Bearish PB = sell-side of range"
+
+    - id: valid_ob_exists
+      description: "A valid Order Block already exists"
+      detail: "PB 必须基于 pre-existing OB,不能凭空成立"
+      ref: ORDER_BLOCK
+
+    - id: htf_narrative_supports_continuation
+      description: "Higher-timeframe narrative supports continuation"
+      detail: "HTF bias 必须与 PB 方向一致"
+
+    - id: pb_does_not_create_bias
+      description: "Propulsion Blocks do NOT create bias — they execute it"
+      detail: "PB 是执行工具,不是分析工具"
+
+    - id: mt_50pct_body_hard_invalidation
+      description: "Mean Threshold = 50% of candle BODY"
+      detail: "**冲突 #002 裁决**: 50% body,不含影线;价格穿过 MT → PB 无效"
+      critical: true
+
+# ========== 结构规则 ==========
+structural_rules:
+  candle_color_rule:
+    - "Bullish 语境下 PB = down-close candle (反色)"
+    - "Bearish 语境下 PB = up-close candle (反色)"
+  candle_position:
+    - "PB candle 必须 trades back into prior OB"
+  key_behavior:
+    - "If price lingers → it's NOT a propulsion block (价格停留 = 无效)"
+
+# ========== Mean Threshold 详细 ==========
+mean_threshold_detail:
+  computation:
+    formula: "MT = (candle.open + candle.close) / 2"
+    formula_note: "**实体 50%,不含影线**"
+    reference: "参见 MEAN_THRESHOLD 的 PROPULSION_BLOCK 分支"
+  as_hard_invalidation:
+    rule: "If price violates MT, the trade idea is probably wrong (ICT 原话)"
+    action: "立即退出"
+  conflict_resolution: "冲突 #002 采 50% body,不采 Playbook v1 的 80%"
+
+# ========== 价格行为特征 ==========
+price_behavior:
+  when_valid:
+    - "Demonstrate responsiveness (反应性)"
+    - "Sudden and violent displacement (突然猛烈位移)"
+    - "Minimal hesitation (最小犹豫)"
+    - "No slow drift drawdown (无缓慢下沉回撤)"
+  when_invalid:
+    - "Price lingers (停留) → 不是 PB"
+    - "Price violates MT (50% body) → 作废"
+
+# ========== 变体 ==========
+variants:
+  - id: BULLISH_PB
+    name_cn: 看涨推进块
+    direction: bullish
+    candle_color: down_close
+    context: "buy-side of range + bullish narrative"
+  - id: BEARISH_PB
+    name_cn: 看跌推进块
+    direction: bearish
+    candle_color: up_close
+    context: "sell-side of range + bearish narrative"
+
+# ========== 状态机 ==========
+states:
+  - id: candidate
+    cn: 候选
+    description: "反色蜡烛回到 OB 内,候选 PB"
+  - id: validated
+    cn: 已验证
+    description: "5 条硬性条件全部满足"
+  - id: activated
+    cn: 已激活
+    description: "价格从 PB 立即反向 displacement"
+  - id: invalidated
+    cn: 已失效
+    description: "价格穿过 MT 或 price lingers (50% body 硬失效线)"
+
+# ========== 使用规则 ==========
+usage:
+  tactical_role:
+    - "Precision continuation entries (精确延续入场)"
+    - "Ultra-tight risk management (超紧止损)"
+    - "Adding to positions / scaling (加仓)"
+    - "Confirmation of strong order flow"
+    - "Short-term execution aligned with HTF draw"
+  entry:
+    description: "在 PB 的 high(bullish) 或 low(bearish) 附近入场"
+    note: "反应必须 immediate and violent;lingering 即无效"
+  stop_loss:
+    rule: "SL 放在 PB MT 外侧 (body 50%) + buffer_ticks"
+    critical: "MT 被穿 = PB 作废,立即退出"
+  take_profit:
+    rule: "下一个 DOL (对向 liquidity)"
+  not_for:
+    - "Creating directional bias (PB 不创造方向)"
+    - "Counter-trend entries (不做反向)"
+
+# ========== 关系 ==========
+related:
+  depends_on:
+    - ORDER_BLOCK               # PB 必须基于 pre-existing OB
+    - DISPLACEMENT              # PB 反应需要 immediate displacement
+    - MEAN_THRESHOLD            # MT 作为硬失效线
+  siblings_in_ob_family:
+    - BREAKER_BLOCK
+    - MITIGATION_BLOCK          # tier2, deferred
+  used_by:
+    - HTF_PDA_DETECTION_SOP
+    - TRADE_MANAGEMENT_SOP      # 作为 scaling / re-entry 工具
+
+# ========== 参数化 ==========
+parameters:
+  - name: mean_threshold
+    type: float
+    default: 0.5
+    description: "MT = body 50% (冲突 #002 硬裁决,不可改为 0.8)"
+    locked: true
+  - name: mt_body_only
+    type: bool
+    default: true
+    description: "MT 是否只计 body (true,不含影线)"
+    locked: true
+  - name: require_pre_existing_ob
+    type: bool
+    default: true
+    description: "是否要求 pre-existing OB (硬性要求)"
+  - name: max_lingering_bars
+    type: int
+    default: 3
+    description: "price lingers 超过 N 根 K 线 → 判定无效"
+  - name: entry_offset_ticks
+    type: int
+    default: 1
+    description: "入场偏移 (极紧,因 PB 是执行工具)"
+  - name: sl_buffer_ticks
+    type: int
+    default: 1
+    description: "SL 超出 MT 的 buffer (极紧)"
+
+# ========== 备注 ==========
+notes: |
+  - **冲突 #002 裁决 (已锁定)**: Mean Threshold = 50% body (不是 80%,不含影线)
+  - Playbook 三处写 80% 为 v1 笔记错误,本项目采纳 50% body (Drevax Ch 13 + ict_pd_arrays.md #6)
+  - PB 是"执行工具,不是分析工具" — 不要在无 HTF bias 时用 PB 入场
+  - "Do not create bias — they execute it" 是 PB 的核心铁律
+  - "If price lingers → NOT a PB" 是关键实战判据 (反应必须 immediate)
+  - PB 与普通 OB 区别: PB 要求反色 candle + immediate reaction;OB 可以是同色或反色结构
+
+version: "1.0"

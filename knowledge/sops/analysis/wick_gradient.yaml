@@ -1,0 +1,99 @@
+id: WICK_GRADIENT_SOP
+name_cn: 灯芯梯度标注
+name_en: Wick Gradient Levels Marking
+version: "1.0"
+type: marking
+executor: code_primary
+source_refs:
+  - file: docs/reading-reports/bias-to-execution.md
+    section: "p8-10 Wick Gradient 作为每日可更新坐标系"
+  - inventory_ref: "sops_inventory.md › analysis › WICK_GRADIENT_SOP"
+
+trigger:
+  mode: scheduled
+  frequency: daily
+  time: "16:30"
+  timezone: "America/New_York"
+  description: "每日 RTH 收盘后 30 分钟内计算前日 wick gradient"
+
+depends_on_concepts:
+  - CE   # Wick Gradient 的核心工具:wick 的 CE (50% 中点) 即 wick_ce = (body_end + wick_extreme) / 2
+
+inputs:
+  required:
+    - name: daily_candles_prev
+      type: Candle
+      source: data_pipeline
+      description: "前一日日线"
+    - name: h1_candles_prev_day
+      type: "list[Candle]"
+      description: "前一日所有 H1 candles (用于识别显著 wick)"
+    - name: symbol
+      type: str
+
+detection_sequence:
+  - step: 1
+    name: "识别前日显著 wick"
+    logic: |
+      - 上影线 > min_wick_atr_multiple × ATR(14) → premium wick
+      - 下影线 > min_wick_atr_multiple × ATR(14) → discount wick
+      - 从 H1 scan 所有显著 wick 点
+
+  - step: 2
+    name: "计算 Wick CE"
+    logic: |
+      每个显著 wick:
+      - wick_start = body_end (open 或 close 中更靠外的)
+      - wick_end = extreme (high 或 low)
+      - wick_ce = (wick_start + wick_end) / 2
+
+  - step: 3
+    name: "标注 Premium Wick Gradient"
+    logic: |
+      所有 premium wick 的 CE 汇总成当日 premium gradient 网格
+      - 用作次日的 premium 敏感度参照
+
+  - step: 4
+    name: "标注 Discount Wick Gradient"
+    logic: |
+      同上,discount 一侧
+
+  - step: 5
+    name: "持久化"
+    logic: |
+      保存 wick gradient 到 Redis (供次日使用)
+
+output_schema:
+  type: WickGradientState
+  fields:
+    - name: premium_wick_levels
+      type: "list[Level]"
+      description: "每个含 wick_start / wick_end / wick_ce"
+    - name: discount_wick_levels
+      type: "list[Level]"
+    - name: source_day
+      type: date
+
+cache:
+  backend: redis
+  key: "wick_gradient:{symbol}:{date}"
+  ttl_seconds: 86400
+
+performance:
+  max_execution_time_ms: 500
+
+parameters:
+  - name: min_wick_atr_multiple
+    type: float
+    default: 0.5
+    description: "wick 长度 >= N × ATR 才视为显著"
+  - name: atr_lookback_bars
+    type: int
+    default: 14
+
+notes: |
+  - **本 SOP 无独立 WICK_GRADIENT concept 文件,SOP 自身即定义** (wick detection + wick CE 计算 + premium/discount 网格全部编码在本 SOP 的 detection_sequence)
+  - Wick CE = (body_end + wick_extreme) / 2,是 CE 概念的具体应用
+  - Wick Gradient 是 Drevax Bias-to-Execution 的独特坐标系
+  - 每日更新,作为下一日执行参照
+  - 下游消费: DAILY_BIAS_SOP / SESSION_BIAS_SOP / Entry SOPs 参照 wick levels 作 S/R

@@ -1,0 +1,165 @@
+id: MONTHLY_BIAS_SOP
+name_cn: 每月偏见分析
+name_en: Monthly Bias Analysis
+version: "1.0"
+type: bias_analysis
+executor: hybrid
+source_refs:
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 0 MMXM 5 级表 (Monthly PD → Daily MMXM)"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m11-m12.md
+    section: "m12 四层 Bias 八步链 (Monthly 层)"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m05a.md
+    section: "m05a IPDA 40/60 day range + Quarterly Shift"
+  - inventory_ref: "sops_inventory.md › bias › MONTHLY_BIAS_SOP"
+
+# ========== 触发 ==========
+trigger:
+  mode: scheduled
+  frequency: monthly
+  time: "每月第一个交易日 05:00"
+  timezone: "America/New_York"
+
+# ========== 依赖 ==========
+depends_on_concepts:
+  - IPDA_LOOKBACK              # 40/60 day 是 Monthly Bias 的基础
+  - HTF_KEY_LEVELS             # PMH/PML 主要水平
+  - MMXM                        # Monthly PD → Daily MMXM 对应
+  - DRAW_ON_LIQUIDITY
+  - INTERMARKET_ANALYSIS        # 宏观四大类 lead-lag
+  - POWER_OF_3                  # Monthly PO3
+
+depends_on_sops:
+  - IPDA_LOOKBACK_SOP
+  - KEY_LEVEL_MARKING_SOP
+
+# ========== 输入 ==========
+inputs:
+  required:
+    - name: monthly_candles_12m
+      type: "list[Candle]"
+      source: data_pipeline
+      description: "最近 12 个月的月线 K 线"
+    - name: weekly_candles_26w
+      type: "list[Candle]"
+      source: data_pipeline
+    - name: ipda_60_day_state
+      type: IPDAState
+      source: computed
+      description: "IPDA 60-day range 当前状态"
+    - name: pmh_pml_list
+      type: "list[Level]"
+      source: computed
+    - name: intermarket_snapshot
+      type: IntermarketState
+      source: external_data
+      description: "Bonds / Currencies / Commodities 当前相对强度"
+  optional:
+    - name: economic_calendar_month
+      type: "list[NewsEvent]"
+      source: economic_calendar
+
+# ========== 决策步骤 ==========
+decision_steps:
+  - step: 1
+    name: "识别 Monthly Dealing Range"
+    logic: |
+      - 从 60-day IPDA range 推导当前 Monthly Dealing Range
+      - 标 Monthly swing H / L / EQ / 0.25 / 0.75
+    output_field: monthly_range
+
+  - step: 2
+    name: "Monthly PD Array 识别"
+    logic: |
+      - 扫描最近 12 个月的 Monthly OB / FVG / Breaker
+      - 标注仍 active 的 Monthly PDA
+      - 价格相对这些 PDA 的位置
+    output_field: active_monthly_pdas
+
+  - step: 3
+    name: "Quarterly Shift 检查"
+    logic: |
+      - 检查是否已过 3-4 个月的 shift 周期
+      - 若是 → 标记 "Quarterly Shift 可能发生,关注重置信号"
+    output_field: quarterly_shift_status
+
+  - step: 4
+    name: "Intermarket 确认"
+    logic: |
+      - Bonds / Currencies / Commodities / Stocks 四大类 lead-lag 状态
+      - Money Seeks Yield / Cracking Correlation 检查
+      - 输出 intermarket 宏观方向
+    output_field: intermarket_bias
+    executor_hint: llm  # 需 LLM 整合叙事
+
+  - step: 5
+    name: "综合 Monthly Bias"
+    logic: |
+      - 综合 Monthly PDA 位置 + Intermarket + Quarterly Shift
+      - 输出 bullish / bearish / neutral + confidence
+    output_field: monthly_bias
+    executor_hint: llm
+
+# ========== 输出 ==========
+output_schema:
+  type: MonthlyBiasOutput
+  fields:
+    - name: direction
+      type: "enum[bullish, bearish, neutral]"
+      required: true
+    - name: confidence
+      type: float
+      range: [0.0, 1.0]
+      required: true
+    - name: monthly_range
+      type: Range
+      required: true
+    - name: primary_monthly_dol
+      type: float
+      description: "主要 Monthly DOL 目标价"
+      required: true
+    - name: active_monthly_pdas
+      type: "list[PDA]"
+    - name: quarterly_shift_flag
+      type: bool
+      description: "是否接近或已发生 Quarterly Shift"
+    - name: intermarket_alignment
+      type: "enum[aligned, divergent, mixed]"
+    - name: narrative
+      type: string
+      max_length: 500
+      language: zh
+      required: true
+
+# ========== 失效条件 ==========
+invalidation:
+  - condition: "价格实体收盘突破 Monthly Range 对侧 (月线层级 MSS)"
+    action: "标记 bias 失效,立即重跑"
+  - condition: "Quarterly Shift 触发 (3-4 月周期 + 反向 signal)"
+    action: "降低当前 bias 置信度,重启分析"
+  - condition: "重大宏观事件 (战争 / 黑天鹅 / 政策)"
+    action: "暂停基于此 bias 的所有入场,人工确认"
+
+# ========== 缓存 ==========
+cache:
+  backend: redis
+  key: "bias:monthly:{year}:{month}"
+  ttl_seconds: 2592000  # 30 天
+
+# ========== 性能 ==========
+performance:
+  max_execution_time_seconds: 120
+  retry_on_failure: 2
+  fallback: "使用前月 monthly_bias + 告警"
+
+# ========== 下游消费 ==========
+downstream_consumers:
+  - WEEKLY_BIAS_SOP             # Weekly Bias 以 Monthly Bias 为输入
+
+# ========== 备注 ==========
+notes: |
+  - executor = hybrid: step 1-3 由代码计算,step 4-5 由 LLM 叙事化
+  - Monthly Bias 的输出是 Weekly Bias 的直接输入 (bias 链上游)
+  - Quarterly Shift 检查是 Monthly Bias 独特要点 (m05a 3-4 月周期)
+  - Intermarket 叙事是 LLM 主导,代码只准备数据
+  - 当 Quarterly Shift 触发,Monthly Bias 可能从 bullish 切 bearish (或反之)

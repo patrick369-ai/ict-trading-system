@@ -1,0 +1,142 @@
+id: NDOG
+name_cn: 新日开盘缺口
+name_en: New Day Opening Gap
+aliases: [NDOG, New Day Opening Gap, Daily Gap]
+category: time
+subcategory: gap_based_pda
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/pd-arrays-explained.md
+    section: "§23 NDOG"
+  - file: docs/reading-reports/mentorship-2024-lec-1-15.md
+    section: "Lec 3 NDOG 生命周期 5 天"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 1 #13 NDOG"
+  - file: docs/reading-reports/bias-to-execution.md
+    section: "p13 Thursday Execution (NDOG 使用)"
+  - inventory_ref: "concepts_inventory.md › time/gap_family › NDOG"
+
+# ========== 定义层 ==========
+definition:
+  short: "5:00 PM 收盘价与 6:00 PM 开盘价之间的价格缺口;日级流动性磁铁。"
+  detailed: >
+    NDOG 是每日的"跨日缺口" (对应日内期货交易的 CME session 边界):
+    - 起点: 17:00 ET close
+    - 终点: 18:00 ET open
+
+    生命周期: 约 5 天 (mentorship-2024-lec-1-15 Lec 3)。
+    NDOG 是算法的"日级磁铁",价格倾向于回补或使用 NDOG 边界作 S/R。
+
+    冲突 #009 裁决: NDOG 锚点采用标准 17:00-18:00 ET
+    (mentorship-2024 Lec 3 的 16:59 疑为笔误,Drevax pd-arrays 与 ICT 原版采 17:00)。
+
+# ========== 关键水平 ==========
+key_levels:
+  - name: gap_high
+    cn: 缺口高点
+    definition: "max(close_17, open_18)"
+  - name: gap_low
+    cn: 缺口低点
+    definition: "min(close_17, open_18)"
+  - name: ce
+    cn: 缺口中点
+    definition: "(gap_high + gap_low) / 2"
+    significance: "高概率反应位 (参见 CE)"
+
+# ========== 识别规则 ==========
+identification:
+  anchor_times:
+    rth_close: "17:00 ET (5:00 PM,标准;冲突 #009 裁决)"
+    eth_open: "18:00 ET (6:00 PM)"
+  direction:
+    - gap_up: "open_18 > close_17"
+    - gap_down: "open_18 < close_17"
+  retention_rule: "保留最近 5 天的 NDOG"
+
+# ========== 状态机 ==========
+states:
+  - id: active
+    cn: 活跃
+    description: "NDOG 形成,尚未被触及"
+  - id: partially_tested
+    cn: 部分测试
+    description: "价格进入 gap 但未完全填充"
+  - id: fully_filled
+    cn: 完全填充
+    description: "价格穿过 gap 的对侧"
+  - id: inverted
+    cn: 反转
+    description: "被 body close 穿过,角色翻转"
+  - id: expired
+    cn: 过期
+    description: "生命周期 5 天已过"
+
+# ========== NDOG 四分位规则 ==========
+quartile_rule:
+  description: "NDOG 四分位判断规则 (ict_liquidity_structure.md [NEW])"
+  rule: "若价格只触及 NDOG 的 0.25 就反弹 → 不会到 CE 也不会填补"
+  application: "快速判断 NDOG 是否会被完整回补;作为日内 bias 辅助"
+
+# ========== 使用规则 ==========
+usage:
+  as_dol_target:
+    description: "价格倾向回补 NDOG,作 IRL 候选"
+  as_directional_bias:
+    description: "价格在 NDOG 上方 → 倾向下交易入 gap;下方反之"
+  as_support_resistance:
+    description: "已填充的 NDOG 可作 S/R"
+  in_bias_to_exec_thursday:
+    description: "bias-to-execution p13: NDOG 作为前段 PD + 持续 sellside"
+  in_1st_presentation_model:
+    description: "1st Presentation Model 允许 NDOG 作为 1st Presented FVG 的替代 entry"
+
+# ========== 关系 ==========
+related:
+  siblings:
+    - NWOG                      # 周级版本
+    - ORG                        # tier2, deferred (日内版本)
+  depends_on:
+    - CE                        # NDOG 的中点用 CE 公式
+  used_by:
+    - DAILY_BIAS_SOP
+    - KEY_LEVEL_MARKING_SOP
+    - HTF_PDA_DETECTION_SOP
+    - DRAW_ON_LIQUIDITY
+    - 1ST_PRESENTATION_SOP      # 可作为 1st Presented FVG 的替代
+
+# ========== 参数化 ==========
+parameters:
+  - name: rth_close_hour_et
+    type: str
+    default: "17:00"
+    description: "RTH close 时间 (标准,冲突 #009 裁决)"
+  - name: eth_open_hour_et
+    type: str
+    default: "18:00"
+    description: "ETH open 时间"
+  - name: lifespan_days
+    type: int
+    default: 5
+    description: "NDOG 生命周期 (Lec 3 权威)"
+  - name: retain_recent_count
+    type: int
+    default: 5
+    description: "保留最近 N 个 NDOG"
+  - name: min_gap_size_ticks
+    type: int
+    default: 2
+    description: "最小缺口大小"
+  - name: quartile_25_reversal_ticks
+    type: int
+    default: 2
+    description: "判定 NDOG 0.25 反弹不填补的容差"
+
+# ========== 备注 ==========
+notes: |
+  - 生命周期 5 天是 2024 Lec 3 权威声明
+  - 冲突 #009 裁决: 采用标准 17:00-18:00 ET;16:59 版本 (2024 Lec 3 原文) 疑为笔误
+  - NDOG 四分位规则 (0.25 反弹不填补) 是 ict_liquidity_structure.md [NEW] 的独特观察
+  - NDOG 与 NWOG 独立建档 (合并规则 4.5): 结构相似但时间锚点和生命周期不同
+  - ETH (Electronic Trading Hours) 的 18:00 开盘对应 Globex 重开
+
+version: "1.0"

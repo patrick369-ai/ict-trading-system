@@ -1,0 +1,14 @@
+schedule:
+  # cron 表达式格式: "minute hour day month dow"  (5 字段标准 cron)
+  # 所有时间基于 system.yaml 的 timezone (America/New_York)
+  daily_bias:       "0 0 * * *"           # 每日 00:00 ET
+  session_bias:
+    - "0 2 * * *"                         # London 前
+    - "0 7 * * *"                         # NY AM 前
+    - "0 13 * * *"                        # NY PM 前
+  orderflow:        "*/15 * * * *"        # 每 15 分钟
+  ny_flatten:       "55 15 * * 1-5"       # 工作日 NY 15:55
+  daily_review:     "0 16 * * *"
+  weekly_review:    "0 17 * * 5"
+  health_check:     "* * * * *"
+  cost_report:      "0 0 1 * *"

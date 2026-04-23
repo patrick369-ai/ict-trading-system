@@ -1,0 +1,160 @@
+id: SMT_DIVERGENCE
+name_cn: 聪明钱背离
+name_en: Smart Money Technique Divergence
+aliases: [SMT, SMT Divergence, Smart Money Tool, Smart Money Technique]
+category: meta
+subcategory: narrative_tool
+complexity: composite
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 9 SMT Explained"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m02-m03.md
+    section: "m02, m03 SMT 正式定义 + 三轨"
+  - file: docs/reading-reports/bias-to-execution.md
+    section: "p11 Wednesday SMT w/ ES (NQ vs ES divergence)"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m11-m12.md
+    section: "m11_04 Rates SMT (Bond divergence)"
+  - inventory_ref: "concepts_inventory.md › meta/narrative_tool › SMT_DIVERGENCE (父) + 三轨 variants"
+
+# ========== 定义层 ==========
+definition:
+  short: "相关市场的对称破裂;观察工具,不是入场信号。"
+  detailed: >
+    SMT (Smart Money Technique) Divergence 是相关市场之间应有的对称性被破坏的现象:
+    - 正相关市场: 一方 HH,相关方也应 HH;破裂 = SMT
+    - 反相关市场: 一方 HH,相关方应 LL;破裂 = SMT
+
+    核心铁律 (Advanced Ch 9):
+    - "SMT is an **observation, not confirmation**"
+    - "SMT 不是 Trade Signal"
+    - "Until price delivers CISD: SMT is information, not permission to enter"
+    - "If you trade SMT alone, you are guessing"
+
+    SMT 必须与以下对齐:
+    - HTF Orderflow
+    - Liquidity objectives
+    - Time of day (session macros)
+
+    否则 "SMT against HTF orderflow 通常是: Manipulation / Consolidation noise / Trap"。
+
+    按合并规则 4.4: FX / Rates / Index 三轨合并到同一 YAML 的 variants。
+
+# ========== 三轨 variants ==========
+variants:
+  - id: SMT_FX_TRACK
+    name_cn: 外汇轨 SMT
+    related_markets: ["DXY", "EUR/USD", "GBP/USD", "Major FX pairs"]
+    correlation_rules:
+      - "DXY 与大多数 FX pairs 负相关"
+      - "EUR/USD 和 GBP/USD 正相关"
+    typical_signal: "DXY HH 而 EUR/USD 未 LL → EUR 相对强势 (bullish SMT for EUR)"
+    use_context: "外汇交易;本项目用作 filter (DXY_EXTERNAL_REFERENCE)"
+    source: "m03_03 SMT 正式定义 + Advanced Ch 9"
+
+  - id: SMT_RATES_TRACK
+    name_cn: 利率轨 SMT (Bond SMT)
+    related_markets: ["ZB (30Y)", "ZN (10Y)", "ZF (5Y)"]
+    aka: [Interest Rate Triads, Bond SMT]
+    correlation_rules:
+      - "三个期限 T-Note 应同步"
+      - "Money Seeks Yield (m05a Cracking Correlation)"
+    typical_signal: "ZN HH 而 ZB 未 HH → 收益率曲线变化;macro bias 调整"
+    use_context: "HTF bias 宏观确认;influences risk-on/risk-off"
+    source: "m11_04 + m05a Cracking Correlation"
+    note: "冲突 E-04 裁决: Interest Rate Triads 独立 tier2,本 variant 只做通用 SMT 概念承载"
+
+  - id: SMT_INDEX_TRACK
+    name_cn: 股指轨 SMT
+    related_markets: ["NQ", "ES", "YM", "RTY"]
+    correlation_rules:
+      - "所有 US 股指应同步 (正相关)"
+      - "NQ / ES / YM 三元是最常用组合"
+    typical_signal: "NQ HH 而 ES 未 HH → NQ 相对弱势但 ES 未确认同向 → divergence"
+    use_context: "**本项目主要使用**;MNQ/MES/MYM 直接对应;做 Index 时段 filter"
+    source: "bias-to-execution p11 + mentorship-2022-notes Ep 12 + Advanced Ch 9"
+    project_priority: primary
+
+# ========== SMT 不是什么 (严格限定) ==========
+smt_does_not_mean:
+  - "Guaranteed move (保证方向)"
+  - "Direction without confirmation (无需确认就给方向)"
+  - "Entry without structure (无需结构就入场)"
+  - "Immediate reversal (立即反转)"
+
+smt_does_mean:
+  - "某种东西正在被 accumulated 或 distributed"
+  - "如果与 liquidity objectives 对齐 → 则是确认"
+  - "必须配合 CISD 后才给入场权限"
+
+# ========== 语境前提 (SMT Only Works in Context) ==========
+context_requirements:
+  required:
+    - "HTF Orderflow 方向明确"
+    - "Liquidity objectives 已识别 (DOL 清晰)"
+    - "Time of day 在 session macros 内"
+  failure_modes:
+    - "SMT against HTF orderflow → likely manipulation / consolidation noise / trap"
+    - "SMT alone without CISD → not actionable"
+
+# ========== 使用规则 ==========
+usage:
+  as_observation_not_signal:
+    description: "SMT 是观察线索,不是触发信号"
+  as_entry_permission_via_cisd:
+    description: "CISD 后 SMT 方向一致 → 才给入场权限"
+  as_htf_bias_confirmation:
+    description: "与 HTF orderflow 对齐的 SMT → 提升 bias 置信度"
+  in_a_plus_checklist:
+    description: "SMT 作为 confluence,A+ Checklist 的补充而非核心要素"
+  as_filter:
+    description: "SMT 反向 = 降低交易置信度"
+
+# ========== 关系 ==========
+related:
+  depends_on:
+    - CISD                      # SMT 必须 CISD 后才给入场权限
+    - DRAW_ON_LIQUIDITY         # 必须与 DOL 对齐
+    - HTF_KEY_LEVELS            # HTF 位置
+  references:
+    - DXY_EXTERNAL_REFERENCE    # FX 轨的主要参考
+    - INTERMARKET_ANALYSIS      # 三轨都属于 Intermarket 的子集
+  used_by:
+    - SMT_DIVERGENCE_SOP
+    - DAILY_BIAS_SOP
+    - SESSION_BIAS_SOP
+    - DXY_FILTER_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: min_correlation_coefficient
+    type: float
+    default: 0.7
+    description: "两市场被视为相关所需的最小相关系数 (历史窗口内)"
+  - name: divergence_lookback_bars
+    type: int
+    default: 20
+    description: "SMT 检测的回溯 K 线数"
+  - name: require_cisd_for_entry
+    type: bool
+    default: true
+    description: "SMT 触发是否必须等 CISD 才允许入场"
+  - name: primary_track_for_index
+    type: str
+    default: "SMT_INDEX_TRACK"
+    description: "项目主要使用的 SMT 轨 (Index)"
+  - name: smt_strictness
+    type: str
+    default: "observation_only"
+    allowed: ["observation_only", "confluence_booster", "entry_signal"]
+    description: "SMT 的严格度;默认 observation_only (非入场信号)"
+
+# ========== 备注 ==========
+notes: |
+  - 合并规则 4.4: FX / Rates / Index 三轨合并到同一 YAML
+  - **SMT is NOT a trade signal** (Advanced Ch 9 硬铁律)
+  - 项目主要使用 SMT_INDEX_TRACK (NQ vs ES) 作日内 confluence
+  - SMT_RATES_TRACK 的完整 Interest Rate Triads 建档 tier2 (冲突 E-04)
+  - 量化判据 (冲突 #024 类): ICT 语料无量化;项目自构 correlation coefficient 阈值
+  - "SMT is observation" 的正确姿势: 不因 SMT 单独入场,但因 SMT 反向而不入场或降仓
+
+version: "1.0"

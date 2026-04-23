@@ -1,0 +1,112 @@
+# ICT Trading System — Agent Instructions
+
+## Project Overview
+
+基于 ICT(Inner Circle Trader)方法论的全自动期货交易系统。
+由 Patrick 独立开发,目标是构建一个可长期跑 paper trading / prop firm demo / live 的完整系统。
+
+## MANDATORY: Read Before Any Work
+
+**每次新对话开始时,你必须先读以下文档,否则不能开始干活**:
+
+1. `docs/IMPLEMENTATION_PLAN.md` — 项目 baseline,所有工作依据
+2. `docs/L2_TO_L3_METHODOLOGY.md` — 代码翻译方法论(实现 detector 必读)
+3. `knowledge/README.md` — 知识库说明
+4. `knowledge/GLOSSARY.md` — 术语表
+5. `knowledge/conflicts.md` — 冲突裁决记录(锁定参数 / 歧义处理)
+6. `docs/ADR/` 下的所有文件(架构决策记录,如存在)
+
+**读完后给用户一份"上下文确认"摘要,列出:**
+- 当前项目处于哪个阶段
+- 本次对话预期完成什么
+- 有没有发现需要对齐的新问题
+
+## Working Principles
+
+### 不能做的事
+- 擅自修改 `docs/IMPLEMENTATION_PLAN.md` 或 `docs/L2_TO_L3_METHODOLOGY.md`(必须先与 Patrick 讨论、升版本号、在文档末尾"版本历史"追加记录)
+- 跳过 L2_TO_L3_METHODOLOGY 的 7 步流程实现 detector
+- 在没跑 `/plan-eng-review` 前开始写 detector 代码
+- 写代码时不遵循 `docs/CODING_STANDARDS.md`
+- 把 API key / 密码 commit 进 Git
+- 修改 YAML 中标记 `locked: true` 的参数(冲突裁决锁定项)
+
+### 必须做的事
+- 每次会话开始前读上面 6 份文档
+- 每个 detector 实现前跑 gstack `/plan-eng-review`
+- 每个 detector 完成后跑 gstack `/review`
+- 所有配置从 `config/*.yaml` 读,不硬编码
+- 所有跨模块数据结构用 Pydantic v2
+- 所有 public 函数带完整类型标注
+- 偏离 baseline 时先和用户确认
+
+## Project Structure
+
+见 `docs/IMPLEMENTATION_PLAN.md` Part 3。顶层概览:
+
+```
+ict-trading-system/
+├── config/         YAML 配置(9 份)
+├── knowledge/      L1/L2 知识库(concepts + sops + events + GLOSSARY + conflicts)
+├── src/ict_trader/ 主代码(按模块分目录)
+├── tests/          unit + integration + fixtures
+├── tools/          开发工具(可视化、smoke test 等)
+├── docs/           IMPLEMENTATION_PLAN / METHODOLOGY / CODING_STANDARDS / ADR
+├── data/           运行时数据(gitignore)
+└── scripts/        运维脚本(setup_local.sh 等)
+```
+
+## Current Phase
+
+**Phase 0 — 环境与基础设施**(进行中)
+
+下一阶段:Phase 1 — 数据管道(Broker Adapter + OHLCV 聚合)
+
+15 个阶段完整规划见 `docs/IMPLEMENTATION_PLAN.md` Part 4。
+
+## Key Configuration Files
+
+- `config/system.yaml` — 系统总配置(时区 / run_mode / logging / redis / storage / health)
+- `config/llm.yaml` — LLM provider(Anthropic 主 / Gemini 兜底 / model tier 路由 / prompt caching)
+- `config/broker.yaml` — broker adapter(TV Paper → Tradovate)
+- `config/risk_params.yaml` — 风控(每笔 / 日亏 / 次数 / 并发 / 连亏冷静期)
+- `config/trading_mode.yaml` — 分析/执行解耦模式
+- `config/instruments.yaml` — 股指组 + 金属组定义 + micro/standard 切换
+- `config/ranker.yaml` — 跨信号 Ranker 权重(纯代码,不用 LLM)
+- `config/notification.yaml` — 飞书机器人 + 紧急程度路由
+- `config/schedule.yaml` — cron 式定时任务
+- `.env` — 敏感信息(不进 Git)
+
+## gstack Integration
+
+本项目正式纳入 gstack 工作流。关键技能:
+
+| 时机 | 技能 | 用途 |
+|---|---|---|
+| 实现前 | `/plan-eng-review` | 架构 review,强制显性化 |
+| 实现后 | `/review` | 代码质量审查 |
+| 诊断怪异 | `/investigate` | 根因分析 |
+| 资金相关 | `/cso` | 安全审计,必做 |
+| 危险操作 | `/careful` / `/guard` | 防手滑护栏 |
+| 周复盘 | `/retro` | 节奏管理 |
+
+## How to Report Back
+
+每完成一个子任务:
+1. 简要汇报做了什么
+2. 列出 DoD 完成情况(checkbox 形式)
+3. 发现的问题(如有)
+4. 下一步建议
+
+不要一次吞掉多个阶段,每阶段完成必须等用户确认才推进。
+
+## Quick Reference
+
+- 术语不懂:查 `knowledge/GLOSSARY.md`
+- 概念不懂:查 `knowledge/concepts/<category>/<concept>.yaml`
+- SOP 不懂:查 `knowledge/sops/<category>/<sop>.yaml`
+- 冲突裁决:查 `knowledge/conflicts.md`
+- 架构问题:看 `docs/IMPLEMENTATION_PLAN.md` Part 2
+- 目录问题:看 `docs/IMPLEMENTATION_PLAN.md` Part 3
+- 测试策略:看 `docs/IMPLEMENTATION_PLAN.md` Part 8
+- 翻译方法论:看 `docs/L2_TO_L3_METHODOLOGY.md`

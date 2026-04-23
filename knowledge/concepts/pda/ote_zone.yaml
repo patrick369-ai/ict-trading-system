@@ -1,0 +1,183 @@
+id: OTE_ZONE
+name_cn: 最优交易入场区域
+name_en: Optimal Trade Entry Zone
+aliases: [OTE, Optimal Trade Entry, OTE Zone]
+category: pda
+subcategory: retracement_zone
+complexity: composite
+source_refs:
+  - file: docs/reading-reports/ict-5-entry-models.md
+    section: "Model 4: ICT Optimal Trade Entry (OTE) Model (p20-24)"
+  - file: docs/reading-reports/ict-charter-models-sections/cpm-part1.md
+    section: "cpm_01-03 OTE 62/70.5/79 权威百分比"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m01.md
+    section: "m01 Elements to Trade Setup (OTE 部分)"
+  - file: docs_extraction/ict_entry_models.md
+    section: "Model 4 OTE"
+  - inventory_ref: "concepts_inventory.md › pda/retracement_zone › OTE_ZONE"
+
+# ========== 定义层 ==========
+definition:
+  short: "回撤到 62%-79% Fibonacci 区间的入场区域;结合 FVG/OB 确定精确入场点。"
+  detailed: >
+    OTE 的真正含义 (5EM p21 反俗解):
+    - 错误理解: "OTE = 62%-79% Fib 回撤 → 入场"
+    - 正确理解: "OTE = 在流动性被扫荡 + Displacement + 回撤到低效区后入场"
+    - Fibonacci 只是测量工具,不是价格反应的原因
+
+    核心公式 (5EM p22 六步):
+    1. Identify Draw on Liquidity
+    2. Watch for Displacement (shift)
+    3. Wait for Retracement (into OTE zone)
+    4. Use FVG or OB in the range for entry
+    5. Enter with narrative
+    6. Target next liquidity
+
+    冲突 #024 裁决: 采用 ICT 原版权威百分比 62 / 70.5 / 79 三档 (cpm_01-03)。
+
+# ========== 关键 Fib 水平 ==========
+key_fib_levels:
+  - name: swing_extreme
+    fib: 1.0
+    cn: Swing 极值
+    role: "Swing High (做空) 或 Swing Low (做多)"
+    usage: "SL 参考边界外"
+  - name: ote_end
+    fib: 0.79
+    cn: OTE 终点
+    role: "回撤 79%,入场区域外边界"
+  - name: ote_sweet_spot
+    fib: 0.705
+    cn: OTE 最佳点
+    role: "最佳入场点 (cpm_01 权威)"
+    significance: "交易者优先选择此水平"
+  - name: ote_start
+    fib: 0.62
+    cn: OTE 起点
+    role: "回撤 62%,入场区域内边界"
+  - name: equilibrium
+    fib: 0.5
+    cn: Equilibrium
+    role: "Premium/Discount 分界线;非 OTE 区但常作 TP 参考"
+
+# ========== 与 Premium/Discount 的关系 ==========
+zone_mapping:
+  bullish_ote:
+    location: "Discount 区域内 (OTE 低端)"
+    fib_range: [0.62, 0.79]
+    direction: long
+    note: "从 swing low (1.0) 向 swing high (0.0) 计 Fib,OTE = 62%-79% 回撤"
+  bearish_ote:
+    location: "Premium 区域内 (OTE 高端)"
+    fib_range: [0.62, 0.79]
+    direction: short
+    note: "从 swing high (1.0) 向 swing low (0.0) 计 Fib"
+
+# ========== 形成条件 ==========
+formation_conditions:
+  required:
+    - "存在明确的 Dealing Range (swing H + swing L)"
+    - "流动性已被扫 (对侧 BSL 或 SSL)"
+    - "Displacement / MSS 已出现 (方向确认)"
+    - "价格回撤到 62%-79% 区间"
+  preferred:
+    - "OTE 区内叠加 FVG / OB (confluence)"
+    - "OTE 位于 HTF bias 方向"
+    - "时间在 Killzone 或 Macro 内"
+
+# ========== 状态机 ==========
+states:
+  - id: setup_pending
+    cn: Setup 等待
+    description: "liquidity swept + displacement 已成立,等待回撤"
+  - id: retracing
+    cn: 回撤中
+    description: "价格回撤进入 OTE 区间"
+  - id: entry_window
+    cn: 入场窗
+    description: "价格在 OTE 内,可执行入场"
+  - id: validated
+    cn: 已验证
+    description: "价格从 OTE 反应并延续新方向"
+  - id: invalidated
+    cn: 已失效
+    description: "价格穿越 swing 极值 (1.0 被破),OTE 作废"
+
+state_transitions:
+  - from: setup_pending
+    to: retracing
+    condition: "价格开始回撤"
+  - from: retracing
+    to: entry_window
+    condition: "价格进入 [0.62, 0.79] 区间"
+  - from: entry_window
+    to: validated
+    condition: "价格从 OTE 反应 + 新 displacement"
+  - from: entry_window
+    to: invalidated
+    condition: "价格穿越 swing extreme (1.0)"
+
+# ========== 使用规则 ==========
+usage:
+  as_entry_zone:
+    description: "在 OTE 内找 FVG / OB / Breaker 作精确入场点"
+    preferred_pda_in_zone:
+      - FVG
+      - ORDER_BLOCK
+      - BREAKER_BLOCK
+      - INVERSION_FVG
+  as_confluence:
+    description: "OTE + HTF PDA 叠合 = 高概率"
+  tp_rules:
+    description: "目标 next liquidity (BSL/SSL/opposing DOL)"
+  sl_rules:
+    description: "SL 放在 1.0 Swing 极值外 + buffer_ticks"
+
+# ========== 关系 ==========
+related:
+  depends_on:
+    - DEALING_RANGE           # OTE 基于 Dealing Range 的 swing
+    - DISPLACEMENT            # OTE 要求前置 Displacement
+    - LIQUIDITY_SWEEP         # 流动性先被扫
+    - PREMIUM_DISCOUNT        # OTE 位于 Discount (多) 或 Premium (空)
+  composes_with:
+    - FVG                     # OTE 内的 FVG 作精确入场
+    - ORDER_BLOCK             # OTE 内的 OB 作精确入场
+  used_by:
+    - OTE_ENTRY_SOP
+    - ICT_2022_ENTRY_SOP      # 2022 Model 的 FVG 入场常与 OTE 叠合
+    - UNICORN_ENTRY_SOP
+    - CPM_01_PDH_PDL_SCALP_SOP # tier2, deferred (Charter Model #1,MVP 由 OTE_ENTRY_SOP 涵盖)
+
+# ========== 参数化 ==========
+parameters:
+  - name: ote_bounds
+    type: list
+    default: [0.62, 0.79]
+    description: "OTE 区间的 Fib 边界 (冲突 #024 裁决: 62%/79%)"
+  - name: ote_sweet_spot
+    type: float
+    default: 0.705
+    description: "OTE 最佳入场点 (cpm_01 权威)"
+  - name: invalidation_beyond
+    type: float
+    default: 1.0
+    description: "价格穿越 1.0 (swing 极值) OTE 作废"
+  - name: entry_offset_ticks
+    type: int
+    default: 5
+    description: "入场偏移 (cpm_01: 62% + 5 pips)"
+  - name: sl_buffer_beyond_extreme_ticks
+    type: int
+    default: 5
+    description: "SL 放在 swing 极值外的 buffer"
+
+# ========== 备注 ==========
+notes: |
+  - 冲突 #024 裁决: OTE 权威百分比 62 / 70.5 / 79 (cpm + 5EM 共识)
+  - Drevax Ch 21 + Ch 30 用 1st Presented FVG 取代 OTE,是另一种 Entry Model (Drevax 偏好,不取代 OTE 本身的定义)
+  - ICT 2016 原版 Mentorship 自己在不同堂课给不同百分比 (70.5/79, 62-79, 62/70.5) — cpm 系列给出标准化 62/70.5/79
+  - OTE 是 Entry Model 的组件 (entry zone),不是完整 Entry Model
+  - OTE_ENTRY_SOP 才是完整 Entry Model SOP
+
+version: "1.0"

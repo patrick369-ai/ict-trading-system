@@ -1,0 +1,147 @@
+id: DXY_EXTERNAL_REFERENCE
+name_cn: DXY 外部数据引用
+name_en: DXY External Reference
+aliases: [DXY, US Dollar Index, Dollar Index]
+category: meta
+subcategory: external_reference
+complexity: atomic
+source_refs:
+  - file: docs_extraction/ict_execution_rules.md
+    section: "DXY 过滤规则节"
+  - file: docs/reading-reports/bias-to-execution.md
+    section: "Daily Bias DXY filter"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 3 Step 3.4 DXY / SMT 过滤"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m02-m03.md
+    section: "m03 Intermarket 宏观链条 DXY"
+  - inventory_ref: "concepts_inventory.md › meta/external_reference › DXY_EXTERNAL_REFERENCE (冲突 E-02 裁决纳入)"
+
+# ========== 定义层 ==========
+definition:
+  short: "美元指数 (DXY);作为股指和商品交易的 filter,不是 ICT 原生概念但 ICT 体系常引用。"
+  detailed: >
+    DXY (US Dollar Index) 是对美元相对其他主要货币的综合强度指数,
+    由 EUR (57.6%) / JPY (13.6%) / GBP (11.9%) / CAD (9.1%) / SEK (4.2%) / CHF (3.6%) 组成。
+
+    在 ICT 体系中,DXY 不是独立的交易对象,而是作为 **外部参考数据** 用于:
+    - 股指偏好判断 (DXY bullish → 股指承压)
+    - 商品偏好判断 (DXY bullish → 贵金属/原油承压)
+    - SMT divergence (DXY vs 单独货币对)
+    - HTF bias confluence
+
+    **冲突 E-02 裁决**: 纳入项目作为 meta/external_reference;
+    不是 ICT 原生概念,但 ICT 语料中常引用,有其工程化价值。
+
+    **范围说明**: 本项目标的为 Index / Metals / Energy 期货,不直接交易 DXY 或 FX,
+    DXY 仅作为 filter 使用。
+
+# ========== DXY 与目标资产的相关性 ==========
+correlation_with_target_assets:
+  - target: ES_NQ_YM (股指期货)
+    correlation: negative
+    strength: "中等 (受基本面影响较大)"
+    rule: "DXY 看涨 → 股指承压 → 谨慎做多"
+  - target: GC_SI (贵金属)
+    correlation: negative
+    strength: "强"
+    rule: "DXY 看涨 → 贵金属承压 → 谨慎做多金"
+  - target: CL (原油)
+    correlation: negative
+    strength: "中等"
+    rule: "DXY 看涨 → 原油承压 (油以美元计价)"
+  - target: EUR_USD (反向)
+    correlation: negative
+    strength: "强 (权重 57.6%)"
+
+# ========== 使用规则 (作为 Filter) ==========
+usage_as_filter:
+  confirmation_mode:
+    description: "DXY 方向与交易偏见一致 → 增加置信度"
+    example: "计划做多 ES + DXY 看跌 → 高置信"
+  conflict_mode:
+    description: "DXY 方向与交易偏见矛盾 → 降低置信度或不交易"
+    example: "计划做多 ES + DXY 看涨 → 低概率 setup → 不交易"
+  rejection_signal:
+    description: "DXY 拒绝 Daily OB → ES 可能走高 (反向指示)"
+  smt_divergence:
+    description: "DXY vs 交易品种的 SMT divergence → 强烈反转信号"
+    ref: SMT_DIVERGENCE
+
+# ========== 标的适配 ==========
+instrument_applicability:
+  - instrument: MNQ/NQ
+    applies: true
+    dxy_filter_weight: medium
+  - instrument: MES/ES
+    applies: true
+    dxy_filter_weight: medium
+  - instrument: MYM/YM
+    applies: true
+    dxy_filter_weight: medium
+  - instrument: MGC/GC
+    applies: true
+    dxy_filter_weight: high      # 贵金属与美元强负相关
+  - instrument: SIL/SI
+    applies: true
+    dxy_filter_weight: high
+  - instrument: MCL/CL
+    applies: true
+    dxy_filter_weight: medium
+
+# ========== 分析流程 ==========
+analysis_workflow:
+  - step: 1
+    action: "切换图表到 DXY"
+    tool: "chart_set_symbol → DXY"
+  - step: 2
+    action: "分析 DXY Daily 订单流方向"
+  - step: 3
+    action: "检查 DXY 是否在 Daily OB 处被拒绝"
+  - step: 4
+    action: "检查 SMT Divergence (DXY vs 交易品种)"
+  - step: 5
+    action: "综合给出 DXY filter 结果 (支持 / 冲突 / 中性)"
+
+# ========== 关系 ==========
+related:
+  used_for_filter_of:
+    - "Index Futures (MNQ/MES/MYM)"
+    - "Metals Futures (MGC/SIL)"
+    - "Energy Futures (MCL)"
+  works_with:
+    - SMT_DIVERGENCE            # DXY 是 SMT_FX_TRACK 的核心
+    - INTERMARKET_ANALYSIS      # DXY 是 Currencies 类的代表
+    - HTF_PDA_DETECTION_SOP     # DXY 本身也有 PD Array
+  used_by:
+    - DXY_FILTER_SOP
+    - DAILY_BIAS_SOP
+    - SMT_DIVERGENCE_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: data_symbol
+    type: str
+    default: "DXY"
+    description: "TradingView symbol (DXY 或 TVC:DXY 等)"
+  - name: analysis_timeframe
+    type: str
+    default: "D"
+    description: "DXY 分析默认日线"
+  - name: filter_strength_threshold
+    type: float
+    default: 0.3
+    description: "DXY 冲突时降低 confidence 的比例 (降低 30%)"
+  - name: require_dxy_analysis_for_metals
+    type: bool
+    default: true
+    description: "交易金属时是否强制要求 DXY 分析"
+
+# ========== 备注 ==========
+notes: |
+  - 冲突 E-02 裁决: DXY 作为 meta/external_reference 纳入项目 (不是 ICT 原生概念)
+  - 项目标的是期货 (Index/Metals/Energy),不交易 DXY 本身;DXY 仅用于 filter
+  - DXY bullish / bearish 与目标资产方向呈负相关 (强度不同)
+  - DXY + Daily OB + SMT divergence 三要素是 Daily Bias 分析的关键 filter
+  - DXY 的数据来源: TradingView symbol 'DXY' / 'TVC:DXY' / ICE 'DX' 期货
+
+version: "1.0"

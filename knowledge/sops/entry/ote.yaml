@@ -1,0 +1,170 @@
+id: OTE_ENTRY_SOP
+name_cn: OTE 入场模型
+name_en: Optimal Trade Entry Model
+version: "1.0"
+type: entry_model
+executor: code_primary
+source_refs:
+  - file: docs/reading-reports/ict-5-entry-models.md
+    section: "Model 4: ICT OTE Model (p20-24)"
+  - file: docs/reading-reports/ict-charter-models-sections/cpm-part1.md
+    section: "cpm_01-03 OTE 62/70.5/79 权威"
+  - inventory_ref: "sops_inventory.md › entry › OTE_ENTRY_SOP"
+
+trigger:
+  mode: event
+  events:
+    - MSS_EVENT
+    - NEW_LTF_CANDLE_CLOSED
+  timeframes: ["1m", "5m", "15m"]
+
+preconditions:
+  all_must_be_true:
+    - "当前时间在 Killzone 内"
+    - "daily_bias.confidence >= 0.6"
+    - "存在明确 Dealing Range"
+    - "不在新闻 blackout 窗口"
+    - "今日未达 daily loss limit"
+
+depends_on_concepts:
+  - OTE_ZONE
+  - DEALING_RANGE
+  - LIQUIDITY_SWEEP
+  - DISPLACEMENT
+  - MSS
+  - FVG
+  - ORDER_BLOCK
+  - PREMIUM_DISCOUNT
+
+depends_on_sops:
+  - DAILY_BIAS_SOP
+  - LIQUIDITY_SWEEP_DETECTION_SOP
+  - MSS_DETECTION_SOP
+  - RISK_GATE_SOP
+
+inputs:
+  required:
+    - name: market_state
+      type: MarketState
+    - name: daily_bias
+      type: DailyBiasOutput
+    - name: current_dealing_range
+      type: Range
+      description: "swing H 和 swing L 定义"
+    - name: recent_mss_event
+      type: MSSEvent
+    - name: active_fvgs_in_range
+      type: "list[FVG]"
+    - name: active_obs_in_range
+      type: "list[OrderBlock]"
+
+detection_sequence:
+  note: "严格 6 步 (5EM p22)"
+
+  - step: 1
+    name: "Identify Draw on Liquidity"
+    logic: "daily_bias.primary_dol 必须清晰"
+    on_fail: return_no_signal
+
+  - step: 2
+    name: "Watch for Displacement (shift)"
+    logic: "最近 recent_mss_event 有 valid displacement"
+    on_fail: return_no_signal
+
+  - step: 3
+    name: "Wait for Retracement into OTE zone"
+    logic: |
+      计算 Fib from swing:
+      - 做多: 从 swing low → swing high 计,价格回撤到 62%-79%
+      - 做空: 从 swing high → swing low 计,价格回撤到 62%-79%
+      - OTE bounds: [0.62, 0.79]
+    on_fail: wait_or_invalidate
+    max_wait_bars: 30
+
+  - step: 4
+    name: "Use FVG or OB in the range for entry"
+    logic: |
+      OTE 区间内必须有:
+      - 有效 FVG, 或
+      - 有效 OB, 或
+      - 两者叠合 (confluence)
+    on_fail: return_no_signal
+
+  - step: 5
+    name: "Enter with narrative (HTF bias 对齐)"
+    logic: "daily_bias direction 与 OTE direction 一致"
+    on_fail: return_no_signal
+
+  - step: 6
+    name: "Target next liquidity"
+    logic: "确认 TP 候选 (next DOL / opposing liquidity)"
+
+entry:
+  trigger: "Price tap OTE zone 内的 FVG 或 OB"
+  price_candidates:
+    sweet_spot: "0.705 Fib (OTE 最佳点,cpm_01 权威)"
+    fvg_edge: "OTE 内 FVG 的 edge"
+    ob_mt: "OTE 内 OB 的 MT (50%)"
+  entry_offset_ticks: 5
+  note: "cpm_01 明文: 62% + 5 pips/ticks 入场"
+
+stop_loss:
+  method: swing_extreme_plus_buffer
+  formula: |
+    做多: swing_low - buffer_ticks (1.0 Fib 极值外)
+    做空: swing_high + buffer_ticks
+  parameters:
+    buffer_ticks: 5
+    max_sl_points_index: 15
+
+take_profit:
+  targets:
+    - id: tp1
+      method: nearest_opposing_liquidity
+      description: "对向 BSL/SSL 最近"
+      partial_close_pct: 50
+    - id: tp2
+      method: dol_target
+      description: "daily_bias.primary_dol"
+
+management:
+  after_tp1:
+    - "SL 移到 BE"
+  trailing:
+    mode: structure_based
+
+invalidation:
+  - condition: "价格穿越 1.0 Fib (swing 极值)"
+    action: "OTE 作废,立即平仓"
+  - condition: "daily_bias invalidated"
+    action: "立即平仓"
+  - condition: "OTE zone 内无 FVG/OB confluence"
+    action: "no signal"
+
+performance:
+  max_execution_time_ms: 100
+
+parameters:
+  - name: ote_bounds
+    type: list
+    default: [0.62, 0.79]
+    locked: true
+    description: "冲突 #024 裁决: 62/79 硬边界"
+  - name: ote_sweet_spot
+    type: float
+    default: 0.705
+  - name: entry_offset_ticks
+    type: int
+    default: 5
+  - name: require_fvg_or_ob_confluence
+    type: bool
+    default: true
+  - name: max_wait_bars_for_retracement
+    type: int
+    default: 30
+
+notes: |
+  - OTE 62/70.5/79 (冲突 #024 裁决)
+  - Fibonacci 是测量工具,不是价格反应原因 (5EM p21)
+  - OTE 必须配合 FVG/OB 做精确入场 (非单独 Fib 入场)
+  - cpm_01 Model #1 是 OTE 的 Index 期货版 (15-30 pips/ticks 目标)

@@ -1,0 +1,116 @@
+id: DISPLACEMENT_DETECTION_SOP
+name_cn: Displacement 检测
+name_en: Displacement Detection
+version: "1.0"
+type: event_detection
+executor: code_primary
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 15 MSS step 2 Displacement"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m02-m03.md
+    section: "m02 Displacement 三形态"
+  - inventory_ref: "sops_inventory.md › analysis › DISPLACEMENT_DETECTION_SOP"
+
+trigger:
+  mode: event
+  events:
+    - NEW_LTF_CANDLE_CLOSED
+  timeframes: ["1m", "5m", "15m", "1H"]
+
+depends_on_concepts:
+  - DISPLACEMENT
+  - FVG
+
+inputs:
+  required:
+    - name: ltf_candles
+      type: "list[Candle]"
+      source: real_time_pipeline
+    - name: atr_value
+      type: float
+      source: computed
+    - name: timeframe
+      type: str
+    - name: symbol
+      type: str
+
+detection_sequence:
+  - step: 1
+    name: "单 K 线 displacement 判据"
+    logic: |
+      对每根新收线 K:
+      - body_size = abs(close - open)
+      - range_size = high - low
+      - body_to_range_ratio = body_size / range_size
+      - 判据:
+        (body_size >= min_body_size_atr_multiple × ATR) AND
+        (range_size >= displacement_atr_multiple × ATR) AND
+        (body_to_range_ratio >= min_body_to_range_ratio) AND
+        (若 close_through_required: body close 穿过前一 K 线对侧)
+
+  - step: 2
+    name: "分类 displacement 形态"
+    logic: |
+      三种 variants:
+      - REVERSAL_DISPLACEMENT: 前有 swing sweep + 反向
+      - EXPANSION_DISPLACEMENT: 前有明确趋势 + 加速
+      - RETURN_TO_FV_DISPLACEMENT: 价格进入 FVG / HTF PDA 的大实体
+
+  - step: 3
+    name: "FVG 生成检查"
+    logic: |
+      若 displacement K 线前后留下 FVG (三 K 几何):
+      - 同时触发 FVG 事件
+      - displacement 质量更高
+
+  - step: 4
+    name: "广播事件"
+    logic: "发布 DISPLACEMENT_EVENT"
+
+output_schema:
+  type: DisplacementEvent
+  fields:
+    - name: direction
+      type: "enum[bullish, bearish]"
+      required: true
+    - name: variant
+      type: "enum[REVERSAL, EXPANSION, RETURN_TO_FV]"
+    - name: body_size
+      type: float
+    - name: range_size
+      type: float
+    - name: atr_multiple
+      type: float
+      description: "range_size / ATR"
+    - name: fvg_generated
+      type: bool
+    - name: timestamp
+      type: datetime
+    - name: timeframe
+      type: str
+
+performance:
+  max_execution_time_ms: 50
+
+parameters:
+  - name: displacement_atr_multiple
+    type: float
+    default: 1.5
+    description: "冲突 #022 裁决: ATR 倍数 (项目自构)"
+  - name: min_body_size_atr_multiple
+    type: float
+    default: 1.0
+  - name: close_through_required
+    type: bool
+    default: true
+  - name: atr_lookback_bars
+    type: int
+    default: 14
+  - name: min_body_to_range_ratio
+    type: float
+    default: 0.6
+
+notes: |
+  - 量化判据由项目自构 (冲突 #022 裁决,ICT 语料无量化)
+  - 默认 atr_multiple=1.5 为经验起始,回测中调整
+  - 上游事件触发 MSS_DETECTION + CISD_DETECTION

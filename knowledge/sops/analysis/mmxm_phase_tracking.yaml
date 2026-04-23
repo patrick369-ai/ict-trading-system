@@ -1,0 +1,148 @@
+id: MMXM_PHASE_TRACKING_SOP
+name_cn: MMXM 阶段跟踪
+name_en: MMXM Phase Tracking
+version: "1.0"
+type: state_machine
+executor: hybrid
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 17 + Ch 29 MMXM 完整"
+  - file: docs/reading-reports/bias-to-execution.md
+    section: "p14 Friday MMBM 切换"
+  - inventory_ref: "sops_inventory.md › analysis › MMXM_PHASE_TRACKING_SOP"
+
+trigger:
+  mode: continuous
+  events:
+    - NEW_HTF_CANDLE_CLOSED
+    - MSS_EVENT
+    - CISD_EVENT
+  timeframes: ["D", "4H", "1H", "15m"]
+
+depends_on_concepts:
+  - MMXM
+  - MMBM
+  - MMSM
+  - SMR
+  - MSS
+  - HTF_KEY_LEVELS
+  - LIQUIDITY_SWEEP
+
+depends_on_sops:
+  - MSS_DETECTION_SOP
+  - CISD_DETECTION_SOP
+  - HTF_PDA_DETECTION_SOP
+
+inputs:
+  required:
+    - name: htf_candles
+      type: "list[Candle]"
+    - name: recent_mss_events
+      type: "list[MSSEvent]"
+    - name: recent_cisd_events
+      type: "list[CISDEvent]"
+    - name: active_pdas
+      type: "list[PDA]"
+    - name: timeframe
+      type: str
+
+decision_steps:
+  - step: 1
+    name: "识别 Phase 1 - Original Consolidation"
+    logic: |
+      - 价格在小范围内 consolidation (range_atr < threshold)
+      - EQH / EQL 正在 engineering
+      - 持续 N 根 K 线
+    executor_hint: code
+
+  - step: 2
+    name: "识别 Phase 2 - Engineering Liquidity"
+    logic: |
+      - 阶梯式 price movement (sell-side curve 或 buy-side curve)
+      - 朝 HTF PDA 方向
+      - 流动性池 (EQH/EQL) 连续形成
+    executor_hint: code
+
+  - step: 3
+    name: "识别 Phase 3 - SMR"
+    logic: |
+      - 价格触及 HTF PDA (OB / FVG / Breaker)
+      - 最后一次 Sweep
+      - MSS 完成 (逆向)
+      - CISD 确认
+    executor_hint: code
+
+  - step: 4
+    name: "识别 Phase 4 - Distribution Leg"
+    logic: |
+      - SMR 后价格开始 Distribution
+      - 逐步收割 Phase 1+2 工程化的 liquidity
+      - 检查 Second Stage Distribution 50% 门槛:
+        - 第一腿达到 SMR-to-liquidity 的 50% → true redistribution
+        - 未达 → failed MMXM,视为 continuation
+    executor_hint: code
+    critical_gate: "Second Stage Distribution 50% rule (Advanced Ch 17)"
+
+  - step: 5
+    name: "判定当前 Phase + MMBM vs MMSM"
+    logic: |
+      根据 direction 判定:
+      - 若 Phase 3 是 bullish SMR → MMBM 启动
+      - 若 bearish SMR → MMSM 启动
+    executor_hint: code
+
+  - step: 6
+    name: "叙事生成"
+    logic: |
+      LLM 基于当前 Phase + 方向生成叙事
+    executor_hint: llm
+
+output_schema:
+  type: MMXMState
+  fields:
+    - name: current_phase
+      type: "enum[Phase1_Consolidation, Phase2_Engineering, Phase3_SMR, Phase4_Distribution, Phase4_Stage_2, Unknown]"
+      required: true
+    - name: model_type
+      type: "enum[MMBM, MMSM, Undetermined]"
+    - name: smr_location
+      type: "Level | null"
+      description: "SMR 发生的价位"
+    - name: stage_2_50pct_gate_passed
+      type: "bool | null"
+      description: "Phase 4 Stage-2 的 50% 门槛是否通过"
+    - name: expected_next_action
+      type: string
+    - name: narrative
+      type: string
+      language: zh
+    - name: timeframe
+      type: str
+
+cache:
+  backend: redis
+  key: "mmxm:{symbol}:{timeframe}:current"
+  ttl_seconds: 3600
+
+performance:
+  max_execution_time_seconds: 15
+
+parameters:
+  - name: consolidation_atr_threshold
+    type: float
+    default: 1.0
+    description: "Phase 1 判定的 range/ATR 阈值"
+  - name: phase_2_min_steps
+    type: int
+    default: 3
+    description: "Phase 2 阶梯运动最小数量"
+  - name: second_stage_50pct_rule
+    type: bool
+    default: true
+    description: "Advanced Ch 17 硬门槛 (locked)"
+
+notes: |
+  - executor = hybrid: Phase 识别由代码,叙事由 LLM
+  - MMXM 是 Weekly Bias / Daily Bias / Session Bias 的重要 context
+  - Phase 4 Stage-2 是 ICT 最爱模型 (Advanced Ch 17)
+  - 各 TF 独立跟踪 (Daily / 4H / 1H / 15m)

@@ -1,0 +1,10 @@
+ranker:
+  weights:
+    confluence_score: 0.5
+    expected_rr: 0.3
+    bias_confidence: 0.2
+
+  threshold:
+    min_confluence: 70
+    min_rr: 1.5
+    min_bias_confidence: 0.5

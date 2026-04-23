@@ -1,0 +1,10 @@
+broker:
+  active: tradingview_paper  # tradingview_paper | tradovate
+
+  tradingview_paper:
+    api_endpoint: !env TRADINGVIEW_API_ENDPOINT
+    account_id: !env TRADINGVIEW_ACCOUNT_ID
+
+  tradovate:
+    api_key: !env TRADOVATE_API_KEY
+    environment: !env TRADOVATE_ENV  # demo | live

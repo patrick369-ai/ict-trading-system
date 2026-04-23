@@ -1,0 +1,165 @@
+id: DISPLACEMENT
+name_cn: 位移
+name_en: Displacement
+aliases: [Displacement, Energetic Move]
+category: structure
+subcategory: price_action_event
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m02-m03.md
+    section: "m02 Displacement 三形态 (Reversal / Expansion / Return to FV)"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m04.md
+    section: "m04 大实体快速单向突破定义"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 15 MSS 5 步中的 step 2"
+  - file: docs/reading-reports/pd-arrays-explained.md
+    section: "FVG / IFVG / Inversion Breaker 的 Displacement 前置"
+  - file: docs/reading-reports/mentorship-2024-lec-1-15.md
+    section: "Lec 1 energetic candles"
+  - inventory_ref: "concepts_inventory.md › structure/events › DISPLACEMENT"
+
+# ========== 定义层 ==========
+definition:
+  short: "Energetic body-close move;方向性强烈且伴随实体收盘的价格单边运动。"
+  detailed: >
+    Displacement 是价格在单一方向上的"决定性移动",通常表现为:
+    - 大实体 K 线 (body > 0.7 × range)
+    - body close 显著穿越前一根 K 线 (或 pre-market 水平)
+    - 留下 FVG (displacement 的必然副产品)
+
+    ICT 原版 (m02, m04) 给出三种形态 (冲突 #022 量化由项目自构层处理):
+    1. Reversal Displacement: 在 swing 被扫后的反向大实体
+    2. Expansion Displacement: 在已有趋势方向上的加速大实体
+    3. Return to Fair Value Displacement: 回补 FVG 或 HTF PDA 的大实体
+
+    ICT 原语料无量化阈值,仅定性描述 "energetic" / "rapid" / "body close through"。
+    项目自构层定义 ATR 倍数作为 runtime 判据。
+
+# ========== 变体 (形态分类) ==========
+variants:
+  - id: REVERSAL_DISPLACEMENT
+    name_cn: 反转位移
+    context: "在 swing 被扫后的反向"
+    typical_role: "MSS 的 step 2 (确认方向转换)"
+  - id: EXPANSION_DISPLACEMENT
+    name_cn: 扩张位移
+    context: "在已有方向上的加速"
+    typical_role: "趋势延续 (PO3 的 Distribution 阶段)"
+  - id: RETURN_TO_FV_DISPLACEMENT
+    name_cn: 回归公允价值位移
+    context: "价格快速回到 FVG 或 HTF PDA"
+    typical_role: "rebalance 机制 (Immediate Rebalance 相关)"
+
+# ========== 形成条件 (项目量化层) ==========
+formation_conditions:
+  required:
+    - "candle body (abs(close - open)) >= min_body_size_atr_multiple × ATR"
+    - "candle range (high - low) >= displacement_atr_multiple × ATR"
+    - "若 close_through_required: body close 穿过前一根 K 线对侧 (high 或 low)"
+  preferred:
+    - "留下 FVG (displacement 通常与 FVG 并生)"
+    - "在 Killzone 或 Macro 时间窗内"
+    - "与 HTF narrative 方向一致"
+
+# ========== 关键水平 ==========
+key_levels:
+  - name: displacement_start
+    cn: 位移起始
+    definition: "位移 K 线的 open (或前一 K 线 close)"
+  - name: displacement_end
+    cn: 位移终止
+    definition: "位移 K 线的 close"
+  - name: displacement_direction
+    cn: 位移方向
+    definition: "sign(close - open)"
+
+# ========== 状态机 ==========
+states:
+  - id: detected
+    cn: 已检测
+    description: "满足 ATR 倍数 + body 比率,displacement 候选成立"
+  - id: validated
+    cn: 已验证
+    description: "displacement 后价格继续同方向 (或留下 FVG 供后续 rebalance)"
+  - id: faded
+    cn: 回落
+    description: "displacement 后立即反向,视为 failed displacement (常见于 Judas Swing)"
+
+# ========== 使用规则 ==========
+usage:
+  as_mss_step:
+    description: "MSS.confirmation_sequence 的 step 2"
+    ref: MSS
+  as_ob_validator:
+    description: "OB 的有效性要求 displacement 跟随"
+    ref: ORDER_BLOCK
+  as_fvg_generator:
+    description: "displacement 创造 FVG (方向性失衡)"
+    ref: FVG
+  as_breaker_step:
+    description: "Breaker 形成序列的 step 3 (反向 displacement)"
+    ref: BREAKER_BLOCK
+
+# ========== 区分相近概念 ==========
+distinguishing_from:
+  - concept: MSS
+    difference: "Displacement 是运动特征 (energetic body close);MSS 是结构级事件 (5 步硬序),MSS 包含 Displacement 作为 step 2"
+  - concept: CISD
+    difference: "Displacement 是物理运动;CISD 是交付状态切换事件,CISD 往往伴随 Displacement 但不等同"
+  - concept: SWING_BREAK
+    difference: "普通 swing break 可以是缓慢爬行;Displacement 特指带强度的单边运动"
+
+# ========== 关系 ==========
+related:
+  triggers:
+    - FVG                     # displacement 创造 FVG
+    - CISD                    # displacement 是 CISD 的表现
+  composes:
+    - MSS                     # MSS step 2
+    - BREAKER_BLOCK           # Breaker formation step 3
+  depends_on:
+    - LIQUIDITY_SWEEP         # 反转型 displacement 需 stop hunt 前置
+  used_by:
+    - DISPLACEMENT_DETECTION_SOP
+    - MSS_DETECTION_SOP
+    - CISD_DETECTION_SOP
+    - HTF_PDA_DETECTION_SOP
+    - ICT_2022_ENTRY_SOP
+    - UNICORN_ENTRY_SOP
+
+# ========== 参数化 (项目自构层,冲突 #022 裁决) ==========
+parameters:
+  - name: displacement_atr_multiple
+    type: float
+    default: 1.5
+    description: "range (H-L) 相对 ATR 的最小倍数 (冲突 #022 裁决,ICT 语料无量化)"
+  - name: min_body_size_atr_multiple
+    type: float
+    default: 1.0
+    description: "body (abs(close-open)) 相对 ATR 的最小倍数"
+  - name: close_through_required
+    type: bool
+    default: true
+    description: "是否要求 body close 穿过前一根 K 线的对侧"
+  - name: atr_lookback_bars
+    type: int
+    default: 14
+    description: "ATR 计算的回溯 K 线数"
+  - name: min_body_to_range_ratio
+    type: float
+    default: 0.6
+    description: "body 占 range 的最小比率,过滤长影线假 displacement"
+  - name: require_fvg_follow
+    type: bool
+    default: false
+    description: "是否要求 displacement 留下 FVG (严格模式)"
+
+# ========== 备注 ==========
+notes: |
+  - 冲突 #022 裁决: ICT 语料无 Displacement 量化判据,项目自构 ATR 倍数作为 runtime 阈值
+  - 默认 atr_multiple=1.5 为经验起始值,可在回测中调整
+  - "body close through" 是 ICT 一再强调的核心 (m02 三形态共享此要求)
+  - Judas Swing 产生的 displacement 常为 faded (反向失败),需配合 sweep + HTF bias 筛选真假
+  - Displacement 不是 MSS 的同义词 (冲突 #006): 可独立存在于非结构位
+
+version: "1.0"

@@ -1,0 +1,9 @@
+trading_mode:
+  execution_mode: semi_auto  # semi_auto | fully_auto | signal_only
+
+  analysis:
+    enabled_instruments: [NQ, GC]  # 永远多标的并行分析
+
+  execution:
+    mode: single_best  # single_best | all_parallel | specified
+    specified_instrument: null

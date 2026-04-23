@@ -1,0 +1,184 @@
+id: ORDER_BLOCK
+name_cn: 订单块
+name_en: Order Block
+aliases: [OB, Order Block, +OB, -OB]
+category: pda
+subcategory: order_block_family
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/pd-arrays-explained.md
+    section: "§2. Order Block"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 4 CISD Masterclass (OB 与 CISD 二元论)"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m04.md
+    section: "m04 Orderblock 七大衍生形态"
+  - file: docs/reading-reports/mentorship-2022-notes.md
+    section: "Ep 3, Ep 19 OB 定义与激活条件"
+  - file: docs_extraction/ict_pd_arrays.md
+    section: "#2 Order Block"
+  - inventory_ref: "concepts_inventory.md › pda/order_block_family › ORDER_BLOCK"
+
+# ========== 定义层 ==========
+definition:
+  short: "强劲 displacement 或 MSS 之前的最后一根反向收盘蜡烛,Smart Money 在此入场的结构锚。"
+  detailed: >
+    Order Block 是 Smart Money(机构)在价格交付状态变化(CISD)时所在的最后一根反向蜡烛。
+    - Bullish OB (+OB): 向上脉冲前的最后一根下跌收盘 K 线 (最低的 down-close candle)
+    - Bearish OB (-OB): 向下脉冲前的最后一根上涨收盘 K 线 (最高的 up-close candle)
+    OB 是静态结构(哪根蜡烛),CISD 是动态事件(何时算法换挡),二者形成二元关系。
+    根据冲突 #005 裁决 (Drevax 二元论): OB 是 CISD 在价格坐标上的静态落点,CISD 是 OB 形成的判据。
+
+# ========== 变体 ==========
+variants:
+  - id: BULLISH_OB
+    name_cn: 看涨订单块
+    direction: bullish
+    role: support
+    identification: "向上 displacement 前最后一根下跌收盘蜡烛"
+
+  - id: BEARISH_OB
+    name_cn: 看跌订单块
+    direction: bearish
+    role: resistance
+    identification: "向下 displacement 前最后一根上涨收盘蜡烛"
+
+# ========== 形成条件 ==========
+formation_conditions:
+  required:
+    - "必须有 displacement 跟随 (不是小幅运动,见 DISPLACEMENT.parameters)"
+    - "displacement 方向与 OB 反色方向相反"
+    - "OB 候选蜡烛的 open-close 形成实体"
+  preferred:
+    - "Displacement 必须留下 FVG (Playbook 口径)"
+    - "与 HTF narrative 方向一致"
+    - "位于 HTF PD Array (上一级 OB/FVG/Breaker) 附近"
+
+# ========== 关键水平 ==========
+key_levels:
+  - name: high
+    cn: OB 高点
+    definition: "OB 蜡烛的 high"
+  - name: low
+    cn: OB 低点
+    definition: "OB 蜡烛的 low"
+  - name: open
+    cn: OB 开盘价
+    definition: "OB 蜡烛的 open;bullish OB 入场常用 open + 3 ticks"
+    source: "mentorship-2022-notes.md Ep 3"
+  - name: mean_threshold
+    cn: 均值阈值 (MT)
+    definition: "(OB.high + OB.low) / 2 = OB 50%"
+    significance: "最重要的反应位;参见 MEAN_THRESHOLD"
+
+# ========== 状态机 ==========
+states:
+  - id: formed
+    cn: 已形成
+    description: "displacement 后 OB 候选蜡烛已识别"
+  - id: active
+    cn: 活跃
+    description: "OB 已验证 (displacement 留下 FVG),尚未被回测"
+  - id: tested
+    cn: 被测试
+    description: "价格回踩到 OB 区间"
+  - id: validated
+    cn: 已验证
+    description: "价格从 OB 反应后延续原方向 (含 displacement 跟随)"
+  - id: mitigated
+    cn: 已再平衡
+    description: "价格完全填充 OB 实体"
+  - id: broken
+    cn: 已破坏
+    description: "价格实体收盘反向穿越 OB,OB 失效"
+  - id: nullified
+    cn: 已作废
+    description: "Rejection Block 条件触发:价格 tap 回 RB 导致 OB 失效 (参考 mentorship-2024-lec-1-15 Lec 14)"
+
+state_transitions:
+  - from: formed
+    to: active
+    condition: "displacement 质量满足要求且留下 FVG"
+  - from: active
+    to: tested
+    condition: "价格回踩到 OB 高低之间"
+  - from: tested
+    to: validated
+    condition: "价格从 OB 反应并延续原方向"
+  - from: tested
+    to: broken
+    condition: "价格实体收盘反向穿过 OB"
+  - from: active
+    to: nullified
+    condition: "RB + CISD 组合中价格 tap 回 RB,OB 被 nullify"
+
+# ========== 使用规则 ==========
+usage:
+  as_entry:
+    description: "等价格回踩到 OB 区间,在 Mean Threshold (50%) 附近或 open + 3 ticks 入场"
+    preconditions:
+      - "HTF narrative 支持方向"
+      - "流动性已扫"
+      - "CISD 已确认 (或 OB 作为 CISD 的承载结构已定义)"
+    entry_variants:
+      - "MT entry: 在 OB 50% 入场 (激进)"
+      - "OB edge entry: 在 OB high(做空) 或 low(做多) 入场 (保守)"
+      - "Open+tick entry: 在 OB 开盘价 ± 3 ticks (mentorship-2022-notes.md Ep 3)"
+  as_target:
+    description: "反向 OB 是价格可能反应的区域,可作为 TP"
+  as_stop_loss_anchor:
+    description: "SL 放在 OB 极值外侧 + buffer_ticks"
+
+# ========== 关系 ==========
+related:
+  depends_on:
+    - CISD                    # OB 的成立判据 (冲突 #005 裁决: 二元论)
+    - DISPLACEMENT            # OB 必须有 displacement 跟随
+  composes:
+    - UNICORN_MODEL          # OB 可作为 FVG+Breaker 叠合的组件
+    - PROPULSION_BLOCK       # PB 必须基于 pre-existing aligned OB
+  variant_family:
+    - MITIGATION_BLOCK        # tier2, deferred (MSS 前最后 opposing candle)
+    - BREAKER_BLOCK           # 失效 swing 翻转角色,独立建档
+    - REJECTION_BLOCK         # tier2, deferred
+  contrasts_with:
+    - FVG                     # OB 是反向 candle,FVG 是三 K 缺口;常并存
+  used_by:
+    - ICT_2022_ENTRY_SOP
+    - UNICORN_ENTRY_SOP
+    - OTE_ENTRY_SOP
+    - BREAKER_ENTRY_SOP       # tier2, deferred
+    - HTF_PDA_DETECTION_SOP
+    - CISD_DETECTION_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: displacement_atr_multiple
+    type: float
+    default: 1.5
+    description: "OB 有效性要求的 displacement 最小 ATR 倍数 (与 DISPLACEMENT 共享)"
+  - name: require_fvg_follow
+    type: bool
+    default: true
+    description: "是否要求 displacement 留下 FVG (Playbook 口径: 要求)"
+  - name: sl_buffer_ticks
+    type: int
+    default: 2
+    description: "SL 放在 OB 极值外侧的 buffer (参考 mentorship-2024-lec-1-15 Lec 2: ES breaker 高 + 2pt)"
+  - name: open_entry_offset_ticks
+    type: int
+    default: 3
+    description: "使用 open entry 模式时的 tick 偏移 (mentorship-2022-notes.md Ep 3)"
+  - name: validation_mode
+    type: str
+    default: "displacement_follows"
+    allowed: ["imbalance_follows", "displacement_follows", "breakout_validated"]
+    description: "OB 有效性判据 (冲突 #019 并存三版本,默认采 Advanced Ch4)"
+
+# ========== 备注 ==========
+notes: |
+  - 二元关系: OB (static structure) ↔ CISD (dynamic event);参见 CISD.triggers
+  - ICT 2016-2017 原版无 "CISD" 术语,2022+ 引入 (冲突 #005)
+  - 七大衍生形态 (Validated/Mitigation/Breaker/Rejection/Reclaimed/Propulsion/Vacuum) 在 MVP 仅建 Breaker 和 Propulsion,其余 tier2
+  - 验证模式 validation_mode 有三种并存: (1) imbalance_follows (2022Notes 版) / (2) displacement_follows (Advanced Ch4 版) / (3) breakout_validated (Validated OB 版) —— 冲突 #019 并存处理
+
+version: "1.0"

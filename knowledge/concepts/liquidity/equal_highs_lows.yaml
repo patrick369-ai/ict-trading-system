@@ -1,0 +1,151 @@
+id: EQUAL_HIGHS_LOWS
+name_cn: 相对等高等低
+name_en: Equal Highs / Equal Lows
+aliases: [EQH, EQL, Relative Equal Highs, Relative Equal Lows, REQH, REQL]
+category: liquidity
+subcategory: liquidity_pool
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m02-m03.md
+    section: "m02 Grading Swings + REQH/REQL"
+  - file: docs/reading-reports/mentorship-2024-lec-1-15.md
+    section: "Lec 1 smooth vs jagged REQH/REQL 判 DOL"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m05a.md
+    section: "m05a REQH/REQL 的 smooth vs jagged 判别"
+  - file: docs_extraction/ict_liquidity_structure.md
+    section: "EQL/EQH - 任意 TF = 巨大流动性池"
+  - inventory_ref: "concepts_inventory.md › liquidity/pools › EQUAL_HIGHS_LOWS"
+
+# ========== 定义层 ==========
+definition:
+  short: "2 个或以上相近价格水平的 swing H/L;形成高密度流动性诱导点。"
+  detailed: >
+    Relative Equal Highs/Lows (REQH/REQL) 是多个 swing 点聚集在相近价格水平,
+    市场不喜欢留下 relative equal highs —— 迟早要被穿过 (mentorship-2022-notes.md Ep 20)。
+
+    ICT 判别逻辑 (m05a / 2024 Lec 1):
+    - smooth: 多个 swing 几乎在同一水平,stops 聚集紧密 → DOL
+    - jagged: swing 参差不齐,stops 分散 → 非 DOL
+
+    核心作用: 算法 engineer 流动性池,诱导散户止损后反向。
+
+# ========== 变体 ==========
+variants:
+  - id: EQH
+    name_cn: 相对等高
+    en: "Equal Highs"
+    direction: bullish_liquidity_pool
+    role: "BSL 密集区;做空 sweep 目标"
+    typical_location: "前期阻力 / Session High / PDH 附近"
+
+  - id: EQL
+    name_cn: 相对等低
+    en: "Equal Lows"
+    direction: bearish_liquidity_pool
+    role: "SSL 密集区;做多 sweep 目标"
+    typical_location: "前期支撑 / Session Low / PDL 附近"
+
+# ========== 形成条件 ==========
+formation_conditions:
+  required:
+    - "至少 2 个 swing 点在 equal_threshold_ticks 容差内"
+    - "swing 点之间的间隔大于 min_gap_bars (不是连续同一波的抖动)"
+  preferred:
+    - "多个 swing 严格 smooth (容差极小)"
+    - "时间跨度足够 (跨 session / 跨日)"
+    - "位于心理价位或技术位附近"
+
+# ========== smooth vs jagged 判别 ==========
+smooth_vs_jagged:
+  description: "ICT 判别 DOL 的核心方法 (2024 Lec 1)"
+  smooth:
+    criteria: "多个 swing 点在 equal_threshold_ticks 容差内"
+    implication: "stops 密集堆积,算法必然 sweep → DOL 候选"
+  jagged:
+    criteria: "swing 点参差不齐,价格差距大"
+    implication: "stops 分散,不形成 DOL"
+  application: >
+    判断 DOL 时,比较两侧的 smooth vs jagged:
+    - 一侧 smooth + 另一侧 jagged → smooth 侧是 DOL
+    - 两侧都 smooth → 等一侧变 jagged (或用 HTF bias 判定)
+
+# ========== 状态机 ==========
+states:
+  - id: forming
+    cn: 形成中
+    description: "首个 swing 已存在,等待第二个 swing"
+  - id: active
+    cn: 活跃
+    description: "EQH/EQL 已形成且未被 sweep"
+  - id: swept
+    cn: 已扫
+    description: "价格触及或穿越所有 EQ 水平"
+  - id: invalidated
+    cn: 已失效
+    description: "swept 后未反转,EQH/EQL 消失"
+
+# ========== 使用规则 ==========
+usage:
+  as_dol:
+    description: "EQH/EQL 是极高概率 DOL (大型流动性池,机构总会引导价格到此)"
+  as_sweep_target:
+    description: "做多时 EQL 是 sweep 目标;做空时 EQH 是 sweep 目标"
+  as_entry_trigger:
+    description: "EQH/EQL sweep + 反向 displacement = 高概率 Turtle Soup 入场"
+  for_bias_confirmation:
+    description: "smooth EQH/EQL 的方向性判定是 DOL 确认的关键步"
+
+# ========== 关系 ==========
+related:
+  parent:
+    - LIQUIDITY               # tier2, deferred (父概念)
+  depends_on:
+    - OLD_HIGH_LOW            # tier2, deferred (EQ 建立在多个 Old H/L 上)
+  enhances:
+    - BSL                     # EQH 增强 BSL 密度
+    - SSL                     # EQL 增强 SSL 密度
+  swept_by:
+    - LIQUIDITY_SWEEP         # EQ 被 sweep 是典型高概率事件
+  triggers_when_swept:
+    - TURTLE_SOUP_ENTRY_SOP   # 该模式依赖 EQ sweep + 未 rebalance
+    - CISD
+    - MSS
+  used_by:
+    - DRAW_ON_LIQUIDITY
+    - KEY_LEVEL_MARKING_SOP
+    - LIQUIDITY_SWEEP_DETECTION_SOP
+    - DAILY_BIAS_SOP
+    - TURTLE_SOUP_ENTRY_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: equal_threshold_ticks
+    type: int
+    default: 3
+    description: "多个 swing 点的价格容差 (ticks)"
+  - name: min_swing_count
+    type: int
+    default: 2
+    description: "形成 EQ 的最少 swing 数"
+  - name: min_gap_bars
+    type: int
+    default: 5
+    description: "相邻 swing 点之间的最小 K 线间隔"
+  - name: max_lookback_bars
+    type: int
+    default: 200
+    description: "EQ 检测的最大回溯 K 线数"
+  - name: smooth_tolerance_ticks
+    type: int
+    default: 2
+    description: "smooth 判定的更严格容差 (比 equal_threshold_ticks 更小)"
+
+# ========== 备注 ==========
+notes: |
+  - REQH 和 REQL 合并为同一 entity (合并规则 4.4)
+  - smooth vs jagged 是 ICT 判 DOL 的核心工具 (m05a / 2024 Lec 1)
+  - 市场 "不喜欢" 留下 EQH/EQL (mentorship-2022-notes.md Ep 20): 迟早会被穿过
+  - 多 TF EQ 叠加 = 更强 DOL
+  - Session 级别的 EQL 常在 London Open KZ 被 sweep (Daily Profile #1 前置条件之一)
+
+version: "1.0"

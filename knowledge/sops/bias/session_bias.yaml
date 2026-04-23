@@ -1,0 +1,167 @@
+id: SESSION_BIAS_SOP
+name_cn: 会话偏见分析
+name_en: Session Bias Analysis
+version: "1.0"
+type: bias_analysis
+executor: hybrid
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 31 2025 Model Rule 1 Short Term Session/Day Bias"
+  - file: docs/reading-reports/bias-to-execution.md
+    section: "p9 Execution Model 五要素 + Session 前置"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 4 Step 4.1 Session 时间确认"
+  - inventory_ref: "sops_inventory.md › bias › SESSION_BIAS_SOP"
+
+# ========== 触发 ==========
+trigger:
+  mode: scheduled
+  events:
+    - time: "01:50"
+      session: "London"
+    - time: "06:55"
+      session: "NY_AM"
+    - time: "13:25"
+      session: "NY_PM"
+  timezone: "America/New_York"
+  description: "在每个 Killzone 开始前 5 分钟触发"
+
+# ========== 依赖 ==========
+depends_on_concepts:
+  - DAILY_PROFILE              # tier2, deferred (3 种日内剧本;MVP 内容内嵌在 INTRADAY_PROFILE_BIAS_SOP)
+  - KILLZONE
+  - MACRO_WINDOW
+  - DRAW_ON_LIQUIDITY
+  - FVG
+  - LIQUIDITY_SWEEP
+  # WICK_GRADIENT 作为概念由 WICK_GRADIENT_SOP 自身承载,见 depends_on_sops
+
+depends_on_sops:
+  - DAILY_BIAS_SOP
+  - WICK_GRADIENT_SOP
+
+# ========== 输入 ==========
+inputs:
+  required:
+    - name: daily_bias
+      type: DailyBiasOutput
+      source: redis
+      key: "bias:daily:current"
+    - name: m15_candles_24h
+      type: "list[Candle]"
+      source: data_pipeline
+    - name: session_to_analyze
+      type: "enum[Asia, London, NY_AM, NY_PM]"
+      description: "触发的 session"
+    - name: previous_session_summary
+      type: SessionSummary
+      source: computed
+      description: "前一 session 的高低点、结构、流动性事件"
+    - name: current_wick_gradient
+      type: WickGradient
+      source: computed
+  optional:
+    - name: news_events_next_3h
+      type: "list[NewsEvent]"
+
+# ========== 决策步骤 ==========
+decision_steps:
+  - step: 1
+    name: "观察 liquidity resting 位置"
+    logic: |
+      - 当前 session 开始前,哪些流动性池仍然 active?
+      - BSL / SSL / EQH / EQL / PDH / PDL 分布
+      - 前 session 已 sweep 了什么?
+    output_field: liquidity_landscape
+
+  - step: 2
+    name: "识别 clean vs jagged swing H/L"
+    logic: |
+      - smooth 一侧 → 可能 DOL
+      - jagged 一侧 → 非 DOL
+      - 参照 EQUAL_HIGHS_LOWS.smooth_vs_jagged 判别
+    output_field: swing_quality
+
+  - step: 3
+    name: "前 session 是 accumulation 还是 manipulation"
+    logic: |
+      - 窄幅 consolidation → accumulation (下一 session 可能 expand)
+      - 单向运动 + 扫 liquidity → manipulation (下一 session 反向或延续)
+      - PO3 context 判断
+    output_field: prior_session_character
+
+  - step: 4
+    name: "预期本 session 的 expansion 方向"
+    logic: |
+      - 基于 daily_bias + step 1-3 综合
+      - 如 Daily bias bullish + London 诱空 manipulation → NY AM bullish expansion
+      - 如 NY AM 已完成 daily target → NY PM 可能 profile change
+    output_field: session_expansion_expectation
+    executor_hint: llm
+
+  - step: 5
+    name: "定本 session 的 DOL"
+    logic: |
+      - 优先引用 daily_bias.primary_dol
+      - 可能细化到 intra-session 的近端 DOL (如 session H/L)
+    output_field: session_dol
+
+# ========== 输出 ==========
+output_schema:
+  type: SessionBiasOutput
+  fields:
+    - name: session
+      type: "enum[Asia, London, NY_AM, NY_PM]"
+      required: true
+    - name: direction
+      type: "enum[bullish, bearish, neutral]"
+      required: true
+    - name: confidence
+      type: float
+      range: [0.0, 1.0]
+    - name: session_dol
+      type: float
+      required: true
+    - name: prior_session_character
+      type: "enum[accumulation, manipulation, distribution, unclear]"
+    - name: swing_quality
+      type: dict
+      description: "{smooth_side: 'high' or 'low', jagged_side: ...}"
+    - name: expansion_expectation
+      type: string
+      description: "预期本 session 做什么"
+    - name: expected_macro_windows
+      type: "list[MacroWindowID]"
+    - name: narrative
+      type: string
+      language: zh
+
+# ========== 失效条件 ==========
+invalidation:
+  - condition: "daily_bias 失效"
+    action: "当前 session_bias 自动失效"
+  - condition: "session 内 HTF MSS 反向"
+    action: "标记 session_bias invalidated,可能重跑"
+
+# ========== 缓存 ==========
+cache:
+  backend: redis
+  key: "bias:session:{date}:{session}"
+  ttl_seconds: 28800  # 8 小时
+
+# ========== 性能 ==========
+performance:
+  max_execution_time_seconds: 20
+  retry_on_failure: 1
+
+# ========== 下游消费 ==========
+downstream_consumers:
+  - ALL_ENTRY_SOPS              # Entry Model 的 preconditions 检查 session bias
+
+# ========== 备注 ==========
+notes: |
+  - executor = hybrid: step 1-3 代码,step 4-5 LLM
+  - Session Bias 不是 HTF prediction,是 short-term expansion 预期 (Advanced Ch 31 原则)
+  - 每个 Killzone 前独立运行 (London / NY AM / NY PM)
+  - 输出的 expansion_expectation 是 Entry Model 的重要 context
+  - 与 Daily Bias 区别: Daily 宏观方向;Session 是本段 session 的 expansion 方向

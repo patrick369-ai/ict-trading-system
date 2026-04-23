@@ -1,0 +1,11 @@
+notification:
+  primary: feishu
+
+  feishu:
+    webhook: !env FEISHU_BOT_WEBHOOK
+
+  urgency_routing:
+    info:     [feishu]
+    warning:  [feishu]
+    urgent:   [feishu]   # 含 @所有人
+    critical: [feishu]   # 含 @所有人 + 置顶

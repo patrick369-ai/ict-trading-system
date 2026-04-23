@@ -1,0 +1,141 @@
+id: NWOG
+name_cn: 新周开盘缺口
+name_en: New Week Opening Gap
+aliases: [NWOG, New Week Opening Gap, Weekly Gap]
+category: time
+subcategory: gap_based_pda
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/pd-arrays-explained.md
+    section: "§23 NWOG / NDOG"
+  - file: docs/reading-reports/mentorship-2024-lec-1-15.md
+    section: "Lec 3 NWOG 生命周期 5 周"
+  - file: docs/reading-reports/bias-to-execution.md
+    section: "p4, p12 weekly NWOG / old NWOG 应用"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 1 #12 NWOG"
+  - inventory_ref: "concepts_inventory.md › time/gap_family › NWOG"
+
+# ========== 定义层 ==========
+definition:
+  short: "周五收盘价与周日开盘价之间的价格缺口;周级流动性磁铁。"
+  detailed: >
+    NWOG 是每周的"跨周缺口":
+    - 起点: Friday 16:59 close (RTH)
+    - 终点: Sunday 18:00 open (ETH)
+
+    生命周期: 约 5 周 (mentorship-2024-lec-1-15 Lec 3 权威)。
+    NWOG 是算法的"周级磁铁",价格倾向于回补或使用 NWOG 的边界作 S/R。
+
+    使用规则:
+    - 作为 DOL 目标 (价格倾向回补)
+    - 方向偏见: 价格在 NWOG 上方 → 倾向下交易入 gap
+    - 未填补的 NWOG = "Rocket Fuel" → 价格急于外向寻找流动性
+    - 多次触碰 NWOG = 盘整,不宜交易
+
+# ========== 关键水平 ==========
+key_levels:
+  - name: gap_high
+    cn: 缺口高点
+    definition: "max(fri_close, sun_open)"
+  - name: gap_low
+    cn: 缺口低点
+    definition: "min(fri_close, sun_open)"
+  - name: ce
+    cn: 缺口中点
+    definition: "(gap_high + gap_low) / 2"
+    significance: "高概率反应位 (参见 CE)"
+  - name: event_horizon
+    cn: 事件视界
+    definition: "与前一 NWOG 的中点"
+    significance: "价格到达此处后涌向最近 NWOG (pd-arrays-explained Event Horizon)"
+
+# ========== 识别规则 ==========
+identification:
+  anchor_times:
+    fri_close: "Friday 16:59 ET (RTH close)"
+    sun_open: "Sunday 18:00 ET (ETH open)"
+  direction:
+    - gap_up: "sun_open > fri_close"
+    - gap_down: "sun_open < fri_close"
+    - no_gap: "sun_open == fri_close (罕见)"
+  retention_rule: "保留最近 4 个 NWOG + 当前周 NWOG = 共 5 个"
+
+# ========== 状态机 ==========
+states:
+  - id: active
+    cn: 活跃
+    description: "NWOG 形成,尚未被触及"
+  - id: partially_tested
+    cn: 部分测试
+    description: "价格进入 gap 但未完全填充"
+  - id: fully_filled
+    cn: 完全填充
+    description: "价格穿过 gap 的对侧 (fully rebalanced)"
+  - id: inverted
+    cn: 反转
+    description: "被 body close 穿过,角色翻转 (类似 IFVG)"
+  - id: expired
+    cn: 过期
+    description: "生命周期 5 周已过"
+
+# ========== 使用规则 ==========
+usage:
+  as_dol_target:
+    description: "价格倾向回补 NWOG,作 IRL 候选"
+  as_directional_bias:
+    description: "价格在 NWOG 上方 → 倾向下交易入 gap;下方反之"
+  as_support_resistance:
+    description: "已填充的 NWOG 可作 S/R"
+  as_event_horizon:
+    description: "两个 NWOG 的中点 → 价格到此处涌向最近 NWOG"
+  old_nwog_inefficient_delivery:
+    description: "bias-to-execution 关键洞察: 未 efficient delivery 的 old NWOG = 继续 bearish/bullish draw"
+
+# ========== 关系 ==========
+related:
+  siblings:
+    - NDOG                      # 日级版本
+    - ORG                        # tier2, deferred (日内版本)
+    - VACUUM_BLOCK               # tier2, deferred (NWOG 是 Vacuum Block 的典型子情况)
+  depends_on:
+    - CE                        # NWOG 的中点用 CE 公式
+  used_by:
+    - WEEKLY_BIAS_SOP
+    - DAILY_BIAS_SOP
+    - KEY_LEVEL_MARKING_SOP
+    - HTF_PDA_DETECTION_SOP
+    - DRAW_ON_LIQUIDITY
+
+# ========== 参数化 ==========
+parameters:
+  - name: fri_close_hour_et
+    type: str
+    default: "16:59"
+    description: "周五 RTH close 时间"
+  - name: sun_open_hour_et
+    type: str
+    default: "18:00"
+    description: "周日 ETH open 时间"
+  - name: lifespan_weeks
+    type: int
+    default: 5
+    description: "NWOG 生命周期 (Lec 3 权威)"
+  - name: retain_recent_count
+    type: int
+    default: 5
+    description: "保留最近 N 个 NWOG (4 个 + 当前周)"
+  - name: min_gap_size_ticks
+    type: int
+    default: 2
+    description: "最小缺口大小 (过滤无效 NWOG)"
+
+# ========== 备注 ==========
+notes: |
+  - 生命周期 5 周是 2024 Lec 3 权威声明
+  - Event Horizon (两个 NWOG 中点) 是 pd-arrays-explained 的独特观察
+  - "未 efficient delivery 的 old NWOG" 是 bias-to-execution 的关键 bearish continuation 判据
+  - NWOG 与 NDOG 独立建档 (合并规则 4.5): 虽结构相似,时间锚点和生命周期不同
+  - "Rocket Fuel" 是对不填补 NWOG 的比喻描述,不是独立概念
+
+version: "1.0"

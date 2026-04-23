@@ -1,0 +1,288 @@
+id: WEEKLY_RANGE_PROFILE
+name_cn: 周线区间 Profile
+name_en: Weekly Range Profile
+aliases: [Weekly Profile, ICT Weekly Profile]
+category: structure
+subcategory: profile
+complexity: composite
+source_refs:
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m06-m07.md
+    section: "Lec 7_02 12 种 Weekly Range Profile (ICT 原版权威)"
+  - file: docs/reading-reports/mastering-weekly-profiles.md
+    section: "3 种高概率版本 (Classic Expansion / Mid-Week Reversal / Consolidation Reversal)"
+  - file: docs_extraction/ict_core_framework.md
+    section: "[NEW] Weekly Profiles (12种) 清单"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 33 Weekday Profile (补充,正交维度)"
+  - inventory_ref: "concepts_inventory.md › structure/profile › WEEKLY_RANGE_PROFILE (冲突 #012 裁决: 12 种全展开)"
+
+# ========== 定义层 ==========
+definition:
+  short: "周线级的价格交付模板;12 种识别周内高低点与反转节奏的形态。"
+  detailed: >
+    Weekly Range Profile 是 ICT 对"一周 5 天价格如何交付"的 12 种形态模板。
+    通过匹配当前周与某 profile,可以推演周内剩余时间的高低点和方向。
+
+    **冲突 #012 裁决**: 采用 12 种全展开 (m07_02 + ict_core_framework [NEW] 权威)。
+    mastering-weekly-profiles 只列出 3 种高概率版本,是 12 种的子集。
+    Weekday Profile (advanced-ict-concepts-explained Ch 33) 是正交维度 (按天节奏),
+    不是 12 种 profile,独立建档 (tier2)。
+
+    按合并规则 4.4: 12 种 variants 全部在同一 YAML 的 variants 字段展开。
+
+    应用场景:
+    - Weekly Prep 阶段匹配当前周的 profile
+    - 根据 profile 推演周内剩余天数的 bias
+    - 识别反转日 (Wednesday 常是 pivot)
+
+# ========== 12 种 variants (全展开) ==========
+variants:
+  - id: I_CLASSIC_TUESDAY_LOW
+    roman: "I"
+    name_cn: 经典周二低点
+    name_en: "Classic Tuesday Low"
+    direction: bullish
+    key_day: Tuesday
+    typical_day_pattern:
+      Monday: "开盘附近横盘或小幅下探"
+      Tuesday: "**周低形成在折价区**"
+      Wednesday: "从 Tuesday Low 反弹启动"
+      Thursday: "上涨确认"
+      Friday: "接近周高收盘"
+    trigger_conditions:
+      - "周一小范围,周二在 Discount 区域扫 SSL 后反转"
+      - "Tuesday 出现 CISD / MSS"
+    source: "m07_02 + ict_core_framework [NEW]"
+
+  - id: II_CLASSIC_TUESDAY_HIGH
+    roman: "II"
+    name_cn: 经典周二高点
+    name_en: "Classic Tuesday High"
+    direction: bearish
+    key_day: Tuesday
+    typical_day_pattern:
+      Monday: "开盘附近横盘或小幅上探"
+      Tuesday: "**周高形成在溢价区**"
+      Wednesday: "从 Tuesday High 下跌启动"
+      Thursday: "延续下跌"
+      Friday: "接近周低收盘"
+    trigger_conditions:
+      - "周一小范围,周二在 Premium 区域扫 BSL 后反转"
+    source: "m07_02"
+
+  - id: III_WEDNESDAY_LOW
+    roman: "III"
+    name_cn: 周三低点
+    name_en: "Wednesday Low"
+    direction: bullish
+    key_day: Wednesday
+    typical_day_pattern:
+      Monday: "下跌或横盘"
+      Tuesday: "继续下跌"
+      Wednesday: "**周低形成**"
+      Thursday: "反弹启动"
+      Friday: "确认上涨"
+    trigger_conditions:
+      - "Wednesday 深入 Discount 区域后 CISD"
+    source: "m07_02"
+
+  - id: IV_WEDNESDAY_HIGH
+    roman: "IV"
+    name_cn: 周三高点
+    name_en: "Wednesday High"
+    direction: bearish
+    key_day: Wednesday
+    typical_day_pattern:
+      Monday: "上涨或横盘"
+      Tuesday: "继续上涨"
+      Wednesday: "**周高形成**"
+      Thursday: "下跌启动"
+      Friday: "确认下跌"
+    trigger_conditions:
+      - "Wednesday 深入 Premium 区域后 CISD"
+    source: "m07_02"
+
+  - id: V_CONSOLIDATION_THU_BULLISH_REVERSAL
+    roman: "V"
+    name_cn: 盘整后周四看涨反转
+    name_en: "Consolidation + Thursday Bullish Reversal"
+    direction: bullish
+    key_day: Thursday
+    typical_day_pattern:
+      "Mon-Wed": "盘整 (Consolidation)"
+      Thursday: "**14:00 新闻后反转向上**"
+      Friday: "延续上涨"
+    trigger_conditions:
+      - "周一到周三小范围横盘"
+      - "周四新闻 (ECB / FOMC 后续 / Jobless) 触发反转"
+    source: "m07_02"
+
+  - id: VI_CONSOLIDATION_THU_BEARISH_REVERSAL
+    roman: "VI"
+    name_cn: 盘整后周四看跌反转
+    name_en: "Consolidation + Thursday Bearish Reversal"
+    direction: bearish
+    key_day: Thursday
+    typical_day_pattern:
+      "Mon-Wed": "盘整 (Consolidation)"
+      Thursday: "**14:00 新闻后反转向下**"
+      Friday: "延续下跌"
+    source: "m07_02"
+
+  - id: VII_CONSOLIDATION_MIDWEEK_RALLY
+    roman: "VII"
+    name_cn: 盘整中周中后段上涨
+    name_en: "Consolidation + Midweek Rally"
+    direction: bullish
+    typical_day_pattern:
+      "Mon-Tue": "盘整"
+      "Wed-Fri": "**向上扩展**"
+    source: "m07_02"
+
+  - id: VIII_CONSOLIDATION_MIDWEEK_DECLINE
+    roman: "VIII"
+    name_cn: 盘整中周中后段下跌
+    name_en: "Consolidation + Midweek Decline"
+    direction: bearish
+    typical_day_pattern:
+      "Mon-Tue": "盘整"
+      "Wed-Fri": "**向下扩展**"
+    source: "m07_02"
+
+  - id: IX_SEEK_AND_DESTROY_BULLISH_FRIDAY
+    roman: "IX"
+    name_cn: Seek & Destroy 看涨周五
+    name_en: "Seek & Destroy (Bullish Friday)"
+    direction: bullish
+    typical_day_pattern:
+      "Mon-Thu": "无方向 / 多次假突破"
+      Friday: "**Friday 单边上涨**"
+    avoid_on: ["NFP 周", "FOMC 周"]
+    note: "**低概率 profile**,避开高波动周"
+    source: "m07_02"
+
+  - id: X_SEEK_AND_DESTROY_BEARISH_FRIDAY
+    roman: "X"
+    name_cn: Seek & Destroy 看跌周五
+    name_en: "Seek & Destroy (Bearish Friday)"
+    direction: bearish
+    typical_day_pattern:
+      "Mon-Thu": "无方向 / 多次假突破"
+      Friday: "**Friday 单边下跌**"
+    avoid_on: ["NFP 周", "FOMC 周"]
+    note: "**低概率 profile**"
+    source: "m07_02"
+
+  - id: XI_WEDNESDAY_WEEKLY_BULLISH_REVERSAL
+    roman: "XI"
+    name_cn: 周三周级看涨反转
+    name_en: "Wednesday Weekly Bullish Reversal"
+    direction: bullish
+    key_day: Wednesday
+    typical_day_pattern:
+      "Mon-Tue": "继续前期下跌趋势"
+      Wednesday: "**Wed 扫 SSL 后强势反转**"
+      "Thu-Fri": "延续上涨"
+    trigger_conditions:
+      - "长期下跌趋势末段"
+      - "Wednesday 在 HTF discount PDA 处 final sweep"
+    note: "大级别反转 profile,常对应 MMBM SMR"
+    source: "m07_02"
+
+  - id: XII_WEDNESDAY_WEEKLY_BEARISH_REVERSAL
+    roman: "XII"
+    name_cn: 周三周级看跌反转
+    name_en: "Wednesday Weekly Bearish Reversal"
+    direction: bearish
+    key_day: Wednesday
+    typical_day_pattern:
+      "Mon-Tue": "继续前期上涨趋势"
+      Wednesday: "**Wed 扫 BSL 后强势反转**"
+      "Thu-Fri": "延续下跌"
+    trigger_conditions:
+      - "长期上涨趋势末段"
+      - "Wednesday 在 HTF premium PDA 处 final sweep"
+    note: "大级别反转 profile,常对应 MMSM SMR"
+    source: "m07_02"
+
+# ========== 通用规则 (所有 variants 共享) ==========
+common_rules:
+  pivot_day_frequency:
+    Tuesday: "常见 pivot day (Profiles I, II)"
+    Wednesday: "最常见 pivot day (Profiles III, IV, XI, XII)"
+    Thursday: "反转 pivot (Profiles V, VI)"
+    Friday: "Seek & Destroy 特例 (IX, X)"
+  day_of_week_70pct_rule:
+    description: "Day of Week Phenomenon (m06-m07): 70% 情况下,Weekly Range 的 30-50% 在周三伦敦盘收前完成"
+    application: "Wednesday 是最关键的确认日"
+  weekly_range_expansion_rule:
+    description: "Weekly Range Expansion Model (m05b)"
+    entry: "周二 04:00 AM NY 入场"
+    hold: "至少到周四 NY 开盘"
+    sl: "50 pips"
+    prerequisite: "周线偏向确认 + 流动性已猎取或位于 PDA 中"
+
+# ========== 状态机 ==========
+states:
+  - id: profile_unknown
+    cn: 未识别
+    description: "周内未满足任何 profile 的特征 (典型 Monday 或周初)"
+  - id: profile_candidate
+    cn: 候选
+    description: "部分特征匹配多个 profile,需进一步确认"
+  - id: profile_confirmed
+    cn: 已确认
+    description: "足够特征匹配单一 profile"
+  - id: profile_failed
+    cn: 失败
+    description: "原 profile 特征被违反,需重新匹配"
+
+# ========== 使用规则 ==========
+usage:
+  in_weekly_prep:
+    description: "Weekly Prep 阶段尝试匹配当前周可能的 profile (基于 Monday 行为 + HTF bias)"
+  in_daily_bias:
+    description: "Daily Bias 每日根据当天表现更新 profile 匹配"
+  for_pivot_day_anticipation:
+    description: "预判 Wednesday / Thursday 的 pivot 可能性"
+  avoid_seek_and_destroy:
+    description: "NFP / FOMC 周避免 Profile IX/X (Seek & Destroy)"
+
+# ========== 关系 ==========
+related:
+  parent_profile_system:
+    - WEEKDAY_PROFILE           # tier2, deferred (正交维度)
+  depends_on:
+    - HTF_KEY_LEVELS
+    - DRAW_ON_LIQUIDITY
+    - MMBM                      # Profile XI 对应 MMBM SMR
+    - MMSM                      # Profile XII 对应 MMSM SMR
+  used_by:
+    - WEEKLY_BIAS_SOP
+    - DAILY_BIAS_SOP
+    - INTRADAY_PROFILE_BIAS_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: profile_confirmation_threshold
+    type: float
+    default: 0.7
+    description: "特征匹配度达到 N 视为 confirmed"
+  - name: reduce_confidence_for_seek_destroy_weeks
+    type: bool
+    default: true
+    description: "NFP/FOMC 周降低 Seek & Destroy profile 置信度"
+  - name: wednesday_pivot_weight
+    type: float
+    default: 1.2
+    description: "Wednesday pivot 的权重加成 (70% Day of Week Phenomenon)"
+
+# ========== 备注 ==========
+notes: |
+  - **冲突 #012 裁决**: 采用 12 种全展开 (m07_02 ICT 原版权威 + ict_core_framework [NEW])
+  - mastering-weekly-profiles 的 3 种 = Profile 内 {I 或 III / V 或 VI / VII 或 VIII} 的简化版
+  - Weekday Profile (Advanced Ch 33) 是正交维度 (Mon 重置 / Tue 消化 / Wed 操纵 / Thu 分发 / Fri TGIF),独立建档 tier2
+  - Day of Week 70% 规则: Wednesday 最关键
+  - Profile XI / XII 对应 MMBM / MMSM 的 SMR 发生在 Wednesday (大级别反转)
+
+version: "1.0"

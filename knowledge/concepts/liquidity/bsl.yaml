@@ -1,0 +1,131 @@
+id: BSL
+name_cn: 买方流动性
+name_en: Buyside Liquidity
+aliases: [BSL, Buyside Liquidity, Buy Stops, Buy-Side Liquidity]
+category: liquidity
+subcategory: liquidity_pool
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/mentorship-2022-notes.md
+    section: "Ep 2 Buy stops above old highs"
+  - file: docs/reading-reports/pd-arrays-explained.md
+    section: "§22 Old Highs = BSL"
+  - file: docs/reading-reports/mastering-institutional-orderflow.md
+    section: "IOF 判别信号中的 BSL"
+  - file: docs_extraction/ict_liquidity_structure.md
+    section: "流动性本质 + Old Highs = BSL"
+  - inventory_ref: "concepts_inventory.md › liquidity/pools › BSL"
+
+# ========== 定义层 ==========
+definition:
+  short: "Old Highs 上方堆积的买方止损 (buy stops) 池;Smart Money 的流动性目标。"
+  detailed: >
+    Buy Side Liquidity (BSL) 是堆积在旧高点上方的买方止损挂单集合:
+    - 空头仓位的止损放在进场点上方
+    - 突破交易者的 buy stop 挂单放在阻力位上方
+    - 这些订单在价格触及时会被激活成为市场订单
+
+    BSL 是 Smart Money 必须 sweep 的流动性,以便自己能够以规模分发仓位。
+    在做空场景中,BSL 常被先 sweep 再反向。
+
+# ========== 形成条件 ==========
+formation_conditions:
+  required:
+    - "存在至少一个显著的 Old High (swing high)"
+    - "时间跨度上产生过足够的交易者关注 (prev session / day / week / month 级别)"
+  preferred:
+    - "Equal Highs (EQH) 形成 → BSL 密度更高"
+    - "心理整数位或技术位叠加"
+
+# ========== 流动性层级 ==========
+tier_classification:
+  - tier: major
+    cn: 主要
+    ref_timeframes: [weekly, monthly, quarterly, yearly]
+    examples: [PWH, PMH, Yearly_High]
+  - tier: medium
+    cn: 中等
+    ref_timeframes: [daily, h4, h1]
+    examples: [PDH, Daily_Session_High]
+  - tier: minor
+    cn: 次要
+    ref_timeframes: [m15, m5, m1]
+    examples: [Session_H, Intraday_Swing_H]
+
+# ========== 状态机 ==========
+states:
+  - id: active
+    cn: 活跃
+    description: "BSL 水平识别,未被触及或突破"
+  - id: tapped
+    cn: 被触及
+    description: "价格 wick 触及 BSL 水平"
+  - id: swept
+    cn: 已扫
+    description: "价格 high 超过 BSL 水平 (sweep 事件)"
+  - id: broken
+    cn: 已突破
+    description: "价格实体收盘穿过 BSL 水平"
+  - id: mitigated
+    cn: 已再平衡
+    description: "突破后回踩 BSL 充当新 S/R"
+
+# ========== 使用规则 ==========
+usage:
+  as_dol_target:
+    description: "BSL 是做多 bias 下的 DOL 主要目标"
+  as_sweep_target:
+    description: "做空 bias 下,BSL 常被先 sweep 再反向 (Turtle Soup / Bearish MSS 前置)"
+  as_sl_invalidation:
+    description: "做空 SL 参考: BSL 突破 = bearish bias 失效"
+  as_tp:
+    description: "做多 TP 参考: 最近的 active BSL 池"
+
+# ========== 关系 ==========
+related:
+  family:
+    - SSL                     # 镜像概念 (独立建档)
+  parent:
+    - LIQUIDITY               # tier2, deferred (父概念,父于 BSL + SSL)
+  depends_on:
+    - OLD_HIGH_LOW            # tier2, deferred (BSL 的锚点是 Old Highs)
+    - HTF_KEY_LEVELS          # PDH/PWH/PMH 都是 BSL 候选
+  swept_by:
+    - LIQUIDITY_SWEEP         # BSL 被 sweep
+  triggers_when_swept:
+    - CISD                    # BSL sweep 常为 bearish CISD 的 step 1
+    - MSS                     # MSS 的 step 1 (bearish 场景)
+  used_by:
+    - DRAW_ON_LIQUIDITY
+    - LIQUIDITY_SWEEP_DETECTION_SOP
+    - KEY_LEVEL_MARKING_SOP
+    - DAILY_BIAS_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: min_bsl_age_bars
+    type: int
+    default: 20
+    description: "BSL 必须至少存在 N 根 K 线 (过滤微小 swing)"
+  - name: bsl_tier_priority
+    type: list
+    default: ["major", "medium", "minor"]
+    description: "BSL 优先级排序;主要 BSL (PMH/PWH) 权重更高"
+  - name: equal_highs_threshold_ticks
+    type: int
+    default: 3
+    description: "EQH 判定容差 (多个 high 在 N ticks 内视为 EQH)"
+  - name: sweep_confirmation_mode
+    type: str
+    default: "wick_or_body"
+    allowed: ["wick_only", "body_close", "wick_or_body"]
+    description: "sweep 确认方式"
+
+# ========== 备注 ==========
+notes: |
+  - BSL 与 SSL 镜像对称,独立建档 (合并规则 4.5: BSL 和 SSL 各有独立使用场景)
+  - EQH (Equal Highs) 是 BSL 的增强变体,流动性更密集 (参见 EQUAL_HIGHS_LOWS)
+  - 多时间框架下 BSL 层级叠加 = 高概率 DOL (m06-m07 OSOK 13 步的 step 1)
+  - 流动性重要性层级 (HTF_KEY_LEVELS common_rules): PMH > PWH > PDH
+
+version: "1.0"

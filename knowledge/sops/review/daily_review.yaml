@@ -1,0 +1,118 @@
+id: DAILY_REVIEW_SOP
+name_cn: 每日复盘
+name_en: Daily Review
+version: "1.0"
+type: review
+executor: hybrid
+source_refs:
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m08-m09.md
+    section: "17 步 Daily Routine"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 5 交易后流程"
+  - inventory_ref: "sops_inventory.md › review › DAILY_REVIEW_SOP"
+
+trigger:
+  mode: scheduled
+  frequency: daily
+  time: "16:15"
+  timezone: "America/New_York"
+
+depends_on_sops:
+  - POST_TRADE_REVIEW_SOP
+
+inputs:
+  required:
+    - name: today_trades
+      type: "list[PostTradeReview]"
+      source: trade_log
+    - name: daily_bias_snapshot
+      type: DailyBiasOutput
+    - name: actual_daily_range
+      type: Range
+      description: "今日实际 high/low"
+    - name: dol_targets_achievement
+      type: dict
+      description: "各 DOL 是否达成"
+    - name: econ_events_today
+      type: "list[NewsEvent]"
+
+decision_steps:
+  - step: 1
+    name: "交易汇总"
+    logic: |
+      - 今日交易数 / 盈亏 / 胜率
+      - 各 Entry Model 使用情况
+    executor_hint: code
+
+  - step: 2
+    name: "DOL 达成度"
+    logic: |
+      - primary_dol 是否被触及?
+      - secondary_dol 情况
+    executor_hint: code
+
+  - step: 3
+    name: "Bias 准确度评估"
+    logic: |
+      - 实际日内方向 vs daily_bias.direction
+    executor_hint: code
+
+  - step: 4
+    name: "Session 行为"
+    logic: |
+      - London / NY AM / NY PM 各 session 表现
+      - Daily Profile 是否匹配 intraday_profile_bias 预测
+    executor_hint: code
+
+  - step: 5
+    name: "模式发现 (LLM)"
+    logic: |
+      - 今日是否符合预期 profile
+      - 反复错误的场景
+      - 下一日观察点
+    executor_hint: llm
+
+  - step: 6
+    name: "更新 weekly tracking"
+    logic: |
+      累积数据到 weekly review 输入
+    executor_hint: code
+
+output_schema:
+  type: DailyReview
+  fields:
+    - name: date
+      type: date
+    - name: trade_count
+      type: int
+    - name: win_count
+      type: int
+    - name: daily_pnl
+      type: float
+    - name: daily_bias_accuracy
+      type: "enum[correct, partially_correct, incorrect]"
+    - name: dol_targets_achievement
+      type: dict
+    - name: matched_daily_profile
+      type: "DailyProfileID | null"
+    - name: matched_weekday_behavior
+      type: str
+    - name: key_observations
+      type: "list[str]"
+      language: zh
+    - name: next_day_focus
+      type: str
+
+cache:
+  backend: redis
+  key: "review:daily:{date}"
+  ttl_seconds: 2592000
+
+performance:
+  max_execution_time_seconds: 60
+
+notes: |
+  - 每日 RTH 收盘后 15 分钟运行
+  - 输出是 Weekly Review / Monthly Review 的输入
+  - Hybrid: 数据汇总由代码,模式发现由 LLM
+  - 17 步 Daily Routine 的压缩版 (m08-m09)

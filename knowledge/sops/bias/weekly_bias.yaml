@@ -1,0 +1,194 @@
+id: WEEKLY_BIAS_SOP
+name_cn: 每周偏见分析
+name_en: Weekly Bias Analysis
+version: "1.0"
+type: bias_analysis
+executor: hybrid
+source_refs:
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 2 Weekly Prep Module"
+  - file: docs/reading-reports/bias-to-execution.md
+    section: "p3 HTF Bias 定义 + IPDA 20-day Range"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m06-m07.md
+    section: "Lec 7_02 Weekly Range Profile 12 种"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 33 IPDA 20-Day Weekly Routine"
+  - inventory_ref: "sops_inventory.md › bias › WEEKLY_BIAS_SOP"
+
+# ========== 触发 ==========
+trigger:
+  mode: scheduled
+  frequency: weekly
+  time: "Sun 18:00"
+  timezone: "America/New_York"
+
+# ========== 依赖 ==========
+depends_on_concepts:
+  - IPDA_LOOKBACK              # 20-day range 核心
+  - WEEKLY_RANGE_PROFILE        # 12 种 profile
+  - HTF_KEY_LEVELS             # PMH/PWH/PDH 等
+  - DRAW_ON_LIQUIDITY
+  - NWOG                        # 周级 gap
+  - CISD                        # Daily CISD 作为 Weekly 确认
+  - MMXM
+
+depends_on_sops:
+  - MONTHLY_BIAS_SOP            # Monthly Bias 作上游
+  - IPDA_LOOKBACK_SOP
+  - KEY_LEVEL_MARKING_SOP
+  - ECONOMIC_CALENDAR_SCAN_SOP
+
+# ========== 输入 ==========
+inputs:
+  required:
+    - name: monthly_bias
+      type: MonthlyBiasOutput
+      source: redis
+      key: "bias:monthly:current"
+    - name: daily_candles_30d
+      type: "list[Candle]"
+      source: data_pipeline
+    - name: weekly_candles_10w
+      type: "list[Candle]"
+      source: data_pipeline
+    - name: ipda_20_day_state
+      type: IPDAState
+      source: computed
+      description: "含 20D High/Low/EQ/Quadrants"
+    - name: pmh_pml
+      type: "tuple[float, float]"
+    - name: pwh_pwl
+      type: "tuple[float, float]"
+    - name: current_nwog
+      type: Gap
+      source: computed
+    - name: recent_nwog_list
+      type: "list[Gap]"
+      description: "最近 4-5 个 NWOG"
+    - name: equal_highs_lows_list
+      type: "list[Level]"
+      source: computed
+  optional:
+    - name: economic_calendar_week
+      type: "list[NewsEvent]"
+
+# ========== 决策步骤 ==========
+decision_steps:
+  - step: 1
+    name: "计算 IPDA 20-Day Range"
+    logic: |
+      - 取最近 20 个交易日的 HH / LL
+      - 划分 0 / 0.25 / 0.5 / 0.75 / 1.0 四象限
+      - 当前价格位置 (Premium / Discount / Heart 0.25-0.75)
+    output_field: ipda_range_state
+
+  - step: 2
+    name: "HTF 订单流方向确认"
+    logic: |
+      - 周线 K 线结构 (HH/HL = bullish;LH/LL = bearish)
+      - 价格相对 IPDA Range 位置
+      - D-BISI / D-SIBI inversion 检查 (Daily CISD 层级)
+    output_field: htf_orderflow
+
+  - step: 3
+    name: "Weekly Range Profile 匹配"
+    logic: |
+      - 基于 Monthly Bias + Weekly 当前结构匹配 12 种 profile 之一
+      - 识别可能的 pivot day (Tuesday / Wednesday / Thursday)
+      - 标注是否为 Seek & Destroy 周 (IX / X, NFP/FOMC 周降权)
+    output_field: weekly_profile_match
+    executor_hint: llm  # profile 匹配需要语义判断
+
+  - step: 4
+    name: "Draw on Liquidity 识别"
+    logic: |
+      - 基于 HTF orderflow 方向定主要 DOL
+      - 候选: PWH/PWL / PMH/PML / EQH-EQL / NWOG edge
+      - 输出 Primary + Secondary DOL
+    output_field: weekly_dol
+
+  - step: 5
+    name: "经济日历 + 关键日标注"
+    logic: |
+      - NFP / FOMC / CPI / PPI / FED 讲话日期
+      - 假日 / Bank Holiday
+      - 基于事件给出 "caution days" 列表
+    output_field: caution_days
+
+  - step: 6
+    name: "综合 Weekly Bias"
+    logic: |
+      - 所有输入综合给 direction + confidence + narrative
+    output_field: weekly_bias
+    executor_hint: llm
+
+# ========== 输出 ==========
+output_schema:
+  type: WeeklyBiasOutput
+  fields:
+    - name: direction
+      type: "enum[bullish, bearish, neutral]"
+      required: true
+    - name: confidence
+      type: float
+      range: [0.0, 1.0]
+      required: true
+    - name: ipda_20d_range
+      type: Range
+      required: true
+    - name: current_price_position
+      type: "enum[premium, discount, equilibrium, heart_of_delivery, outer_extreme]"
+    - name: primary_dol
+      type: float
+      required: true
+    - name: secondary_dol
+      type: "float | null"
+    - name: matched_weekly_profile
+      type: "WeeklyProfileID | null"
+      description: "12 种 variant 之一"
+    - name: expected_pivot_day
+      type: "enum[Mon, Tue, Wed, Thu, Fri] | null"
+    - name: key_levels
+      type: "list[Level]"
+    - name: caution_days
+      type: "list[Date]"
+    - name: narrative
+      type: string
+      max_length: 500
+      language: zh
+      required: true
+
+# ========== 失效条件 ==========
+invalidation:
+  - condition: "价格实体收盘突破 IPDA 20D High/Low 反向 (Weekly 级 MSS)"
+    action: "标记 bias 失效,立即重跑"
+  - condition: "Monthly Bias 失效"
+    action: "重跑 Weekly Bias"
+  - condition: "Weekly Profile 匹配特征连续 2 天被违反"
+    action: "重新匹配 profile"
+
+# ========== 缓存 ==========
+cache:
+  backend: redis
+  key: "bias:weekly:{year}:{week}"
+  ttl_seconds: 604800  # 7 天
+
+# ========== 性能 ==========
+performance:
+  max_execution_time_seconds: 60
+  retry_on_failure: 2
+  fallback: "使用前周 weekly_bias + 告警"
+
+# ========== 下游消费 ==========
+downstream_consumers:
+  - DAILY_BIAS_SOP              # Daily Bias 以 Weekly Bias 为输入
+  - SESSION_BIAS_SOP
+  - INTRADAY_PROFILE_BIAS_SOP
+
+# ========== 备注 ==========
+notes: |
+  - executor = hybrid: step 1-2-4-5 代码计算;step 3-6 LLM 叙事化
+  - Weekly Profile 12 种 (冲突 #012 裁决) 是本 SOP 特有要素
+  - 与 Monthly Bias 对齐: Weekly direction 一般应继承 Monthly direction (除 Quarterly Shift 期)
+  - Day of Week 70% 规则: Wednesday 是最关键确认日
+  - 输出的 narrative 是 Daily Bias 的重要 context (cached 可被下游 Caching Prompt 引用)

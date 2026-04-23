@@ -1,0 +1,184 @@
+id: INVERSION_FVG
+name_cn: 反转公允价值缺口
+name_en: Inversion Fair Value Gap
+aliases: [IFVG, Inversion FVG, Inverse FVG]
+category: pda
+subcategory: inversion
+complexity: composite
+source_refs:
+  - file: docs/reading-reports/pd-arrays-explained.md
+    section: "§14 Inversion 机制 + §27 IFVG"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 5 IFVG Masterclass + Ch 24 High Probability IFVG"
+  - file: docs/reading-reports/ict-5-entry-models.md
+    section: "Model 3 IFVG Entry Model (p16-20)"
+  - file: docs_extraction/ict_pd_arrays.md
+    section: "#16 Inversion FVG (IFVG)"
+  - inventory_ref: "concepts_inventory.md › pda/inversion › INVERSION_FVG"
+
+# ========== 定义层 ==========
+definition:
+  short: "原 FVG 被 candle body close 反向穿越后,角色翻转成反方向 PD Array。"
+  detailed: >
+    IFVG 是一个复合结构,形成条件严格:
+    1. 必须先存在一个有效的 FVG
+    2. 价格必须以 candle body close (不是 wick) 反向穿过该 FVG
+    3. 原 FVG 的方向性预期反转: Bullish FVG + body close below → Bearish IFVG
+
+    核心哲学(Ch 5 原文):
+    "影线 = 探测/流动性交互;实体收盘 = 接受/重新定价"
+    "IFVG 代表已经发生的变化,不是预期模型 (change already underway, not anticipation)"
+
+    关键铁律(Ch 5):
+    "Price Must Close THROUGH the Gap. Not wick. Not partial touch."
+
+# ========== 变体 ==========
+variants:
+  - id: BULLISH_IFVG
+    name_cn: 看涨反转 FVG
+    direction: bullish
+    role: support
+    formation: "Bearish FVG (SIBI) 被 body close 向上穿过,翻转为 Bullish IFVG"
+
+  - id: BEARISH_IFVG
+    name_cn: 看跌反转 FVG
+    direction: bearish
+    role: resistance
+    formation: "Bullish FVG (BISI) 被 body close 向下穿过,翻转为 Bearish IFVG"
+
+# ========== 形成序列 ==========
+formation_sequence:
+  - step: 1
+    action: "识别原 FVG (BISI 或 SIBI)"
+    validation: "参照 FVG 的 formation_conditions"
+  - step: 2
+    action: "价格回撤触及 FVG 区域"
+    validation: "价格进入 FVG high 与 low 之间"
+  - step: 3
+    action: "candle body close 反向穿过 FVG 边界"
+    validation: "实体收盘 (非 wick) 穿过整个 FVG"
+    critical: true
+  - step: 4
+    action: "原 FVG 翻转为 IFVG,方向性反转"
+    output: "反向 IFVG 作为新 PD Array"
+
+# ========== 有效条件 (高概率 IFVG 四要素) ==========
+formation_conditions:
+  required:
+    - "原 FVG 必须是有效的 (displacement-created)"
+    - "body close through (非 wick only)"
+    - "穿越整个 FVG (不只是部分)"
+  high_probability_prerequisites:
+    # Advanced Ch 24 四步模型
+    - name: stop_hunt
+      description: "之前必须有有意义的 HTF 或 LTF swing stop hunt (PDH/PDL / range extremes / session H/L);随机高低点无效"
+    - name: diversion
+      description: "IFVG 只在 displacement 之后形成;body close 是 displacement 的表现"
+    - name: time_window
+      description: "IFVG 在 Killzone 或 Macro 时间窗内效果最佳;窗口外 follow-through 低"
+    - name: targets
+      description: "目标基于流动性 (REQL/PSL/REQH/PSH),不基于 R:R"
+
+# ========== 关键水平 ==========
+key_levels:
+  - name: ifvg_top
+    cn: IFVG 上沿
+    definition: "原 FVG 的 top (方向反转后新角色)"
+  - name: ifvg_bottom
+    cn: IFVG 下沿
+    definition: "原 FVG 的 bottom"
+  - name: ifvg_ce
+    cn: IFVG 中点
+    definition: "(ifvg_top + ifvg_bottom) / 2"
+    significance: "回撤入场候选位"
+
+# ========== 状态机 ==========
+states:
+  - id: formed
+    cn: 已形成
+    description: "原 FVG 被 body close 穿越,IFVG 成立"
+  - id: active
+    cn: 活跃
+    description: "IFVG 尚未被触及"
+  - id: tested
+    cn: 被测试
+    description: "价格回测 IFVG 区间"
+  - id: validated
+    cn: 已验证
+    description: "价格从 IFVG 反应并延续新方向 (含 displacement)"
+  - id: failed
+    cn: 失败
+    description: "价格再次 body close 反向穿过 IFVG,回到原方向"
+
+state_transitions:
+  - from: formed
+    to: active
+    condition: "IFVG 形成后价格未立即回测"
+  - from: active
+    to: tested
+    condition: "价格回到 IFVG 区间"
+  - from: tested
+    to: validated
+    condition: "从 IFVG 延续新方向 + displacement"
+  - from: tested
+    to: failed
+    condition: "价格 body close 反向穿过"
+
+# ========== 使用规则 ==========
+usage:
+  as_entry:
+    description: "在 IFVG 回测时入场,方向与 IFVG 角色一致"
+    preconditions:
+      - "四要素齐备 (stop hunt + displacement + killzone + HTF aligned)"
+      - "未与 HTF narrative 矛盾"
+    entry_variant:
+      - "CE entry: 在 IFVG 中点入场 (激进)"
+      - "Edge entry: 在 IFVG 远端入场 (保守)"
+    sl: "参考 HTF 结构 (5EM p17 口径;MVP 自构层决定具体 anchor)"
+    tp: "REQL / PSL / REQH / PSH / prior session H/L / EQH-EQL / internal liquidity"
+  as_confirmation:
+    description: "IFVG 是 MSS confirmation 四序列的第 2 步 (first FVG 被 body close through)"
+
+# ========== 关系 ==========
+related:
+  depends_on:
+    - FVG                     # IFVG 必须先有 FVG
+    - DISPLACEMENT            # body close through 需 displacement
+    - LIQUIDITY_SWEEP         # 高概率 IFVG 需 stop hunt 前置
+  composes:
+    - MSS                     # IFVG 是 MSS 4 确认之一 (Ch 15 MSS 5 步硬序第 2 步)
+  contrasts_with:
+    - FVG                     # FVG = rebalance;IFVG = acceptance/reprice
+  used_by:
+    - IFVG_ENTRY_SOP
+    - MSS_DETECTION_SOP
+    - TURTLE_SOUP_ENTRY_SOP   # Turtle Soup Deferred Entry 使用 IFVG CISD
+    - HTF_PDA_DETECTION_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: require_full_body_through
+    type: bool
+    default: true
+    description: "是否要求 body 完全穿越 FVG (vs 部分穿越)"
+  - name: allow_wick_touch
+    type: bool
+    default: false
+    description: "只有 wick 触及不算 IFVG 形成"
+  - name: stop_hunt_lookback_bars
+    type: int
+    default: 50
+    description: "判定前置 stop hunt 的回溯 K 线数"
+  - name: require_htf_alignment
+    type: bool
+    default: true
+    description: "高概率 IFVG 是否要求与 HTF bias 对齐"
+
+# ========== 备注 ==========
+notes: |
+  - IFVG 是 CISD 的视觉表现之一 (body close through = state change)
+  - 项目已知差异 M4 (冲突 #005): IFVG 与 OB/CISD 的关系 — Drevax 二元论: IFVG 确认 CISD 事件,OB 是静态结构
+  - 5EM p17 反俗解: "IFVG 是 change already underway, not anticipation" — 不要把 IFVG 当预测工具
+  - MVP 只建 INVERSION_FVG (IFVG);INVERSION_BREAKER 在 tier2
+
+version: "1.0"

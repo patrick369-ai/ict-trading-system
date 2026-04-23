@@ -1,0 +1,151 @@
+id: POWER_OF_3
+name_cn: 三力法则
+name_en: Power of 3
+aliases: [PO3, Power of Three, AMD, Accumulation Manipulation Distribution]
+category: structure
+subcategory: delivery_cycle
+complexity: composite
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 7 PO3 Framework"
+  - file: docs/reading-reports/mentorship-2022-notes.md
+    section: "Ep 9 Power of 3"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m02-m03.md
+    section: "m03_03 经典 AMD"
+  - file: docs/reading-reports/mentorship-2026-lec-notes.md
+    section: "日内 Morning-Lunch-PM 三段版"
+  - file: docs_extraction/ict_core_framework.md
+    section: "Power of 3 (PO3) 节"
+  - inventory_ref: "concepts_inventory.md › structure/pattern › POWER_OF_3 (经典 AMD + 日内版)"
+
+# ========== 定义层 ==========
+definition:
+  short: "价格交付的三阶段循环: Accumulation → Manipulation → Distribution。"
+  detailed: >
+    Power of 3 (PO3) 是 ICT 对价格交付的基本描述框架,每个周期都包含三阶段:
+    - Accumulation: 开盘区间,价格盘整,建仓阶段
+    - Manipulation: Judas Swing,假突破,清洗流动性
+    - Distribution: 真实方向展开,趋势运行
+
+    几何锚 (Advanced Ch 7):
+    - Manipulation = wick 几何 (价格仅短暂触及反向极值,收回)
+    - Distribution = body 几何 (真实方向的实体运动)
+
+    冲突 #015 裁决: PO3 的两种版本并存 (经典 AMD + 日内 Morning-Lunch-PM):
+    - 经典 AMD 是 PO3 的核心定义
+    - 日内版 Morning-Lunch-PM 是经典 AMD 在 M1-H4 时间尺度的具体时间化
+
+    按合并规则 4.4: 经典 + 日内版通过 variants 字段合并到同一 YAML。
+
+# ========== 变体 ==========
+variants:
+  - id: CLASSIC_AMD
+    name_cn: 经典 PO3 (AMD)
+    tf_scope: "任意 (K 线级别或 HTF)"
+    stages:
+      - phase: Accumulation
+        cn: 积累
+        description: "价格在区间内被持有;流动性上下堆积;价格围绕参考点来回"
+        typical_locations: [Midnight_Open, Weekly_Open, 4H_Candle_Open, Daily_Open]
+      - phase: Manipulation
+        cn: 操纵
+        description: "Engineered stop run;False expansion;制造急切感让散户入场错误方向"
+        dual_purpose:
+          - "Engineering Short Liq (诱空) or Engineering Long Liq (诱多)"
+          - "Neutralizing Existing Longs/Shorts"
+      - phase: Distribution
+        cn: 分配
+        description: "真实方向展开;利用积累和操纵期间建立的流动性"
+    source: "Advanced Ch 7 + mentorship-2022-notes.md Ep 9"
+
+  - id: INTRADAY_MLP
+    name_cn: 日内版 (Morning-Lunch-PM)
+    tf_scope: "日内 (M1-H4)"
+    stages:
+      - phase: Morning_Establishes_Range
+        cn: 上午建立区间
+        typical_time: "9:30-11:30 ET"
+        role: "Accumulation + Manipulation"
+      - phase: Lunch_Retraces
+        cn: 午盘回撤
+        typical_time: "11:30-13:30 ET (或 12:00-13:30)"
+        role: "回撤窗 + retracement / sets up PM"
+      - phase: PM_Delivers_Expansion
+        cn: 下午交付扩张
+        typical_time: "13:30-16:00 ET"
+        role: "Distribution"
+    source: "mentorship-2026-lec-notes.md"
+
+# ========== 正确操作顺序 (Advanced Ch 7) ==========
+correct_operation_order:
+  description: "应用 PO3 的完整流程"
+  steps:
+    - step: 1
+      action: "HTF Bias 确立"
+    - step: 2
+      action: "Liquidity Draw 识别"
+    - step: 3
+      action: "PO3 Context 判定 (当前处于 A/M/D 哪阶段)"
+    - step: 4
+      action: "CISD / MSS 确认"
+    - step: 5
+      action: "Entry via PD Array"
+  philosophy:
+    - "Price = Time + Model"
+    - "Price without time = random"
+    - "Time is NOT optional"
+
+# ========== 时间窗 (经典 AMD 在各 TF 的典型时间) ==========
+timeframe_timing:
+  weekly:
+    accumulation_day: Monday-Tuesday
+    manipulation_day: Tuesday-Wednesday
+    distribution_day: Wednesday-Friday
+  daily:
+    accumulation_time: "00:00-07:00 ET (Midnight Open + Asia)"
+    manipulation_time: "07:00-10:00 ET (NY Open + Judas)"
+    distribution_time: "10:00-16:00 ET (NY AM + PM)"
+  four_hour:
+    note: "每根 4H candle 内部都有自己的 AMD"
+
+# ========== 关系 ==========
+related:
+  composed_of:
+    - JUDAS_SWING              # tier2, deferred (PO3 Manipulation 的同义表达,不单独建档)
+    - DISPLACEMENT             # Distribution 的标志
+    - LIQUIDITY_SWEEP          # Manipulation 的手段
+  depends_on:
+    - DRAW_ON_LIQUIDITY        # PO3 必须知道 DOL 才能判定 A/M/D
+    - HTF_KEY_LEVELS           # Accumulation 锚点基于 HTF 开盘
+  used_by:
+    - WEEKLY_BIAS_SOP
+    - DAILY_BIAS_SOP
+    - SESSION_BIAS_SOP
+    - MMXM_PHASE_TRACKING_SOP
+    - INTRADAY_PROFILE_BIAS_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: po3_version_default
+    type: str
+    default: "classic_amd"
+    allowed: ["classic_amd", "intraday_mlp", "both"]
+    description: "默认使用哪个 PO3 版本 (可同时应用)"
+  - name: accumulation_lookback_bars
+    type: int
+    default: 20
+    description: "Accumulation 阶段的识别回溯窗"
+  - name: manipulation_max_duration_minutes
+    type: int
+    default: 60
+    description: "Manipulation 阶段的典型时长 (日内,Judas 持续时间)"
+
+# ========== 备注 ==========
+notes: |
+  - 冲突 #015 裁决: 经典 AMD + 日内 MLP 两版并存 (合并规则 4.4 variants 字段)
+  - PO3 是 ICT 的底层哲学,适用于任何 TF
+  - Manipulation = Judas Swing 在经典 PO3 下的等价 (冲突 #016 裁决: 三种关系并列)
+  - "Time is NOT optional" 是 PO3 的核心元规则
+  - 日内 MLP 版本是 2026 Lec 的新表述,等价于经典 AMD 映射到日内时间
+
+version: "1.0"

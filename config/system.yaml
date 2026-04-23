@@ -1,0 +1,21 @@
+system:
+  timezone: America/New_York  # 所有时间计算基于此
+  run_mode: semi_auto         # semi_auto | unmanned
+
+  logging:
+    level: INFO
+    format: json
+    output: [stdout, file]
+    file_path: ./data/logs/ict_trader.log
+
+  redis:
+    url: !env REDIS_URL
+    key_prefix: "ict_trader:"
+
+  storage:
+    type: sqlite
+    path: !env SQLITE_PATH
+
+  health:
+    heartbeat_interval_seconds: 60
+    broker_timeout_seconds: 30

@@ -1,0 +1,127 @@
+id: SSL
+name_cn: 卖方流动性
+name_en: Sellside Liquidity
+aliases: [SSL, Sellside Liquidity, Sell Stops, Sell-Side Liquidity]
+category: liquidity
+subcategory: liquidity_pool
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/mentorship-2022-notes.md
+    section: "Ep 2 Sell stops below old lows"
+  - file: docs/reading-reports/pd-arrays-explained.md
+    section: "§22 Old Lows = SSL"
+  - file: docs/reading-reports/mastering-institutional-orderflow.md
+    section: "IOF 判别信号中的 SSL"
+  - file: docs_extraction/ict_liquidity_structure.md
+    section: "流动性本质 + Old Lows = SSL"
+  - inventory_ref: "concepts_inventory.md › liquidity/pools › SSL"
+
+# ========== 定义层 ==========
+definition:
+  short: "Old Lows 下方堆积的卖方止损 (sell stops) 池;Smart Money 的流动性目标。"
+  detailed: >
+    Sell Side Liquidity (SSL) 是堆积在旧低点下方的卖方止损挂单集合:
+    - 多头仓位的止损放在进场点下方
+    - 突破做空交易者的 sell stop 挂单放在支撑位下方
+    - 这些订单在价格触及时会被激活成为市场订单
+
+    SSL 是 Smart Money 必须 sweep 的流动性,以便自己能够以规模积累多仓。
+    在做多场景中,SSL 常被先 sweep 再反向。
+
+# ========== 形成条件 ==========
+formation_conditions:
+  required:
+    - "存在至少一个显著的 Old Low (swing low)"
+    - "时间跨度上产生过足够的交易者关注"
+  preferred:
+    - "Equal Lows (EQL) 形成 → SSL 密度更高"
+    - "心理整数位或技术位叠加"
+
+# ========== 流动性层级 ==========
+tier_classification:
+  - tier: major
+    cn: 主要
+    ref_timeframes: [weekly, monthly, quarterly, yearly]
+    examples: [PWL, PML, Yearly_Low]
+  - tier: medium
+    cn: 中等
+    ref_timeframes: [daily, h4, h1]
+    examples: [PDL, Daily_Session_Low]
+  - tier: minor
+    cn: 次要
+    ref_timeframes: [m15, m5, m1]
+    examples: [Session_L, Intraday_Swing_L]
+
+# ========== 状态机 ==========
+states:
+  - id: active
+    cn: 活跃
+    description: "SSL 水平识别,未被触及或突破"
+  - id: tapped
+    cn: 被触及
+    description: "价格 wick 触及 SSL 水平"
+  - id: swept
+    cn: 已扫
+    description: "价格 low 超过 SSL 水平 (sweep 事件)"
+  - id: broken
+    cn: 已突破
+    description: "价格实体收盘穿过 SSL 水平"
+  - id: mitigated
+    cn: 已再平衡
+    description: "突破后回踩 SSL 充当新 S/R"
+
+# ========== 使用规则 ==========
+usage:
+  as_dol_target:
+    description: "SSL 是做空 bias 下的 DOL 主要目标"
+  as_sweep_target:
+    description: "做多 bias 下,SSL 常被先 sweep 再反向 (Turtle Soup / Bullish MSS 前置)"
+  as_sl_invalidation:
+    description: "做多 SL 参考: SSL 突破 = bullish bias 失效"
+  as_tp:
+    description: "做空 TP 参考: 最近的 active SSL 池"
+
+# ========== 关系 ==========
+related:
+  family:
+    - BSL                     # 镜像概念 (独立建档)
+  parent:
+    - LIQUIDITY               # tier2, deferred (父概念)
+  depends_on:
+    - OLD_HIGH_LOW            # tier2, deferred (SSL 的锚点是 Old Lows)
+    - HTF_KEY_LEVELS          # PDL/PWL/PML 都是 SSL 候选
+  swept_by:
+    - LIQUIDITY_SWEEP         # SSL 被 sweep
+  triggers_when_swept:
+    - CISD                    # SSL sweep 常为 bullish CISD 的 step 1
+    - MSS                     # MSS 的 step 1 (bullish 场景)
+  used_by:
+    - DRAW_ON_LIQUIDITY
+    - LIQUIDITY_SWEEP_DETECTION_SOP
+    - KEY_LEVEL_MARKING_SOP
+    - DAILY_BIAS_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: min_ssl_age_bars
+    type: int
+    default: 20
+  - name: ssl_tier_priority
+    type: list
+    default: ["major", "medium", "minor"]
+  - name: equal_lows_threshold_ticks
+    type: int
+    default: 3
+  - name: sweep_confirmation_mode
+    type: str
+    default: "wick_or_body"
+    allowed: ["wick_only", "body_close", "wick_or_body"]
+
+# ========== 备注 ==========
+notes: |
+  - SSL 与 BSL 镜像对称,独立建档 (合并规则 4.5)
+  - EQL (Equal Lows) 是 SSL 的增强变体 (参见 EQUAL_HIGHS_LOWS)
+  - 多时间框架 SSL 叠加 = 高概率 DOL
+  - 流动性重要性层级: PML > PWL > PDL
+
+version: "1.0"

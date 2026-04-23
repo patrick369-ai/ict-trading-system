@@ -1,0 +1,143 @@
+id: INTERMARKET_ANALYSIS
+name_cn: 跨市场分析
+name_en: Intermarket Analysis
+aliases: [Intermarket, Cross-Market Analysis]
+category: meta
+subcategory: framework
+complexity: meta
+source_refs:
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m05a.md
+    section: "Intermarket 4 大类 lead-lag 6-12 月"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m02-m03.md
+    section: "m03 Macroeconomic → Microtechnical"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m05a.md
+    section: "Money Seeks Yield / Cracking Correlation"
+  - inventory_ref: "concepts_inventory.md › meta/framework › INTERMARKET_ANALYSIS (冲突 E-03 裁决纳入)"
+
+# ========== 定义层 ==========
+definition:
+  short: "Bonds / Commodities / Stocks / Currencies 四大类市场的 lead-lag 关系分析。"
+  detailed: >
+    Intermarket Analysis 是 ICT 宏观分析框架的核心之一,
+    基于 "市场不是孤立的" 这一观察,跨四大类市场建立相互依赖关系:
+    - **Bonds** (利率市场): 领先指标,资金成本基准
+    - **Commodities** (商品): 通胀指标,原材料成本
+    - **Stocks** (股票): 经济健康指标,风险偏好
+    - **Currencies** (外汇): 资本流动指标,相对强弱
+
+    **核心机制**:
+    - 四大类之间存在 **lead-lag 6-12 个月** 的传导链
+    - 链条方向 (典型): Bonds → Currencies → Stocks → Commodities
+    - 反向链也可能 (视宏观环境)
+
+    **Cracking Correlation** (m05a):
+    - 当四大类间的正常相关性被打破 → 宏观 bias 变化
+    - 常伴随 Quarterly Shift (3-4 个月)
+    - 例如 "Money Seeks Yield" 链断裂 → 股债同跌预警
+
+    **冲突 E-03 裁决**: 纳入项目作为 meta/framework;
+    不是 ICT 原生交易模型,但作为 HTF bias 构建工具有其价值。
+
+# ========== 四大类市场 ==========
+four_asset_classes:
+  - id: BONDS
+    cn: 债券 / 利率
+    examples: ["ZB (30Y)", "ZN (10Y)", "ZF (5Y)", "ZT (2Y)"]
+    role: "领先指标;资金成本"
+    typical_lead_lag: "领先 Stocks 3-6 个月"
+    key_insight: "收益率曲线变化预示宏观转折"
+
+  - id: COMMODITIES
+    cn: 商品
+    examples: ["GC (Gold)", "SI (Silver)", "CL (Crude)", "HG (Copper)"]
+    role: "通胀指标;原材料成本"
+    typical_lead_lag: "商品价格变动领先股市 3-6 个月 (尤其 Crude)"
+    key_insight: "商品通缩 → 股市承压"
+
+  - id: STOCKS
+    cn: 股票 / 指数
+    examples: ["ES (S&P 500)", "NQ (Nasdaq)", "YM (Dow)", "RTY (Russell)"]
+    role: "经济健康指标;风险偏好"
+    typical_lead_lag: "滞后 Bonds 3-6 个月"
+    project_primary: true     # 项目主力
+
+  - id: CURRENCIES
+    cn: 外汇
+    examples: ["DXY", "EUR/USD", "GBP/USD", "USD/JPY"]
+    role: "资本流动指标;相对强弱"
+    typical_lead_lag: "与 Bonds 同步或略后"
+
+# ========== 核心关系 ==========
+correlations:
+  - relationship: "Bonds ↑ → Dollar ↑ → Stocks eventually ↓"
+    description: "利率上升 → 美元走强 → 股市最终承压 (滞后 3-6 个月)"
+  - relationship: "Commodities ↑ → Inflation ↑ → Bonds ↓"
+    description: "商品上涨 → 通胀预期 → 利率上升 → 债券价格下降"
+  - relationship: "Gold ↑ + Stocks ↓"
+    description: "避险需求 → 金价上升 + 股市下跌 (典型 risk-off)"
+  - relationship: "Oil ↑ + Stocks ↓ (usually)"
+    description: "油价上升 → 成本上升 → 利润承压 (消费板块尤其敏感)"
+
+# ========== Money Seeks Yield 链 ==========
+money_seeks_yield_chain:
+  description: "ICT m05a 宏观共振判据"
+  logic: |
+    "资本永远流向更高收益率"
+    - 10Y T-Note yield vs DXY 共振 (正相关) → Trending 宏观
+    - 失振 (DXY ↑ 而 yield ↓) → Cracking Correlation → 宏观转折
+  application: "作为 HTF bias 的宏观确认"
+
+# ========== 使用规则 ==========
+usage:
+  for_htf_bias:
+    description: "Monthly / Quarterly bias 分析的核心工具"
+  for_filter:
+    description: "Intermarket 一致 → 高置信 bias;不一致 → 低置信"
+  for_entry_timing:
+    description: "Cracking Correlation 常伴随重大宏观转折 → 高概率 swing setup 时点"
+  for_project_context:
+    description: |
+      本项目标的是 Index / Metals / Energy 期货:
+      - Stocks 类 (MNQ/MES/MYM) 关注 Bonds + DXY + Commodities 的 lead
+      - Metals 类 (MGC/SI) 关注 DXY + Bonds + Global Inflation
+      - Energy 类 (MCL) 关注 DXY + 地缘政治 + Inflation
+
+# ========== 关系 ==========
+related:
+  includes:
+    - SMT_DIVERGENCE            # Intermarket 的具体应用之一 (三轨 SMT)
+    - DXY_EXTERNAL_REFERENCE    # Currencies 类的主要参考
+  feeds:
+    - MONTHLY_BIAS_SOP
+    - WEEKLY_BIAS_SOP
+  depends_on:
+    - HTF_KEY_LEVELS            # Bonds/Stocks 各自有自己的 key levels
+  used_by:
+    - MONTHLY_BIAS_SOP
+    - WEEKLY_BIAS_SOP
+    - SMT_DIVERGENCE_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: lead_lag_months
+    type: int
+    default: 6
+    description: "典型 lead-lag 周期 (6-12 月)"
+  - name: correlation_break_threshold
+    type: float
+    default: 0.3
+    description: "相关性变化超过 N 视为 Cracking Correlation"
+  - name: primary_intermarket_pairs
+    type: list
+    default: ["10Y_vs_DXY", "Gold_vs_DXY", "SPX_vs_VIX"]
+    description: "项目关注的主要 intermarket 对"
+
+# ========== 备注 ==========
+notes: |
+  - 冲突 E-03 裁决: Intermarket 作为 meta/framework 纳入 (ICT 宏观分析框架,不是外汇特有)
+  - lead-lag 6-12 个月是典型,特定宏观事件可打破
+  - Money Seeks Yield + Cracking Correlation 是 ICT 宏观独特判据
+  - 项目应用: Monthly/Weekly Bias 分析必考虑 Intermarket 一致性
+  - 实施: MONTHLY_BIAS_SOP / WEEKLY_BIAS_SOP 的 hybrid executor 中由 LLM 叙事化引用
+
+version: "1.0"

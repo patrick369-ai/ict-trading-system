@@ -1,0 +1,174 @@
+id: MACRO_WINDOW
+name_cn: 宏观时间窗
+name_en: Macro Window
+aliases: [Macro Time, Macro, ICT Macro, Macro Session]
+category: time
+subcategory: precision_time_window
+complexity: meta
+source_refs:
+  - file: docs/reading-reports/bias-to-execution.md
+    section: "9:50 Macro 核心使用"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 14 Time Macros + Ch 34 A+ Checklist Macro Windows"
+  - file: docs/reading-reports/pd-arrays-explained.md
+    section: "§21 1:50 Macro + §12 9:50 Macro"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 4 Step 4.1 Time Macros (6 个)"
+  - file: docs/reading-reports/mentorship-2026-lec-notes.md
+    section: "Lunch Hour Macro 11:30-13:30"
+  - inventory_ref: "concepts_inventory.md › time/macro (父概念 + 多 variants)"
+
+# ========== 定义层 ==========
+definition:
+  short: "Killzone 内的精细时间窗口;算法在此窗口内特定转换价格交付。"
+  detailed: >
+    Macro 时间窗是 Killzone 内的"亚 session"精细时段,通常 20 分钟左右。
+    算法在这些特定时间窗内转换 delivery,产生 displacement 和入场机会。
+
+    两问箴言 (Advanced Ch 14):
+    1. Who's making money right now?
+    2. Where are their stops sitting?
+    回答这两个问题就知道 macro move 想去哪。
+
+    冲突 #007 裁决: Macro 优先采"时间窗"含义 (macro_window);
+    原 2022Notes Ep 12 的"结构态含义"作为次要语义 (本 entity 不主导)。
+
+    按合并规则 4.4: 所有 Macro 时间窗合并为同一 YAML 的 variants。
+
+# ========== 变体 (6+ 个精细窗口) ==========
+variants:
+  - id: LONDON_MACRO_233
+    cn: 伦敦 Macro
+    ny_time: "02:33-03:00"
+    duration_minutes: 27
+    primary_role: "London Open KZ 内的精细 entry 窗"
+    source: "ICT_Trading_Playbook Part 4 Step 4.1"
+    importance: medium
+
+  - id: MACRO_850
+    cn: 8:50 Macro
+    ny_time: "08:50-09:10"
+    duration_minutes: 20
+    primary_role: "NY Open 前的 pre-market macro;最后窗口结构化"
+    source: "Advanced Ch 34 A+ Checklist + Playbook"
+    importance: medium
+
+  - id: MACRO_950
+    cn: 9:50 Macro
+    ny_time: "09:50-10:10"
+    duration_minutes: 20
+    primary_role: "**核心执行窗**;NY AM 主入场"
+    source: "bias-to-execution p11 核心; 全共识"
+    importance: highest
+    common_use: "新闻日 fallback 窗口 (9:30-10:00 被 1st PFVG 窗占用,10:00 开始 AM SB)"
+
+  - id: MACRO_1050
+    cn: 10:50 Macro
+    ny_time: "10:50-11:10"
+    duration_minutes: 20
+    primary_role: "AM Silver Bullet 后的延续 macro"
+    source: "2025-Masterclass + Advanced Ch 34"
+    importance: medium
+
+  - id: NY_LUNCH_MACRO_1150
+    cn: NY Lunch Macro (11:50)
+    ny_time: "11:50-12:10"
+    duration_minutes: 20
+    primary_role: "Lunch 前最后的 entry 窗"
+    source: "ICT_Trading_Playbook Part 4 Step 4.1"
+    importance: medium
+
+  - id: LUNCH_HOUR_MACRO_2026
+    cn: Lunch Hour Macro (2026 版)
+    ny_time_default: "11:30-13:30"
+    ny_time_london_influenced: "10:30-11:30"
+    duration_minutes: 120
+    primary_role: "**retracement 阶段**,非主交易时段"
+    source: "mentorship-2026-lec-notes (2026 新概念)"
+    importance: low_for_entry  # 仅作 retracement 定位,不作主入场
+    note: "受 London close 影响可前移;作为 price pullback 观察窗"
+
+  - id: PM_MACRO_150
+    cn: 1:50 PM Macro
+    ny_time: "13:50-14:10"
+    duration_minutes: 20
+    primary_role: "PM 入场 entry 窗"
+    source: "pd-arrays-explained §21 + Playbook"
+    importance: high
+
+  - id: MARKET_CLOSE_MACRO_315
+    cn: Market Close Macro
+    ny_time: "15:15-15:45"
+    duration_minutes: 30
+    primary_role: "Last Hour setups / True Day H/L 第二窗"
+    source: "ICT_Trading_Playbook Part 4 Step 4.1 + m10"
+    importance: medium
+
+# ========== 时间处理规则 ==========
+time_handling:
+  base_timezone: "America/New_York"
+  dst_aware: true
+  macro_window_boundaries_strict: true
+  enter_at_macro_start: "允许在 macro 开始前 N 分钟开始扫描 setup"
+  exit_condition: "macro 结束后已触发的 setup 仍可完成,但不可新开"
+
+# ========== 两问哲学 ==========
+two_questions_philosophy:
+  q1: "Who's making money right now? (谁在此时盈利?)"
+  q2: "Where are their stops sitting? (他们的止损在哪?)"
+  application: "回答这两个问题确定 macro move 的方向 (Smart Money 需要收割哪批流动性)"
+  source: "Advanced Ch 14"
+
+# ========== 使用规则 ==========
+usage_rules:
+  - "Macro 内 + 对向 liquidity 已 clear + HTF aligned = A+ Entry Checklist 要素"
+  - "9:50 Macro 是核心执行窗,多数入场案例集中在此"
+  - "新闻日策略: 9:50 Macro 或 10:00 新闻过后才参与"
+  - "Lunch Hour Macro 不作主入场,作 retracement 观察"
+  - "Macro 时间段与 HTF PDA 叠合 = 最高概率"
+
+# ========== 关系 ==========
+related:
+  parent:
+    - KILLZONE                  # Macro 是 Killzone 的精细子窗
+  overlaps_with:
+    - SILVER_BULLET_SOP         # SB 和某些 Macro 重叠 (如 AM SB 10-11 和 10:50 Macro)
+  used_by:
+    - SILVER_BULLET_SOP
+    - ICT_2022_ENTRY_SOP
+    - UNICORN_ENTRY_SOP
+    - OTE_ENTRY_SOP
+    - IFVG_ENTRY_SOP
+    - VENOM_MODEL_SOP
+    - DAILY_BIAS_SOP             # Daily Plan 必注明 expected macro
+    - RISK_GATE_SOP              # 非 Macro/KZ 时段 risk gate 降权
+
+# ========== 参数化 ==========
+parameters:
+  - name: macro_buffer_minutes_before
+    type: int
+    default: 2
+    description: "Macro 开始前 N 分钟准备 (扫描 setup)"
+  - name: macro_buffer_minutes_after
+    type: int
+    default: 5
+    description: "Macro 结束后 N 分钟允许已触发 setup 完成"
+  - name: allow_entry_within_macro_only
+    type: bool
+    default: true
+    description: "是否严格要求入场必须在 Macro 窗内 (vs Killzone 宽时段)"
+  - name: lunch_macro_is_entry_window
+    type: bool
+    default: false
+    description: "Lunch Hour Macro 是否允许入场 (默认 false,仅作 retracement 定位)"
+
+# ========== 备注 ==========
+notes: |
+  - 合并规则 4.4: 所有 Macro 时间窗合并为单一 YAML 的 variants
+  - 冲突 #007 裁决: Macro 优先"时间窗"语义 (本 entity),"结构态"语义次要保留到 notes
+  - 9:50 Macro 是项目底座"入场时间锚"的 #1 高频引用
+  - 6 个核心 Macro (Playbook Part 4): London 2:33 / 8:50 / 9:50 / NY Lunch 11:50 / 1:50 PM / Market Close 3:15
+  - 加上 10:50 和 Lunch Hour 2026 版共约 8-9 个 Macro 变体
+  - Silver Bullet 与 Macro 的关系: Silver Bullet 是 3 个特殊 Killzone 内窗 (03-04 / 10-11 / 14-15),与 Macro 有部分重叠
+
+version: "1.0"

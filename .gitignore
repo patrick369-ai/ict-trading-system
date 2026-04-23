@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+
+# Env
+.env
+.env.local
+.venv/
+venv/
+
+# Data (runtime)
+data/historical/*
+data/cache/*
+data/logs/*
+!data/historical/.gitkeep
+!data/cache/.gitkeep
+!data/logs/.gitkeep
+
+# IDE
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Project-specific
+.ict_trader_state/
+*.db
+*.db-journal

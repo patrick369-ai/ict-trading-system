@@ -1,0 +1,222 @@
+id: ICT_2022_ENTRY_SOP
+name_cn: ICT 2022 入场模型
+name_en: ICT 2022 Entry Model
+version: "1.0"
+type: entry_model
+executor: code_primary
+source_refs:
+  - file: docs/reading-reports/ict-5-entry-models.md
+    section: "Model 1: ICT 2022 Entry Model (p4-9)"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 3 ICT 2022 Model Framework"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 6.1 ICT 2022 Model"
+  - inventory_ref: "sops_inventory.md › entry › ICT_2022_ENTRY_SOP"
+
+trigger:
+  mode: event
+  events:
+    - MSS_EVENT
+    - NEW_LTF_CANDLE_CLOSED
+  timeframes: ["1m", "5m"]
+
+preconditions:
+  all_must_be_true:
+    - "当前时间在 Killzone 内 (NY_AM | NY_PM | LONDON_OPEN)"
+    - "daily_bias.confidence >= 0.6"
+    - "session_bias 已确认"
+    - "不在新闻 blackout 窗口 (NFP/FOMC ±10-30 分钟)"
+    - "今日未达到 daily loss limit (1 loss)"
+    - "当前未持仓或持仓数 < max_concurrent"
+    - "DOL 清晰 (stillness is king 原则)"
+
+depends_on_concepts:
+  - FVG
+  - LIQUIDITY_SWEEP
+  - DISPLACEMENT
+  - MSS
+  - PREMIUM_DISCOUNT
+  - DEALING_RANGE
+  - KILLZONE
+  - MACRO_WINDOW
+
+depends_on_sops:
+  - DAILY_BIAS_SOP
+  - SESSION_BIAS_SOP
+  - RISK_GATE_SOP
+  - LIQUIDITY_SWEEP_DETECTION_SOP
+  - MSS_DETECTION_SOP
+  - HTF_PDA_DETECTION_SOP
+
+inputs:
+  required:
+    - name: market_state
+      type: MarketState
+      source: real_time_pipeline
+    - name: daily_bias
+      type: DailyBiasOutput
+      source: redis
+    - name: session_bias
+      type: SessionBiasOutput
+      source: redis
+    - name: recent_mss_event
+      type: "MSSEvent | null"
+    - name: active_fvgs
+      type: "list[FVG]"
+      source: pda_engine
+    - name: atr_value
+      type: float
+
+detection_sequence:
+  note: "核心序列 (Liquidity → MSS + Displacement → FVG → PD Array) 任一步缺失 → no trade"
+
+  - step: 1
+    name: "确认 Liquidity Sweep"
+    logic: "最近 5 根 K 线内有 opposing side 的 liquidity raid (BSL for bearish, SSL for bullish)"
+    on_fail: return_no_signal
+
+  - step: 2
+    name: "确认 MSS + Displacement"
+    logic: |
+      sweep 后出现:
+      - Displacement (body close + ATR 倍数判据)
+      - MSS (突破 5m-1m 近期反向 swing)
+      - 两者合并为"一体两面" (Ch 3 口径)
+    on_fail: return_no_signal
+    max_wait_bars: 5
+
+  - step: 3
+    name: "识别 Displacement 中的 FVG"
+    logic: |
+      displacement 创造的 FVG (SIBI for bearish / BISI for bullish)
+    on_fail: return_no_signal
+
+  - step: 4
+    name: "PD Array 位置验证"
+    logic: |
+      - Bearish: FVG 必须在 EQ 或以上 (Premium)
+      - Bullish: FVG 必须在 EQ 或以下 (Discount)
+      - 参见 PREMIUM_DISCOUNT zones
+    on_fail: return_no_signal
+    critical: true
+
+  - step: 5
+    name: "时间窗验证"
+    logic: |
+      当前时间在:
+      - Killzone 内 (NY_AM 8:30-11:30 / NY_PM 13:30-16:00 / London_Open 02:00-05:00)
+      - 或 Macro Window 内 (9:50 / 10:50 / 1:50 PM 等)
+    on_fail: return_no_signal
+
+  - step: 6
+    name: "等待价格 retest FVG"
+    logic: |
+      价格回撤到 FVG 区间 (wick 触及即可,或 body 穿过)
+    timeout: "15 K 线"
+    on_timeout: invalidate_setup
+
+entry:
+  trigger: "Price tap FVG edge or CE"
+  price:
+    bearish: "Sell Limit 在 FVG low (edge,不在 CE)"
+    bullish: "Buy Limit 在 FVG high (edge)"
+  note: "5EM p7: 入场在 FVG 边缘,不是 CE"
+
+stop_loss:
+  method: swing_or_fvg_first_candle
+  formula: |
+    bearish: max(Swing High, FVG 第一根 K 线 high) + buffer_ticks
+    bullish: min(Swing Low, FVG 第一根 K 线 low) - buffer_ticks
+  parameters:
+    buffer_ticks: 2
+    max_sl_points_index: 10      # Index 10 points max
+    max_sl_points_fx_pips: 15    # FX 15 pips max
+
+take_profit:
+  targets:
+    - id: tp1
+      method: nearest_opposing_liquidity
+      description: "对向最近 BSL (做多) / SSL (做空)"
+      partial_close_pct: 50
+    - id: tp2
+      method: dol_target
+      fallback_rr: 2.5
+      description: "daily_bias.primary_dol"
+
+management:
+  after_tp1:
+    - "SL 移到 BE (entry price + 1 tick)"
+  after_tp2:
+    - "全部平仓"
+  trailing:
+    mode: structure_based
+    rule: "每形成新 swing 向 bias 方向时,SL 移到前一 swing 外"
+
+invalidation:
+  - condition: "价格 body close 反向穿过 FVG 底部(做多)/顶部(做空)"
+    action: "立即平仓"
+  - condition: "超过 15 根 K 线未触发入场"
+    action: "取消 setup"
+  - condition: "daily_bias invalidated"
+    action: "立即平仓 + 取消所有未触发 setup"
+  - condition: "反向 MSS 出现"
+    action: "立即平仓"
+
+output_schema:
+  type: TradeSignal
+  fields:
+    - name: signal
+      type: "enum[LONG, SHORT]"
+    - name: instrument
+      type: str
+    - name: entry_model
+      type: str
+      default: "ICT_2022"
+    - name: entry_pd_array
+      type: str
+      default: "FVG"
+    - name: entry_price
+      type: float
+    - name: stop_loss
+      type: float
+    - name: tp1
+      type: float
+    - name: tp2
+      type: float
+    - name: risk_reward
+      type: float
+    - name: confidence
+      type: "enum[HIGH, MEDIUM]"
+    - name: reasoning
+      type: string
+    - name: checklist_score
+      type: "str (e.g. 8/8)"
+
+performance:
+  max_execution_time_ms: 100
+  checks_per_bar: 1
+
+parameters:
+  - name: sequence_required
+    type: list
+    default: ["liquidity_sweep", "mss_displacement", "fvg_formed", "pd_array_zone"]
+    locked: true
+    description: "四步顺序缺一不可"
+  - name: entry_at_fvg_edge
+    type: bool
+    default: true
+    description: "入场在 FVG 边缘 (不在 CE)"
+  - name: max_wait_bars_for_retest
+    type: int
+    default: 15
+  - name: fractal_tf
+    type: list
+    default: ["1m", "5m", "15m", "30m", "1H", "4H"]
+    description: "Fractal: 逻辑在多个 TF 相同"
+
+notes: |
+  - **核心序列缺一不可**: If that sequence is missing → no trade (5EM p6)
+  - Entry 在 FVG 边缘,不在 CE (5EM p7 明确)
+  - Fractal: 适用 1m/5m/30m/1H/4H,逻辑相同,仅时间压缩不同
+  - 时间窗: AM Session 8:30-11:00 NY (最佳);PM Session 1:30 PM 起
+  - 纯代码检测,不调 LLM

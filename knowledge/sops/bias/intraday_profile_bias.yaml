@@ -1,0 +1,170 @@
+id: INTRADAY_PROFILE_BIAS_SOP
+name_cn: 日内 Profile 偏见分析
+name_en: Intraday Profile Bias Analysis
+version: "1.0"
+type: bias_analysis
+executor: hybrid
+source_refs:
+  - file: docs/reading-reports/daily-profiles.md
+    section: "3 种 Daily Profile 完整定义"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 32 NY Continuation Model (Profile #1 规范化) + Ch 33 Weekday Profile"
+  - file: docs/reading-reports/mastering-weekly-profiles.md
+    section: "Weekly Profile 3 种"
+  - inventory_ref: "sops_inventory.md › bias › INTRADAY_PROFILE_BIAS_SOP"
+
+# ========== 触发 ==========
+trigger:
+  mode: scheduled
+  frequency: daily
+  time: "07:00"
+  timezone: "America/New_York"
+  description: "每日 NY 07:00 执行,匹配当日 Daily Profile"
+
+# ========== 依赖 ==========
+depends_on_concepts:
+  - DAILY_PROFILE              # tier2, deferred (3 种日内剧本 LR-NYC/NYR/NYM;MVP 由本 SOP 直接承载)
+  - WEEKLY_RANGE_PROFILE        # 12 种周级
+  - WEEKDAY_PROFILE             # tier2, deferred (周内节奏)
+  - KILLZONE
+  - DRAW_ON_LIQUIDITY
+  - LIQUIDITY_SWEEP
+  - MSS
+  - CISD
+
+depends_on_sops:
+  - DAILY_BIAS_SOP
+  - WEEKLY_BIAS_SOP
+
+# ========== 输入 ==========
+inputs:
+  required:
+    - name: daily_bias
+      type: DailyBiasOutput
+      source: redis
+    - name: weekly_bias
+      type: WeeklyBiasOutput
+      source: redis
+    - name: london_session_summary
+      type: SessionSummary
+      description: "London 刚结束或接近结束,其 H/L 和结构"
+      source: computed
+    - name: m15_candles_current_day
+      type: "list[Candle]"
+      source: data_pipeline
+    - name: pdh_pdl
+      type: "tuple[float, float]"
+    - name: daily_open
+      type: float
+      description: "今日 00:00 开盘价"
+    - name: day_of_week
+      type: "enum[Mon, Tue, Wed, Thu, Fri]"
+
+# ========== 决策步骤 ==========
+decision_steps:
+  - step: 1
+    name: "分析 London session 做了什么"
+    logic: |
+      - London 的 H/L 位置 (vs daily range)
+      - 是否触达 1H key level?
+      - 是否形成 SMT / CISD 反转?
+      - 是否是 consolidation (未到 key level)?
+    output_field: london_behavior
+    critical: true
+
+  - step: 2
+    name: "匹配 Daily Profile 三分支"
+    logic: |
+      基于 london_behavior + daily_bias 匹配:
+      - **Profile #1 LR > NY Cont**: London 完成日内高/低 + CISD → NY 沿 daily bias 延续
+      - **Profile #2 NY Reversal**: London 未到 key level (ranges 或 driving but not tapped) → NY 亲自 tap + 反转
+      - **Profile #3 NY Manipulation**: London consolidation → NY 先反向 sweep + 反向扩张
+    output_field: daily_profile_match
+    executor_hint: llm
+
+  - step: 3
+    name: "匹配 Weekday Profile (补充)"
+    logic: |
+      Weekday Profile 正交维度:
+      - Mon: 重置
+      - Tue: 消化
+      - Wed: 操纵 (最关键)
+      - Thu: 分发
+      - Fri: TGIF
+      - 与 Daily Profile 结合 (例: Tue Bank Holiday + LR-NY Cont)
+    output_field: weekday_profile
+
+  - step: 4
+    name: "Weekly Profile 对照 (若已匹配)"
+    logic: |
+      - 从 weekly_bias.matched_weekly_profile 检查
+      - 若本日是 weekly profile 的 pivot day (Tue/Wed/Thu) → 加权
+    output_field: weekly_profile_alignment
+
+  - step: 5
+    name: "Unified Intraday Expectation"
+    logic: |
+      综合三个维度 (Daily Profile + Weekday Profile + Weekly Profile):
+      - 给出 NY AM / NY PM 预期行为
+      - 标注统一失效条件 (London 已朝 daily bias 方向扩张 → 今日低概率)
+      - 推荐主要 Entry Model 类型
+    output_field: intraday_plan
+    executor_hint: llm
+
+# ========== 输出 ==========
+output_schema:
+  type: IntradayProfileBiasOutput
+  fields:
+    - name: matched_daily_profile
+      type: "enum[LONDON_REV_NY_CONT, NY_REVERSAL_PROFILE, NY_MANIPULATION_PROFILE, no_match]"
+      required: true
+    - name: profile_confidence
+      type: float
+    - name: weekday_profile
+      type: "enum[Mon_reset, Tue_digest, Wed_manipulation, Thu_distribute, Fri_tgif]"
+    - name: weekly_profile_alignment
+      type: "bool | null"
+    - name: expected_ny_am_behavior
+      type: string
+    - name: expected_ny_pm_behavior
+      type: string
+    - name: recommended_entry_models
+      type: "list[EntryModelID]"
+      description: "基于 profile 推荐的 Entry Model 列表"
+    - name: unified_invalidation
+      type: string
+      description: "统一失效条件 (London 已扩张 → 低概率,等等)"
+    - name: narrative
+      type: string
+      language: zh
+
+# ========== 失效条件 ==========
+invalidation:
+  - condition: "London 已朝 daily bias 方向扩张"
+    action: "标记今日所有 profile 为 low-probability,降低仓位或不交易"
+    source: "daily-profiles.md 统一失效规则"
+  - condition: "Profile 特征连续 2 个 session 被违反"
+    action: "重匹配 profile 或降为 no_match"
+
+# ========== 缓存 ==========
+cache:
+  backend: redis
+  key: "bias:intraday_profile:{date}"
+  ttl_seconds: 86400
+
+# ========== 性能 ==========
+performance:
+  max_execution_time_seconds: 30
+
+# ========== 下游消费 ==========
+downstream_consumers:
+  - SESSION_BIAS_SOP            # Session 级 bias 参考 profile
+  - ALL_ENTRY_SOPS
+
+# ========== 备注 ==========
+notes: |
+  - executor = hybrid: step 1+3+4 代码计算,step 2+5 LLM
+  - 3 个 profile 维度 (Daily / Weekday / Weekly) 不是"三选一",是"正交叠加"
+  - Daily Profile 是最核心 (3 分支), Weekday/Weekly 作补充
+  - 统一失效规则: London 已朝 daily bias 方向扩张 → 今日低概率 (核心洞察 daily-profiles.md)
+  - 本 SOP 输出的 recommended_entry_models 指导 Entry SOP 的 model selection

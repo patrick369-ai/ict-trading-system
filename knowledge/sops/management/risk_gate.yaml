@@ -1,0 +1,175 @@
+id: RISK_GATE_SOP
+name_cn: 风控闸门
+name_en: Risk Gate
+version: "1.0"
+type: pre_execution_gate
+executor: code_primary
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 30 1st Presentation Risk Rules + Ch 34 A+ Checklist"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 5 Risk Management"
+  - inventory_ref: "sops_inventory.md › management › RISK_GATE_SOP (含 DAILY_LOSS_LIMIT 内嵌)"
+
+trigger:
+  mode: event
+  events:
+    - TRADE_SIGNAL_GENERATED     # 来自任何 Entry SOP
+
+preconditions:
+  required_input:
+    - "pending_trade_signal 存在"
+
+depends_on_concepts:
+  - DRAW_ON_LIQUIDITY
+  - KILLZONE
+  - MACRO_WINDOW
+
+depends_on_sops:
+  - DAILY_BIAS_SOP
+  - ECONOMIC_CALENDAR_SCAN_SOP
+
+inputs:
+  required:
+    - name: pending_trade_signal
+      type: TradeSignal
+      source: entry_sop
+    - name: account_equity
+      type: float
+      source: broker
+    - name: daily_loss_count
+      type: int
+      source: trade_registry
+      description: "今日已亏损笔数"
+    - name: current_positions
+      type: "list[Position]"
+      source: broker
+    - name: blackout_windows
+      type: "list[TimeWindow]"
+      source: redis
+    - name: daily_bias
+      type: DailyBiasOutput
+      source: redis
+
+detection_sequence:
+  note: "所有 gate 必须通过才允许下单"
+
+  - step: 1
+    name: "Daily Loss Limit 检查 (含 DAILY_LOSS_LIMIT 内嵌)"
+    logic: |
+      if daily_loss_count >= max_daily_losses:
+        BLOCK: "今日已达 loss limit,停止交易"
+    blocking: true
+
+  - step: 2
+    name: "仓位数检查"
+    logic: |
+      if len(current_positions) >= max_concurrent_positions:
+        BLOCK: "持仓数达上限"
+    blocking: true
+
+  - step: 3
+    name: "Daily Loss Percent 检查 (prop firm)"
+    logic: |
+      daily_dd = compute_daily_dd(account_equity, start_of_day_equity)
+      if daily_dd >= prop_firm_daily_limit_pct:
+        BLOCK: "触发 prop firm daily DD 红线"
+    blocking: true
+
+  - step: 4
+    name: "时间窗 blackout 检查"
+    logic: |
+      if current_time in blackout_windows:
+        BLOCK: "当前在新闻 blackout 窗口"
+    blocking: true
+
+  - step: 5
+    name: "Killzone / Macro 验证"
+    logic: |
+      if not (in_killzone or in_macro):
+        if pending_signal.session not in allowed_sessions:
+          BLOCK: "不在交易时间窗"
+    blocking: true
+
+  - step: 6
+    name: "DOL 清晰度"
+    logic: |
+      if daily_bias.dol_confidence < min_dol_confidence:
+        BLOCK: "DOL 不清晰,stillness is king"
+    blocking: true
+
+  - step: 7
+    name: "风险大小检查 (per trade)"
+    logic: |
+      sl_distance = abs(signal.entry_price - signal.stop_loss)
+      risk_amount = sl_distance × point_value × contracts
+      if risk_amount > account_equity × max_risk_per_trade_pct:
+        BLOCK: "单笔风险超 2%"
+    blocking: true
+
+  - step: 8
+    name: "HTF Alignment"
+    logic: |
+      if signal.direction != daily_bias.direction and not allow_counter_trend:
+        BLOCK: "与 HTF bias 冲突"
+    blocking: true
+
+  - step: 9
+    name: "RR 最小验证"
+    logic: |
+      rr = signal.tp2 / signal.stop_loss_distance
+      if rr < min_rr:
+        BLOCK: "RR 未达最小 (1:2)"
+    blocking: true
+
+output_schema:
+  type: RiskGateResult
+  fields:
+    - name: passed
+      type: bool
+      required: true
+    - name: blocked_reasons
+      type: "list[str]"
+    - name: approved_signal
+      type: "TradeSignal | null"
+      description: "若 passed,原 signal 原样通过"
+    - name: audit_log
+      type: dict
+
+performance:
+  max_execution_time_ms: 50
+
+parameters:
+  - name: max_risk_per_trade_pct
+    type: float
+    default: 0.02
+    description: "2% per trade (冲突裁决: locked)"
+    locked: true
+  - name: max_daily_losses
+    type: int
+    default: 1
+    locked: true
+    description: "1 loss / day (Advanced Ch 30 硬裁决)"
+  - name: max_concurrent_positions
+    type: int
+    default: 1
+  - name: min_rr
+    type: float
+    default: 2.0
+  - name: min_dol_confidence
+    type: float
+    default: 0.6
+  - name: prop_firm_daily_limit_pct
+    type: float
+    default: 0.04
+    description: "Prop firm 日限 (多数 4%)"
+  - name: allow_counter_trend
+    type: bool
+    default: false
+
+notes: |
+  - 内嵌 DAILY_LOSS_LIMIT (按合并规则 §2: RISK_GATE 吸收)
+  - 所有 blocking gates 必须通过
+  - 一笔 loss 即停,no revenge (Advanced Ch 30)
+  - 2% 上限 is locked (资金管理铁律)
+  - 与 TRADE_MANAGEMENT_SOP 协作: Risk Gate 是入场前;Trade Management 是持仓中

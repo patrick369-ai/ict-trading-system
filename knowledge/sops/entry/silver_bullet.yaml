@@ -1,0 +1,169 @@
+id: SILVER_BULLET_SOP
+name_cn: 银弹入场模型
+name_en: Silver Bullet Model
+version: "1.0"
+type: entry_model
+executor: code_primary
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 6 ICT Silver Bullet Model Explained"
+  - file: docs/reading-reports/mentorship-2024-lec-1-15.md
+    section: "Lec 7 Silver Bullet 10-11 AM 高冲击新闻日"
+  - file: docs_extraction/ict_entry_models.md
+    section: "§2 Silver Bullet"
+  - inventory_ref: "sops_inventory.md › entry › SILVER_BULLET_SOP"
+
+trigger:
+  mode: event
+  events:
+    - TIME_WINDOW_ENTERED
+    - NEW_LTF_CANDLE_CLOSED
+  time_windows:
+    - "03:00-04:00"    # London SB
+    - "10:00-11:00"    # NY AM SB
+    - "14:00-15:00"    # NY PM SB
+  timezone: "America/New_York"
+  timeframes: ["1m", "5m"]
+
+preconditions:
+  all_must_be_true:
+    - "当前时间在 Silver Bullet 三窗之一"
+    - "DOL 清晰 (SB 不需要 daily bias,但需要 DOL - Advanced Ch 6 罕见论断)"
+    - "不在新闻 blackout (数据前)"
+    - "今日未达 daily loss limit"
+
+depends_on_concepts:
+  - MACRO_WINDOW
+  - FVG
+  - LIQUIDITY_SWEEP
+  - DISPLACEMENT
+  - DRAW_ON_LIQUIDITY
+
+depends_on_sops:
+  - DAILY_BIAS_SOP             # 作参考,但 SB 可以不需要
+  - LIQUIDITY_SWEEP_DETECTION_SOP
+  - HTF_PDA_DETECTION_SOP
+  - RISK_GATE_SOP
+
+inputs:
+  required:
+    - name: market_state
+      type: MarketState
+    - name: current_dol
+      type: float
+      source: redis
+      description: "daily_bias.primary_dol 或 session_dol"
+    - name: recent_sweep_event
+      type: "LiquiditySweepEvent | null"
+    - name: active_fvgs
+      type: "list[FVG]"
+
+detection_sequence:
+  note: "SB 4 要素 (Advanced Ch 6): time + liquidity + FVG + minimum framework"
+
+  - step: 1
+    name: "时间窗验证"
+    logic: "当前时间在 SB 三窗内"
+    on_fail: return_no_signal
+
+  - step: 2
+    name: "Liquidity Sweep 发生"
+    logic: "最近 sweep event 存在"
+    on_fail: return_no_signal
+    max_wait_minutes: 30
+
+  - step: 3
+    name: "Displacement 出现"
+    logic: "sweep 后有 displacement (ATR 倍数判据)"
+    on_fail: return_no_signal
+
+  - step: 4
+    name: "Displacement 产生 FVG"
+    logic: "displacement 路径留下 FVG (SB 的核心 PDA)"
+    on_fail: return_no_signal
+
+  - step: 5
+    name: "最小阈值验证"
+    logic: |
+      - Index: 目标至少 10 points / 40 ticks (MNQ/MES 等)
+      - FX: 目标至少 15 pips
+      - 若距离 DOL < 最小阈值 → skip
+
+  - step: 6
+    name: "等待价格 retest FVG"
+    logic: "价格回踩 FVG"
+    timeout: "10 K 线"
+
+entry:
+  trigger: "Price tap FVG in SB window"
+  price: "FVG edge (做多在 FVG high,做空在 FVG low)"
+
+stop_loss:
+  method: fvg_extreme_plus_buffer
+  formula: |
+    做多: FVG 第一根 K 线 low - buffer_ticks
+    做空: FVG 第一根 K 线 high + buffer_ticks
+  parameters:
+    buffer_ticks: 2
+    max_sl_points_index: 10
+
+take_profit:
+  targets:
+    - id: tp1
+      method: 50pct_to_dol
+      partial_close_pct: 50
+    - id: tp2
+      method: dol_target
+  min_target_index_points: 10
+  min_target_fx_pips: 15
+
+management:
+  after_tp1:
+    - "SL 移到 BE"
+  trailing:
+    mode: structure_based
+  execute_then_step_aside:
+    description: "SB 不需要每天都有;连续盈利只执行当周需要的次数"
+    source: "Advanced Ch 6 Important Note"
+
+invalidation:
+  - condition: "价格 body close 反向穿过 FVG"
+    action: "立即平仓"
+  - condition: "SB 时间窗结束仍未入场"
+    action: "取消 setup,等下一个 SB 窗"
+  - condition: "出现反向 MSS"
+    action: "立即平仓"
+
+performance:
+  max_execution_time_ms: 100
+
+parameters:
+  - name: sb_windows_ny_et
+    type: list
+    default:
+      - {name: "London_SB", start: "03:00", end: "04:00"}
+      - {name: "NY_AM_SB", start: "10:00", end: "11:00"}
+      - {name: "NY_PM_SB", start: "14:00", end: "15:00"}
+    locked: true
+  - name: min_target_index_points
+    type: int
+    default: 10
+  - name: min_target_ticks
+    type: int
+    default: 40
+  - name: min_target_fx_pips
+    type: int
+    default: 15
+  - name: require_daily_bias
+    type: bool
+    default: false
+    description: "SB 罕见允许无 daily bias (Advanced Ch 6)"
+
+notes: |
+  - **本 SOP 无独立 concept 文件,SOP 自身即 SILVER_BULLET 概念定义** (time + liquidity + FVG + minimum framework 4 要素均编码在本 SOP 内)
+  - 外部文件若以 `SILVER_BULLET` 字符串引用,加载器应 alias 到 `SILVER_BULLET_SOP`
+  - **Advanced Ch 6 罕见论断**: SB 不需要 daily bias,只需要清晰 DOL
+  - 三窗: London 03-04 / AM 10-11 / PM 14-15 (全部 NY EST)
+  - 4 要素: Time + Liquidity + FVG + Minimum Framework
+  - Minimum Framework: Displacement + PD Array 反应 + 延续偏见 + FVG 完成
+  - "Execute, then step aside" 原则: 不必每天都有 SB

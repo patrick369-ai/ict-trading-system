@@ -1,0 +1,144 @@
+id: LIQUIDITY_VOID
+name_cn: 流动性空洞
+name_en: Liquidity Void
+aliases: [LV, Liquidity Void, Void]
+category: liquidity
+subcategory: liquidity_condition
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m01.md
+    section: "m01_06 严格定义 LV ≠ FVG (原版权威)"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m04.md
+    section: "m04_10/12 HTF FVG = LTF LV 统一性"
+  - file: docs_extraction/ict_liquidity_structure.md
+    section: "[NEW] Liquidity Void vs FVG 区别"
+  - file: docs_extraction/ict_core_framework.md
+    section: "External vs Internal Range Liquidity"
+  - inventory_ref: "concepts_inventory.md › liquidity/conditions › LIQUIDITY_VOID"
+
+# ========== 定义层 ==========
+definition:
+  short: "宏观单边带;一侧流动性极度缺乏造成的快速价格运动区间,可包含多个 FVG。"
+  detailed: >
+    Liquidity Void (LV) 是比 FVG 更宏观的概念:
+    - 一侧市场流动性极度缺乏 (缺买方 → bearish LV;缺卖方 → bullish LV)
+    - 价格以单边 aggressive 方式穿过
+    - 内部可能包含多个 FVG (严格分层,m01_06)
+
+    LV ≠ FVG (冲突 #025 裁决 - ICT 原版权威):
+    - FVG = 三根 K 线失衡 (精确几何)
+    - LV = 宏观单边带 (包含多个 FVG 的父结构)
+
+    另一视角 (m04_12): "HTF FVG = LTF LV" - 观察 TF 不同时两者可等价,但作为概念定义仍严格分层。
+
+# ========== 识别规则 ==========
+identification:
+  macro_level:
+    description: "在 HTF (如日/周线) 上寻找快速单边运动区间"
+    indicators:
+      - "K 线连续同向 (3+ 根)"
+      - "实体占主体,影线小"
+      - "跨越多个前期结构水平而未受阻"
+  micro_level:
+    description: "在 LTF 上,LV 内部通常含多个 FVG"
+    note: "LV 是 FVG 的宏观父结构"
+
+# ========== 变体 ==========
+variants:
+  - id: BULLISH_LV
+    name_cn: 看涨流动性空洞
+    direction: bullish
+    formation: "卖方流动性缺失 → 价格 aggressive 上涨"
+    behavior: "未来高概率回来填补 (rebalance)"
+  - id: BEARISH_LV
+    name_cn: 看跌流动性空洞
+    direction: bearish
+    formation: "买方流动性缺失 → 价格 aggressive 下跌"
+    behavior: "未来高概率回来填补"
+
+# ========== 与 FVG 的关系 ==========
+relation_to_fvg:
+  hierarchy: "LV 是 FVG 的宏观父结构"
+  differences:
+    - attribute: "K 线数"
+      fvg: "3 根 (精确几何)"
+      lv: "多根 (3+,无上限)"
+    - attribute: "内部结构"
+      fvg: "单一缺口"
+      lv: "可含多个 FVG"
+    - attribute: "回填保证"
+      fvg: "高概率回填"
+      lv: "不保证完全填充 (但倾向回补)"
+    - attribute: "尺度"
+      fvg: "微观 / 可见几何"
+      lv: "宏观 / 区间感"
+  usage_rule: "等 CE (50%) 后再考虑入场,不盲目在 Void 边缘入场"
+
+# ========== 状态机 ==========
+states:
+  - id: active
+    cn: 活跃
+    description: "LV 形成后未被触及"
+  - id: partially_filled
+    cn: 部分填充
+    description: "价格回到 LV 内但未完全填补"
+  - id: fully_filled
+    cn: 完全填充
+    description: "价格穿过 LV 的对侧边界,完全 rebalance"
+
+# ========== 使用规则 ==========
+usage:
+  as_dol_target:
+    description: "未完全填充的 LV 是强 DOL 候选 (IRL 的一部分)"
+    note: "冲突 #001 裁决: IRL 只含 FVG,但 LV 作为 FVG 的宏观父结构,间接属于 IRL 家族"
+  as_bias_confirmation:
+    description: "LV 方向 = HTF bias 方向 (算法单边运动意图)"
+  for_targeting:
+    description: "LV 的 CE (50%) 是关键反应位,作为 TP 或入场候选"
+
+# ========== 关系 ==========
+related:
+  contains:
+    - FVG                     # LV 可含多个 FVG (严格分层)
+  parent_of:
+    - FVG                     # HTF LV 的子结构可以是 LTF FVG
+  depends_on:
+    - DISPLACEMENT            # LV 由强单边 displacement 创造
+  contrasts_with:
+    - FVG                     # 精确几何 vs 宏观区间
+    - BALANCED_PRICE_RANGE    # tier2, deferred (LV 单边;BPR 双向重叠)
+  used_by:
+    - DRAW_ON_LIQUIDITY
+    - HTF_PDA_DETECTION_SOP
+    - KEY_LEVEL_MARKING_SOP
+    - WEEKLY_BIAS_SOP
+    - DAILY_BIAS_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: min_consecutive_candles
+    type: int
+    default: 3
+    description: "构成 LV 的最少连续同向 K 线数"
+  - name: min_total_range_atr_multiple
+    type: float
+    default: 3.0
+    description: "LV 整体跨度相对 ATR 的最小倍数"
+  - name: body_ratio_min
+    type: float
+    default: 0.7
+    description: "LV 内每根 K 线的实体占比最小值 (过滤震荡)"
+  - name: ce_tolerance_ticks
+    type: int
+    default: 2
+    description: "判定价格触及 LV CE 的 tick 容差"
+
+# ========== 备注 ==========
+notes: |
+  - 冲突 #025 裁决: LV 是宏观单边带,可包含多个 FVG (m01_06 严格分层)
+  - m04_12 的 "HTF FVG = LTF LV" 是观察角度,不是定义;两者在不同 TF 可等价,但作为结构定义仍分层
+  - 冲突 #001 裁决: IRL 只含 FVG;但 LV 作为 FVG 的宏观父结构,间接属于 IRL 家族
+  - LV 的回填不保证 (与 FVG 不同);操作上等 CE 后再入场
+  - Breakaway Gap 是一种 LV 的特例 (不回填的宏观单边)
+
+version: "1.0"

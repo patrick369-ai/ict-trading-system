@@ -1,0 +1,107 @@
+id: POST_TRADE_REVIEW_SOP
+name_cn: 交易后复盘
+name_en: Post-Trade Review
+version: "1.0"
+type: review
+executor: hybrid
+source_refs:
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 5 交易日志节"
+  - file: docs_extraction/ict_execution_rules.md
+    section: "交易日志要素"
+  - inventory_ref: "sops_inventory.md › review › POST_TRADE_REVIEW_SOP"
+
+trigger:
+  mode: event
+  events:
+    - TRADE_CLOSED
+    - TRADE_STOPPED_OUT
+    - TRADE_INVALIDATED
+
+depends_on_sops:
+  - TRADE_MANAGEMENT_SOP
+
+inputs:
+  required:
+    - name: closed_trade
+      type: Trade
+    - name: trade_signal_original
+      type: TradeSignal
+    - name: daily_bias_snapshot
+      type: DailyBiasOutput
+    - name: realized_pnl
+      type: float
+    - name: actual_duration_bars
+      type: int
+    - name: chart_snapshot
+      type: ChartImage
+      source: screenshot_service
+
+decision_steps:
+  - step: 1
+    name: "核对 checklist 执行度"
+    logic: |
+      对比 A+ Checklist 8 点是否全部通过
+    executor_hint: code
+
+  - step: 2
+    name: "计算执行品质"
+    logic: |
+      - Entry 偏离计划 tick 数
+      - Actual RR vs Planned RR
+      - SL / TP 实际价 vs 计划价
+    executor_hint: code
+
+  - step: 3
+    name: "bias 吻合度"
+    logic: |
+      - 实际方向 vs daily_bias direction
+      - HTF narrative 是否如预期
+    executor_hint: code
+
+  - step: 4
+    name: "反思生成 (hybrid LLM)"
+    logic: |
+      LLM 根据数据生成:
+      - 执行亮点
+      - 错误模式
+      - 下次改进
+    executor_hint: llm
+
+  - step: 5
+    name: "持久化"
+    logic: "写入 trade_log (SQLite / Postgres)"
+
+output_schema:
+  type: PostTradeReview
+  fields:
+    - name: trade_id
+      type: str
+    - name: entry_model_used
+      type: str
+    - name: pd_array_used
+      type: str
+    - name: planned_rr
+      type: float
+    - name: actual_rr
+      type: float
+    - name: checklist_score
+      type: str
+    - name: execution_deviation
+      type: dict
+    - name: bias_alignment_ex_post
+      type: "enum[aligned, partially_aligned, misaligned]"
+    - name: lessons
+      type: "list[str]"
+      language: zh
+    - name: screenshot_path
+      type: str
+
+performance:
+  max_execution_time_seconds: 30
+
+notes: |
+  - 每笔 trade 结束后运行
+  - Hybrid: 数据计算由代码,反思由 LLM
+  - 输出持久化供 DAILY_REVIEW / WEEKLY_REVIEW 聚合使用
+  - 重要字段: lessons 是交易日志的核心价值

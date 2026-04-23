@@ -1,0 +1,120 @@
+id: ECONOMIC_CALENDAR_SCAN_SOP
+name_cn: 经济日历扫描
+name_en: Economic Calendar Scan
+version: "1.0"
+type: news_filter
+executor: code_primary
+source_refs:
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 2 Step 2.4 经济日历检查"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m04.md
+    section: "Lec 4_01 经济日历 + DOL 确认"
+  - inventory_ref: "sops_inventory.md › analysis › ECONOMIC_CALENDAR_SCAN_SOP"
+
+trigger:
+  mode: scheduled
+  events:
+    - frequency: weekly
+      time: "Sun 17:00"
+    - frequency: daily
+      time: "05:00"
+  timezone: "America/New_York"
+
+depends_on_concepts:
+  - KILLZONE
+
+depends_on_sops:
+  - SILVER_BULLET_SOP           # 新闻日前的 SB 三窗必须与 calendar 协调
+
+inputs:
+  required:
+    - name: calendar_data
+      type: "list[NewsEvent]"
+      source: external_data
+      description: "ForexFactory / Investing.com / etc"
+    - name: target_currencies
+      type: list
+      default: ["USD"]
+      description: "项目主要关注 USD (期货)"
+    - name: date_range
+      type: "tuple[date, date]"
+
+detection_sequence:
+  - step: 1
+    name: "筛选高冲击事件"
+    logic: |
+      标注以下事件 (impact=high):
+      - NFP (Non-Farm Payrolls)
+      - CPI (Consumer Price Index)
+      - FOMC (Federal Open Market Committee)
+      - PPI (Producer Price Index)
+      - FED 讲话 (Powell / FOMC 成员)
+      - GDP, Unemployment Rate, Retail Sales
+      - 银行假日
+
+  - step: 2
+    name: "标注时间窗"
+    logic: |
+      每事件标:
+      - 发布时间 (NY EST)
+      - blackout window: 发布前 30min + 发布后 10-30min 不入场
+      - 与 Killzone 的重叠 (特别是 NY AM)
+
+  - step: 3
+    name: "特殊规则"
+    logic: |
+      - NFP 周: Monday 可做 (其它周 Mon 不做)
+      - FOMC 周: Wednesday 停手
+      - Jackson Hole 3 天: tight stop + partial
+      - Bank Holiday: 前后各 1 天 caution;当日低量不入场
+
+  - step: 4
+    name: "Seek & Destroy 警告"
+    logic: |
+      - 假日后第一天
+      - 前日 HTF 目标已达
+      - 生成 caution days 列表
+
+output_schema:
+  type: EconomicCalendarScan
+  fields:
+    - name: high_impact_events
+      type: "list[NewsEvent]"
+    - name: blackout_windows
+      type: "list[TimeWindow]"
+      description: "禁入场时段列表"
+    - name: caution_days
+      type: "list[Date]"
+    - name: special_rules_triggered
+      type: "list[str]"
+      description: "例如 ['NFP_week', 'FOMC_week', 'Jackson_Hole']"
+    - name: weekly_narrative
+      type: string
+      language: zh
+
+cache:
+  backend: redis
+  key: "econ_calendar:{week}"
+  ttl_seconds: 604800
+
+performance:
+  max_execution_time_seconds: 30
+
+parameters:
+  - name: blackout_minutes_before
+    type: int
+    default: 30
+  - name: blackout_minutes_after_high
+    type: int
+    default: 10
+  - name: blackout_minutes_after_fomc
+    type: int
+    default: 30
+  - name: calendar_sources
+    type: list
+    default: ["forexfactory", "investing"]
+
+notes: |
+  - 纯代码实现,外部 API 调用 (WebFetch / Forex Factory scraping)
+  - 下游消费: WEEKLY_BIAS / DAILY_BIAS / RISK_GATE 都引用其输出
+  - NFP / FOMC 是最高优先级;Jackson Hole 作特殊处理 (2024 Lec 14)

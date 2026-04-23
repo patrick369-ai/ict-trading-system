@@ -1,0 +1,166 @@
+id: OSOK_ENTRY_SOP
+name_cn: 一击即中入场框架
+name_en: One Shot One Kill Framework
+version: "1.0"
+type: entry_model
+executor: hybrid
+source_refs:
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m06-m07.md
+    section: "m07_08 OSOK 13 步程序"
+  - file: docs_extraction/ict_entry_models.md
+    section: "[NEW] 22. One Shot One Kill"
+  - inventory_ref: "sops_inventory.md › entry › OSOK_ENTRY_SOP"
+
+trigger:
+  mode: scheduled
+  frequency: weekly
+  time: "Sun 20:00"             # Weekly OSOK 锚点规划
+  timezone: "America/New_York"
+  events:
+    - WEEKLY_BIAS_COMPLETE
+
+preconditions:
+  all_must_be_true:
+    - "Weekly Bias 已明确"
+    - "HTF DOL 清晰"
+    - "不在 FOMC / NFP 周 (可选)"
+
+depends_on_concepts:
+  - DRAW_ON_LIQUIDITY
+  - IPDA_LOOKBACK
+  - WEEKLY_RANGE_PROFILE
+  - MSS
+  - HTF_KEY_LEVELS
+
+depends_on_sops:
+  - WEEKLY_BIAS_SOP
+  - DAILY_BIAS_SOP
+  - MSS_DETECTION_SOP
+  - RISK_GATE_SOP
+
+inputs:
+  required:
+    - name: weekly_bias
+      type: WeeklyBiasOutput
+    - name: weekly_profile
+      type: "WeeklyProfileID | null"
+    - name: pmh_pml
+      type: "tuple[float, float]"
+    - name: pwh_pwl
+      type: "tuple[float, float]"
+
+decision_steps:
+  note: "13 步程序 (m07_08 原版完整)"
+
+  - step: 1
+    name: "Preparation - 识别月度/周度 DOL"
+    executor_hint: code
+  - step: 2
+    name: "Discovery - 扫描 HTF PDA 簇"
+    executor_hint: code
+  - step: 3
+    name: "Planning - 拟定周内关键日"
+    logic: "基于 Weekly Profile 匹配 pivot day (Tue/Wed/Thu)"
+    executor_hint: llm
+  - step: 4
+    name: "Bias 强度确认"
+    executor_hint: code
+  - step: 5
+    name: "MSS 时机等待 (pivot day 前后)"
+    executor_hint: code
+  - step: 6
+    name: "LTF Entry Model 选择 (UNICORN / OTE / 2022)"
+    executor_hint: code
+  - step: 7
+    name: "入场执行"
+    executor_hint: code
+  - step: 8
+    name: "初始风控 (2% rule + SL in structure)"
+    executor_hint: code
+  - step: 9
+    name: "首个 25% partial"
+    executor_hint: code
+  - step: 10
+    name: "移 SL 到 BE"
+    executor_hint: code
+  - step: 11
+    name: "追击 HTF DOL"
+    executor_hint: code
+  - step: 12
+    name: "TP at DOL"
+    executor_hint: code
+  - step: 13
+    name: "Management - 停止该周交易"
+    executor_hint: code
+
+entry:
+  trigger: "OSOK 完整 13 步走到 step 7"
+  note: "OSOK 是 Weekly 级别的一笔,不是日内频繁交易"
+
+stop_loss:
+  method: htf_structure_outside
+  formula: "swing 极值或 Daily 关键水平外"
+  parameters:
+    max_sl_weekly_ticks: 50        # CPM_09: 50-75 pip/周 weekly target
+
+take_profit:
+  targets:
+    - id: tp_weekly
+      method: weekly_dol
+      description: "本周 primary DOL (PWH/PWL 或对向 HTF liquidity)"
+  weekly_target_ticks: 50-75
+
+management:
+  one_shot_one_kill_principle:
+    - "每周只做一笔"
+    - "达到 TP → 停止该周交易"
+    - "止损 → 停止该周交易"
+  after_tp_partial:
+    - "25% 达标移 BE"
+
+invalidation:
+  - condition: "Weekly Bias invalidated"
+    action: "取消 OSOK"
+  - condition: "本周已完成一笔 (无论盈亏)"
+    action: "本周不再入场"
+
+output_schema:
+  type: OSOKWeeklyPlan
+  fields:
+    - name: weekly_direction
+      type: "enum[bullish, bearish]"
+    - name: target_dol
+      type: float
+    - name: expected_pivot_day
+      type: str
+    - name: pre_planned_entry_models
+      type: list
+    - name: invalidation_level
+      type: float
+    - name: weekly_rr_estimate
+      type: float
+
+performance:
+  max_execution_time_seconds: 60
+
+parameters:
+  - name: max_trades_per_week
+    type: int
+    default: 1
+    locked: true
+  - name: weekly_target_ticks_min
+    type: int
+    default: 50
+  - name: weekly_target_ticks_max
+    type: int
+    default: 75
+  - name: stop_on_weekly_done
+    type: bool
+    default: true
+
+notes: |
+  - OSOK = 每周一笔 (CPM_09 Model #9 目标 50-75 pip/周)
+  - 13 步程序完整 (m07_08 原版)
+  - Hybrid: step 3 (Planning) 由 LLM 叙事化;其它由代码
+  - Weekly 级别,与日内 Entry SOP 并行运行但独立决策
+  - Weekly 已完成 OSOK → 本周不再入场其它 Entry Model (可选硬规则)

@@ -1,0 +1,127 @@
+id: HTF_PDA_DETECTION_SOP
+name_cn: HTF PD Array 检测
+name_en: HTF PD Array Detection
+version: "1.0"
+type: pda_detection
+executor: code_primary
+source_refs:
+  - file: docs/reading-reports/pd-arrays-explained.md
+    section: "15 种 PD Array 完整定义"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 1 PD Array Complete Reference"
+  - inventory_ref: "sops_inventory.md › analysis › HTF_PDA_DETECTION_SOP"
+
+trigger:
+  mode: event
+  events:
+    - NEW_HTF_CANDLE_CLOSED
+  timeframes: ["M", "W", "D", "4H", "1H"]
+
+depends_on_concepts:
+  - FVG
+  - ORDER_BLOCK
+  - BREAKER_BLOCK
+  - INVERSION_FVG
+  - PROPULSION_BLOCK
+  - LIQUIDITY_VOID
+  - NWOG
+  - NDOG
+  - CE
+  - MEAN_THRESHOLD
+
+inputs:
+  required:
+    - name: candles_on_timeframe
+      type: "list[Candle]"
+      source: data_pipeline
+    - name: timeframe
+      type: str
+    - name: symbol
+      type: str
+    - name: atr_lookback
+      type: float
+      description: "用于 displacement 判据"
+
+detection_sequence:
+  - step: 1
+    name: "Scan FVG"
+    logic: |
+      三根 K 线检测:
+      - K[i-1].high < K[i+1].low → BISI
+      - K[i-1].low > K[i+1].high → SIBI
+      - 中间 K 线 displacement 验证 (参见 DISPLACEMENT params)
+
+  - step: 2
+    name: "Scan OB"
+    logic: |
+      - displacement 前最后 opposing candle
+      - 要求 displacement follow,leave FVG (Playbook 口径)
+
+  - step: 3
+    name: "Scan Breaker"
+    logic: |
+      - swing sweep + MSS + 反色 candle body close 回原 swing 区
+
+  - step: 4
+    name: "Scan IFVG"
+    logic: |
+      - 已 active FVG 被 body close 反向穿过 → 翻转为 IFVG
+
+  - step: 5
+    name: "Scan PB (tier2 但在 detection 中保留)"
+    logic: |
+      - 反色 candle 回到 pre-existing aligned OB
+      - body 50% mean threshold 判失效
+
+  - step: 6
+    name: "Scan LV"
+    logic: |
+      - 3+ 根连续同向 candle + body ratio > min
+      - 跨越多个前期 structure
+
+  - step: 7
+    name: "Scan Gap 类 (NWOG/NDOG)"
+    logic: |
+      - NWOG: Fri close vs Sun open
+      - NDOG: 17:00 close vs 18:00 open
+      - ORG: 前日 16:00 vs 今日 9:30 (tier2)
+
+  - step: 8
+    name: "State 更新"
+    logic: |
+      对已有 PDA 列表更新状态:
+      - active / tested / mitigated / inverted / expired
+
+output_schema:
+  type: PDAList
+  fields:
+    - name: active_pdas
+      type: "list[PDA]"
+      description: "所有 active 的 PD Array,含 id / type / top / bottom / ce / tf / state"
+    - name: newly_formed
+      type: "list[PDA]"
+    - name: state_changes
+      type: "list[PDAStateChange]"
+
+performance:
+  max_execution_time_ms: 2000
+  retry_on_failure: 1
+
+parameters:
+  - name: min_fvg_size_ticks
+    type: int
+    default: 1
+  - name: displacement_atr_multiple
+    type: float
+    default: 1.5
+  - name: lv_min_consecutive_bars
+    type: int
+    default: 3
+  - name: require_displacement_for_ob
+    type: bool
+    default: true
+
+notes: |
+  - 在多个 TF 上并行运行 (Monthly/Weekly/Daily/4H/1H)
+  - 下游: Entry Model SOP 从本 SOP 消费 PDA 候选
+  - 单次扫描所有 15 种 PDA (本 SOP 内全量覆盖,不按 tier2 筛选)

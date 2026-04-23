@@ -1,0 +1,18 @@
+providers:
+  primary: anthropic
+  fallback_chain: [anthropic_backup, gemini]
+
+routing:
+  weekly_bias: opus
+  daily_bias: sonnet
+  session_bias: sonnet
+  orderflow: haiku
+  post_trade_review: sonnet
+  weekly_review: opus
+
+caching:
+  enabled: true
+  keep_alive_interval_seconds: 240  # 4 分钟 keep-alive
+
+timeout_seconds: 30
+max_retries: 3

@@ -1,0 +1,136 @@
+id: POSITION_SIZING_SOP
+name_cn: 仓位计算
+name_en: Position Sizing
+version: "1.0"
+type: pre_execution
+executor: code_primary
+source_refs:
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 5 仓位计算节"
+  - inventory_ref: "sops_inventory.md › management › POSITION_SIZING_SOP"
+
+trigger:
+  mode: event
+  events:
+    - RISK_GATE_PASSED
+
+inputs:
+  required:
+    - name: approved_signal
+      type: TradeSignal
+      source: risk_gate
+    - name: account_equity
+      type: float
+    - name: instrument_spec
+      type: InstrumentSpec
+      description: "含 tick_value / point_value / tick_size"
+
+detection_sequence:
+  - step: 1
+    name: "计算 Account Risk"
+    logic: |
+      account_risk_dollars = account_equity × max_risk_per_trade_pct (2%)
+
+  - step: 2
+    name: "计算 SL Distance ($)"
+    logic: |
+      sl_distance_price = abs(entry_price - stop_loss)
+      sl_distance_dollars = sl_distance_price × point_value × 1_contract
+
+  - step: 3
+    name: "计算 Position Size"
+    logic: |
+      position_size = floor(account_risk_dollars / sl_distance_dollars)
+      # floor 确保不超风险
+      # 至少 1 contract (若连 1 都超,skip)
+
+  - step: 4
+    name: "标的适配 (std vs micro)"
+    logic: |
+      - ES $50/pt → MES $5/pt (10x smaller)
+      - NQ $20/pt → MNQ $2/pt
+      - YM $5/pt → MYM $0.50/pt
+      - GC $100/pt → MGC $10/pt
+      - 优先用 micro 提高精度
+
+output_schema:
+  type: PositionSizingResult
+  fields:
+    - name: contracts
+      type: int
+      required: true
+    - name: instrument
+      type: str
+    - name: risk_dollars
+      type: float
+    - name: sl_distance_price
+      type: float
+    - name: margin_required
+      type: float
+
+performance:
+  max_execution_time_ms: 10
+
+parameters:
+  - name: max_risk_per_trade_pct
+    type: float
+    default: 0.02
+    locked: true
+  - name: min_contracts
+    type: int
+    default: 1
+  - name: prefer_micro
+    type: bool
+    default: true
+
+instrument_spec_reference:
+  - instrument: ES
+    point_value: 50
+    tick_size: 0.25
+    tick_value: 12.50
+  - instrument: MES
+    point_value: 5
+    tick_size: 0.25
+    tick_value: 1.25
+  - instrument: NQ
+    point_value: 20
+    tick_size: 0.25
+    tick_value: 5.00
+  - instrument: MNQ
+    point_value: 2
+    tick_size: 0.25
+    tick_value: 0.50
+  - instrument: YM
+    point_value: 5
+    tick_size: 1
+    tick_value: 5.00
+  - instrument: MYM
+    point_value: 0.50
+    tick_size: 1
+    tick_value: 0.50
+  - instrument: GC
+    point_value: 100
+    tick_size: 0.10
+    tick_value: 10.00
+  - instrument: MGC
+    point_value: 10
+    tick_size: 0.10
+    tick_value: 1.00
+  - instrument: SI
+    point_value: 5000
+    tick_size: 0.005
+    tick_value: 25.00
+  - instrument: CL
+    point_value: 1000
+    tick_size: 0.01
+    tick_value: 10.00
+  - instrument: MCL
+    point_value: 100
+    tick_size: 0.01
+    tick_value: 1.00
+
+notes: |
+  - 公式: Pos = floor(account_risk / sl_distance_dollars)
+  - 2% rule is locked (与 RISK_GATE 共享)
+  - Micro 合约优先 (更精细仓位控制)
+  - 输入 instrument_spec 可从 Playbook Part 0 META 表加载

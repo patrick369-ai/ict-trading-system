@@ -1,0 +1,120 @@
+id: IPDA_LOOKBACK_SOP
+name_cn: IPDA 回溯区间计算
+name_en: IPDA Lookback Range Computation
+version: "1.0"
+type: range_computation
+executor: code_primary
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 33 IPDA 20-Day Weekly Routine"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m05a.md
+    section: "IPDA 20/40/60 day range"
+  - inventory_ref: "sops_inventory.md › analysis › IPDA_LOOKBACK_SOP"
+
+trigger:
+  mode: scheduled
+  events:
+    - frequency: weekly
+      time: "Mon 04:00"
+      label: "每周一全量重算"
+    - frequency: daily
+      time: "00:15"
+      label: "每日增量更新"
+  timezone: "America/New_York"
+
+depends_on_concepts:
+  - IPDA_LOOKBACK
+  - DEALING_RANGE
+
+inputs:
+  required:
+    - name: daily_candles_90d
+      type: "list[Candle]"
+      source: data_pipeline
+      description: "足够覆盖 60-day lookback"
+    - name: symbol
+      type: str
+
+detection_sequence:
+  - step: 1
+    name: "计算 20-day IPDA"
+    logic: |
+      取最近 20 个交易日 (exclude weekends + holidays):
+      - 20D_high = max(high[-20:])
+      - 20D_low = min(low[-20:])
+      - 20D_range = 20D_high - 20D_low
+      - EQ = (20D_high + 20D_low) / 2
+      - Q25 = 20D_low + 0.25 × range
+      - Q75 = 20D_low + 0.75 × range
+
+  - step: 2
+    name: "计算 40-day IPDA"
+    logic: "同上,lookback=40"
+
+  - step: 3
+    name: "计算 60-day IPDA"
+    logic: "同上,lookback=60"
+
+  - step: 4
+    name: "当前价格位置判断"
+    logic: |
+      对每个 IPDA:
+      - position_ratio = (current_price - low) / range
+      - zone = premium (>0.5) / discount (<0.5) / equilibrium
+      - in_heart = 0.25 < ratio < 0.75
+
+  - step: 5
+    name: "Cast Forward 检查"
+    logic: |
+      - 当前周期从上次 Quarterly Shift 起已过几日?
+      - 接近 60 天 → 警告 Quarterly Shift 可能
+
+output_schema:
+  type: IPDALookbackState
+  fields:
+    - name: ipda_20_day
+      type: IPDARange
+      required: true
+    - name: ipda_40_day
+      type: IPDARange
+      required: true
+    - name: ipda_60_day
+      type: IPDARange
+      required: true
+    - name: current_price_position
+      type: dict
+      description: "对每个 lookback 的 zone 判断"
+    - name: cast_forward_days_elapsed
+      type: int
+    - name: quarterly_shift_warning
+      type: bool
+
+invalidation:
+  - condition: "Symbol 变更"
+    action: "重新计算"
+  - condition: "Quarterly Shift 触发"
+    action: "重置 lookback 基准点"
+
+cache:
+  backend: redis
+  key: "ipda:{symbol}:{date}"
+  ttl_seconds: 86400
+
+performance:
+  max_execution_time_ms: 500
+
+parameters:
+  - name: lookback_days
+    type: list
+    default: [20, 40, 60]
+  - name: cast_forward_max_days
+    type: int
+    default: 60
+  - name: exclude_weekends
+    type: bool
+    default: true
+
+notes: |
+  - 纯代码实现,无 LLM 参与
+  - 下游 SOP (WEEKLY_BIAS / DAILY_BIAS / KEY_LEVEL_MARKING) 消费本 SOP 输出
+  - 考虑假日跳过 (US Holidays)

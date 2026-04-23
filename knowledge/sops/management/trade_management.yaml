@@ -1,0 +1,187 @@
+id: TRADE_MANAGEMENT_SOP
+name_cn: 订单管理流程
+name_en: Trade Management
+version: "1.0"
+type: trade_management
+executor: code_primary
+source_refs:
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 5 Risk Management + 交易后流程"
+  - file: docs/reading-reports/mentorship-2024-lec-1-15.md
+    section: "Lec 13 Running Down Equity + Partial at 50% Daily VI"
+  - file: docs/reading-reports/ict-charter-models-sections/cpm-part1.md
+    section: "cpm 25-50-75 三阶段减 SL"
+  - inventory_ref: "sops_inventory.md › management › TRADE_MANAGEMENT_SOP (含 PARTIAL / RUNNING_DOWN / TRAILING / INVALIDATION 内嵌)"
+
+trigger:
+  mode: continuous
+  events:
+    - NEW_TICK
+    - NEW_BAR_CLOSED
+    - ORDER_FILLED
+    - ORDER_PARTIAL_FILLED
+    - ORDER_REJECTED
+
+depends_on_concepts:
+  - DISPLACEMENT
+  - MSS
+  - FVG
+
+depends_on_sops:
+  - RISK_GATE_SOP
+
+inputs:
+  required:
+    - name: active_trade
+      type: Trade
+      source: trade_registry
+    - name: market_state
+      type: MarketState
+      source: real_time_pipeline
+    - name: broker_state
+      type: BrokerState
+      source: broker_api
+
+# ========== 状态机 ==========
+states:
+  - id: pending
+    cn: 等待成交
+    entry_condition: "订单已提交未成交"
+    next_states: [filled, rejected, cancelled]
+
+  - id: filled
+    cn: 已成交
+    entry_condition: "订单完全成交"
+    actions_on_enter:
+      - "发送 通知"
+      - "记录 trade_log"
+    next_states: [be_moved, tp1_hit, stopped_out]
+
+  - id: be_moved
+    cn: 已移至成本
+    entry_condition: "price 达到 be_trigger"
+    actions_on_enter:
+      - "SL 移到 entry_price + 1 tick"
+      - "发送通知"
+    next_states: [tp1_hit, stopped_out]
+
+  - id: tp1_hit
+    cn: TP1 已触及
+    entry_condition: "price 达到 tp1"
+    actions_on_enter:
+      - "partial close 50%"
+      - "SL 移到 BE (若未移)"
+    next_states: [trailing, stopped_out, tp2_hit]
+
+  - id: trailing
+    cn: 追踪中
+    entry_condition: "tp1_hit 后"
+    actions_continuously:
+      - "每新 swing 形成向 bias 方向,SL 移到前一 swing 外"
+    next_states: [tp2_hit, stopped_out]
+
+  - id: tp2_hit
+    cn: TP2 已触及
+    terminal: true
+    actions_on_enter:
+      - "关闭全部剩余"
+      - "记录 PnL"
+      - "发送结算通知"
+
+  - id: stopped_out
+    cn: 被止损
+    terminal: true
+    actions_on_enter:
+      - "记录 PnL"
+      - "若为 loss,increment daily_loss_counter"
+      - "发送通知"
+
+  - id: invalidated
+    cn: 已失效
+    terminal: true
+    actions_on_enter:
+      - "立即市价平仓"
+      - "记录 invalidation reason"
+
+# ========== 策略 (多策略内嵌 PARTIAL / RUNNING_DOWN / TRAILING) ==========
+strategies:
+  - id: default_25_50_75
+    cn: "默认 25-50-75 分阶段"
+    source: "cpm-part1 权威"
+    rules:
+      - at_25pct: "减 25% SL (收窄)"
+      - at_50pct: "减 50% SL (再收窄)"
+      - at_75pct: "强制 BE"
+      - at_tp1: "partial close 50%"
+      - at_tp2: "关闭全部"
+
+  - id: running_down_equity
+    cn: "Running Down Equity"
+    source: "2024 Lec 13"
+    rules:
+      - trigger: "每破 short-term high (做多) / low (做空)"
+      - action: "partial close 部分仓位"
+      - sl_rule: "SL 不移 (保持原 SL)"
+      - final_partial_at: "Daily VI 50%"
+
+  - id: aggressive_scalp
+    cn: "激进 Scalp"
+    rules:
+      - be_trigger: "0.5_R"
+      - tp1: "1.0_R"
+      - partial_at_tp1_pct: 75
+      - trailing_mode: fixed_offset
+
+  - id: conservative_swing
+    cn: "保守 Swing"
+    rules:
+      - be_trigger: "1.5_R"
+      - tp1: "2.0_R"
+      - partial_at_tp1_pct: 33
+      - trailing_mode: daily_swing
+
+# ========== 全局失效 (含 INVALIDATION_CHECK 内嵌) ==========
+global_invalidation:
+  - condition: "daily_bias invalidated"
+    action: "关闭所有基于该 bias 的持仓"
+  - condition: "反向 HTF MSS 出现"
+    action: "立即平仓,记录 invalidation reason"
+  - condition: "技术故障 / broker 断连 > 60s"
+    action: "尝试重连;失败则人工介入"
+  - condition: "账户 DD 触及 prop firm 红线"
+    action: "立即平仓所有仓位 + 紧急告警"
+  - condition: "PB Mean Threshold 被穿 (if PB-based entry)"
+    action: "立即平仓 (PROPULSION_BLOCK 硬失效)"
+
+# ========== Trailing (内嵌 TRAILING_STOP_40_20) ==========
+trailing_modes:
+  - id: structure_based
+    description: "每新 swing 形成向 bias 方向,SL 移到前 swing 外"
+  - id: fixed_offset
+    description: "固定 N 个 tick 尾随"
+  - id: atr_based
+    description: "1.5 × ATR 尾随"
+  - id: trailing_40_to_20_day
+    description: "初始 SL=40 交易日极值,走完 50-75% 收紧至 20 日极值"
+    source: "m05b 原版"
+
+inputs:
+  required:
+    - name: active_trade
+      type: Trade
+    - name: market_state
+      type: MarketState
+    - name: broker_state
+      type: BrokerState
+
+performance:
+  max_tick_processing_ms: 50
+  tick_rate_capacity: 100_per_second
+
+notes: |
+  - **内嵌合并**: 本 SOP 吸收 PARTIAL_EXIT_25_50_75 / RUNNING_DOWN_EQUITY / TRAILING_STOP_40_20 / INVALIDATION_CHECK 为 strategies 和 global_invalidation (Prompt §2 要求)
+  - 每笔 trade 是独立状态机实例
+  - 状态转换必须原子 (Redis 事务或 DB 事务)
+  - 所有状态变化持久化到 trade_log (SQLite / Postgres)
+  - 本 SOP 不生成新信号,只管理已有 trade
+  - Propulsion Block 特殊: MT 被穿立即 invalidate (PB 硬失效线)

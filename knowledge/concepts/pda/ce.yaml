@@ -1,0 +1,118 @@
+id: CE
+name_cn: 中点等压线
+name_en: Consequent Encroachment
+aliases: [CE, Consequent Encroachment, 50% Midpoint]
+category: pda
+subcategory: reference_level
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/mentorship-2024-lec-1-15.md
+    section: "Lec 3 CE 适用范围 (FVG/VI/NDOG/NWOG/ORG/wick)"
+  - file: docs/reading-reports/pd-arrays-explained.md
+    section: "§17 Volume Imbalance CE + §25 ORG CE"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 1 #22 Consequent Encroachment"
+  - file: docs/reading-reports/mentorship-2024-lec-1-15.md
+    section: "Lec 14 ORG CE 70% 10:00 前命中率"
+  - inventory_ref: "concepts_inventory.md › pda/meta › CE"
+
+# ========== 定义层 ==========
+definition:
+  short: "任意 gap 类 PD Array 的 50% 中点;高概率反应位的通用参考。"
+  detailed: >
+    CE (Consequent Encroachment) 不是独立的 PD Array,而是每个 gap 类 PD Array 的
+    50% 中点参考位 (Lec 3 权威范围声明):
+    - FVG 的 CE = FVG high 和 low 的 50%
+    - OB 的 CE = OB 的 MT (Mean Threshold) = 50% (参见 MEAN_THRESHOLD)
+    - NWOG / NDOG 的 CE = Gap 的 50%
+    - VI 的 CE = VI 的 50%
+    - ORG 的 CE = ORG 的 50%
+    - Wick 的 CE = Wick 的 50%
+    - Implied FVG 的 CE = Implied FVG 的 50%
+
+    适用性 (Lec 3):
+    "CE 适用全部 gap 类: FVG / VI / NDOG / NWOG / ORG / wicks"
+
+    可回测命题 (Lec 14):
+    "70% 情况下 ORG CE 在 10:00 AM 前被击中"
+
+# ========== 适用对象 ==========
+applicable_to:
+  - id: FVG
+    ce_formula: "(fvg_top + fvg_bottom) / 2"
+    significance: "高概率反应位;FVG 入场的候选位"
+  - id: VOLUME_IMBALANCE
+    ce_formula: "(vi_top + vi_bottom) / 2"
+    significance: "VI 的中点作为反应位"
+  - id: NWOG
+    ce_formula: "(gap_high + gap_low) / 2"
+    significance: "周级 gap 中点;Event Horizon 相关"
+  - id: NDOG
+    ce_formula: "(close_17 + open_18) / 2"
+    significance: "日级 gap 中点"
+  - id: ORG
+    ce_formula: "(prev_close + ny_930_open) / 2"
+    significance: "70% 概率在 10:00 AM 前被击中 (Lec 14 可回测命题)"
+  - id: WICK
+    ce_formula: "wick_extreme + body_end 的中点"
+    significance: "长影线的中点;Wick CE / Wick Gradient (bias-to-exec)"
+  - id: IMPLIED_FVG
+    ce_formula: "左右影线 CE 之间的中点"
+    significance: "无实际缺口时的 CE 构造"
+
+# ========== 使用规则 ==========
+usage:
+  as_entry_anchor:
+    description: "在 PD Array 的 CE 附近入场 (激进);相比 edge entry 更近 stop loss"
+  as_reaction_level:
+    description: "价格触及 CE 后经常反应 (符合 HTF bias 时)"
+  as_tp:
+    description: "对向 FVG 的 CE 可作为 TP 中间位"
+  in_daily_bias:
+    description: "检查价格是否收在 Daily BISI/SIBI CE 上方/下方 → Daily Bias 输入"
+  org_ce_70pct_rule:
+    description: "ORG CE 在 10:00 AM 前被击中的概率约 70% (Lec 14);可作为交易统计参考"
+
+# ========== 关系 ==========
+related:
+  applicable_to:
+    - FVG
+    - VOLUME_IMBALANCE          # tier2, deferred
+    - NWOG
+    - NDOG
+    - ORG                        # tier2, deferred
+    - IMPLIED_FVG                # tier2, deferred
+    - INVERSION_FVG
+  equivalent_in_specific_context:
+    - EQUILIBRIUM                # Dealing Range 的 EQ = 50% = CE 在 Dealing Range 上下文中的名称
+    - MEAN_THRESHOLD             # OB / PB 的 50% 中线,是 CE 在 OB 类上下文中的名称
+  used_by:
+    - HTF_PDA_DETECTION_SOP
+    - ICT_2022_ENTRY_SOP
+    - OTE_ENTRY_SOP
+    - UNICORN_ENTRY_SOP
+    - IFVG_ENTRY_SOP
+    - DAILY_BIAS_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: ce_touch_tolerance_ticks
+    type: int
+    default: 2
+    description: "判定价格触及 CE 的 tick 容差"
+  - name: allow_wick_touch_only
+    type: bool
+    default: true
+    description: "是否允许只 wick 触及 CE 算作 test"
+
+# ========== 备注 ==========
+notes: |
+  - CE 是 ICT 体系中最通用的"50% 中点"概念,不是独立 PDA
+  - CE / EQ / MT 在不同 PDA 类型下等价,但名称不同:
+    - FVG/VI/NWOG/NDOG/ORG/wick 的 50% → CE
+    - Dealing Range 的 50% → EQ (Equilibrium)
+    - OB/PB 的 50% → MT (Mean Threshold)
+  - 在代码实现中,CE 可作为 utility function: compute_ce(pda_top, pda_bottom) -> float
+  - 70% ORG CE 在 10:00 AM 前命中率是 ICT 语料中罕见的可回测定量命题 (Lec 14)
+
+version: "1.0"

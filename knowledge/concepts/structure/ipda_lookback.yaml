@@ -1,0 +1,175 @@
+id: IPDA_LOOKBACK
+name_cn: IPDA 回溯范围
+name_en: IPDA Lookback Range
+aliases: [IPDA Data Range, IPDA Range, IPDA Lookback]
+category: structure
+subcategory: htf_framework
+complexity: composite
+source_refs:
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m05a.md
+    section: "m05a IPDA Data Range 完整定义"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 33 IPDA 20-Day Range + 0.25-0.75 Heart of Price Delivery"
+  - file: docs/reading-reports/bias-to-execution.md
+    section: "p3 IPDA 20-day Range 作为 HTF Bias 工具"
+  - file: docs_extraction/ict_core_framework.md
+    section: "[NEW] IPDA 40/60-Day"
+  - inventory_ref: "concepts_inventory.md › structure/htf_framework › IPDA_LOOKBACK (合并 20/40/60)"
+
+# ========== 定义层 ==========
+definition:
+  short: "IPDA 算法的回溯观察窗口;用于定义 Dealing Range 和 DOL。"
+  detailed: >
+    IPDA (Interbank Price Delivery Algorithm) 的 Lookback Range 是算法的
+    "观察回溯窗口",用于:
+    - 标定当前 Dealing Range 的 swing H/L
+    - 定义 Premium / Discount 分区
+    - 识别 DOL 候选
+    - 判断当前价格位置 (Heart of Price Delivery 0.25-0.75)
+
+    三档回溯 (m05a + ict_core_framework.md):
+    - 20-day: 短期交付范围,每约 20 天市场两侧形成新流动性池
+    - 40-day: 中级周期
+    - 60-day: 扩展回溯期
+
+    Cast Forward 硬性上限 = 60 交易日 (m05a 权威)。
+    Quarterly Shift = 每 3-4 个月重置方向。
+
+    按合并规则 4.4: 20/40/60 day 合并为单一 YAML 的 variants。
+
+# ========== 变体 ==========
+variants:
+  - id: IPDA_20_DAY
+    name_cn: IPDA 20 日
+    lookback_trading_days: 20
+    role: "短期 bias / 日内 DOL 核心框架"
+    quadrant_rule: "关注 0.25-0.75 (Heart of Price Delivery)"
+    update_frequency: "每周一或每日增量"
+    source: "Advanced Ch 33 (核心)"
+    primary_use: "Daily Bias / Weekly Bias"
+
+  - id: IPDA_40_DAY
+    name_cn: IPDA 40 日
+    lookback_trading_days: 40
+    role: "中级周期 bias"
+    update_frequency: "每周一"
+    source: "m05a + ict_core_framework [NEW]"
+
+  - id: IPDA_60_DAY
+    name_cn: IPDA 60 日
+    lookback_trading_days: 60
+    role: "长期 bias 回溯;Cast Forward 上限"
+    update_frequency: "每月初"
+    source: "m05a 权威"
+    special_rule: "Cast Forward 最多 60 天 (算法最远投射范围)"
+
+# ========== 关键水平 (所有 variants 共享结构) ==========
+key_levels_template:
+  description: "每个 IPDA variant 都有这些水平,按 lookback_days 不同而数值不同"
+  levels:
+    - name: lookback_high
+      cn: 回溯高点
+      definition: "最近 N 个交易日的最高 high"
+    - name: lookback_low
+      cn: 回溯低点
+      definition: "最近 N 个交易日的最低 low"
+    - name: lookback_range
+      cn: 回溯区间
+      definition: "lookback_high - lookback_low"
+    - name: equilibrium
+      cn: 均衡点
+      definition: "(lookback_high + lookback_low) / 2 = 50%"
+    - name: quadrant_025
+      cn: 0.25 分位
+      definition: "lookback_low + 0.25 × lookback_range"
+      significance: "Heart of Price Delivery 下沿 (Advanced Ch 33)"
+    - name: quadrant_050
+      cn: 0.50 分位
+      definition: "= equilibrium"
+    - name: quadrant_075
+      cn: 0.75 分位
+      definition: "lookback_low + 0.75 × lookback_range"
+      significance: "Heart of Price Delivery 上沿"
+
+# ========== Heart of Price Delivery 规则 ==========
+heart_of_pd_rule:
+  description: "价格交付的核心观察区 (Advanced Ch 33)"
+  inner_range: [0.25, 0.75]
+  rules:
+    - "关注 0.25-0.75 inner range = 价格交付的核心区域"
+    - "0-0.25 或 0.75-1.0 外圈仅在 extreme points 或 complete reversal 时关注"
+    - "HTF PD Array 在 inner range 内更值得关注"
+  philosophy: "不是预测,而是理解 where price is most likely to seek liquidity next"
+
+# ========== Weekly Routine ==========
+weekly_routine:
+  description: "每周一开盘前的 IPDA 操作流程 (Advanced Ch 33)"
+  steps:
+    - "向前回看 20 个交易日"
+    - "标出最高 high 和最低 low → lookback_range"
+    - "划分 0/0.25/0.5/0.75/1.0 四象限"
+    - "重点关注 0.25-0.75 inner range"
+    - "在 range 内标所有关键 PD Array"
+    - "确定 HTF bias + DOL 候选"
+    - "根据 Economic Calendar 排除 high-impact 日"
+
+# ========== 使用规则 ==========
+usage:
+  for_htf_bias:
+    description: "IPDA 20-day 是 bias-to-execution p3 指定的唯一 bias 工具"
+  for_dol_discovery:
+    description: "IPDA range 内所有未 swept 的 PDA 都是 DOL 候选"
+  for_price_position_check:
+    description: "当前价格在 inner range 还是外圈 → 判断是否交易"
+  quarterly_shift_reset:
+    description: "每 3-4 个月 range 可能重置 (参照 QUARTERLY_SHIFT,tier2)"
+
+# ========== 关系 ==========
+related:
+  parent_framework:
+    - DEALING_RANGE             # IPDA Lookback 是 Dealing Range 的具体实例
+  contains:
+    - PREMIUM_DISCOUNT
+    - DRAW_ON_LIQUIDITY
+  depends_on:
+    - OLD_HIGH_LOW              # tier2, deferred (Lookback 的 high/low 来自 Old H/L)
+  used_by:
+    - IPDA_LOOKBACK_SOP
+    - WEEKLY_BIAS_SOP
+    - DAILY_BIAS_SOP
+    - MONTHLY_BIAS_SOP
+    - HTF_PDA_DETECTION_SOP
+    - KEY_LEVEL_MARKING_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: default_lookback_days
+    type: int
+    default: 20
+    description: "默认使用 20-day IPDA"
+  - name: cast_forward_max_days
+    type: int
+    default: 60
+    description: "IPDA 向前投射的硬性上限"
+  - name: heart_inner_range
+    type: list
+    default: [0.25, 0.75]
+    description: "Heart of Price Delivery 的 inner range"
+  - name: exclude_weekends
+    type: bool
+    default: true
+    description: "lookback_days 是否仅计交易日 (跳过周末)"
+  - name: quarterly_shift_period_months
+    type: int
+    default: 3
+    description: "Quarterly Shift 周期 (3-4 个月)"
+
+# ========== 备注 ==========
+notes: |
+  - 合并规则 4.4: 20/40/60 day 合并为同一 YAML 的 variants
+  - 20-day 是核心默认,40/60 day 作为扩展
+  - Heart of Price Delivery (0.25-0.75) 是 Advanced Ch 33 的独特观察
+  - "Cast Forward 60 天" 是 m05a 权威陈述 (算法最远投射)
+  - IPDA 是 Interbank Price Delivery Algorithm 的缩写,不是独立 entity (见 ALGORITHM_IPDA 元规则,tier2)
+
+version: "1.0"

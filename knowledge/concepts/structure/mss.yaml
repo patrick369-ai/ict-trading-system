@@ -1,0 +1,196 @@
+id: MSS
+name_cn: 市场结构转换
+name_en: Market Structure Shift
+aliases: [MSS, Market Structure Shift, M.S.S]
+category: structure
+subcategory: reversal_confirmation
+complexity: composite
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 15 Advanced Methods for MSS (5 步硬序权威)"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m02-m03.md
+    section: "m02, m03 Displacement 三形态"
+  - file: docs/reading-reports/mentorship-2024-lec-1-15.md
+    section: "Lec 2 Stop Hunt → First FVG → IFVG(CISD) → Breaker 主线"
+  - file: docs/reading-reports/ict-5-entry-models.md
+    section: "MSS 作为各 Entry Model 的前置"
+  - file: docs_extraction/ict_liquidity_structure.md
+    section: "MSS (Market Structure Shift) 节"
+  - inventory_ref: "concepts_inventory.md › structure/events › MSS"
+
+# ========== 定义层 ==========
+definition:
+  short: "价格交付方向的结构级转换;必须按严格 5 步顺序发生,否则 invalid。"
+  detailed: >
+    MSS 不是单纯的 structure break —— 必须满足:
+    1. 伴随真正的 displacement (非缓慢 break)
+    2. 按严格 5 步序列完成确认 (Ch 15 权威)
+    3. 与 HTF narrative 对齐
+
+    单纯的 stop raid 不能确认 MSS (ICT 原话, docs_extraction/ict_liquidity_structure.md)。
+
+    本项目采用 Advanced Ch 15 的 5 步硬序作为 MSS 形式化定义,
+    与 mentorship-2024-lec-1-15.md Lec 2 的 4 步主线 (Stop Hunt → First FVG → IFVG/CISD → Breaker) 一致。
+
+# ========== 变体 ==========
+variants:
+  - id: BULLISH_MSS
+    name_cn: 看涨市场结构转换
+    direction: bullish
+    trigger: "价格跌破旧低后迅速位移上涨 + 完成 5 步确认"
+    resulting_bias: "从 bearish 切换到 bullish"
+
+  - id: BEARISH_MSS
+    name_cn: 看跌市场结构转换
+    direction: bearish
+    trigger: "价格突破旧高后迅速位移下跌 + 完成 5 步确认"
+    resulting_bias: "从 bullish 切换到 bearish"
+
+# ========== 确认序列 (核心,5 步硬序) ==========
+confirmation_sequence:
+  note: "以下 5 步必须按此顺序发生,违反顺序则 MSS invalid (Advanced Ch 15)"
+  steps:
+    - step: 1
+      name: LIQUIDITY_SWEEP
+      description: "旧高/旧低被扫 (流动性被获取)"
+      validation: "价格触及或突破 swing level 并留下 wick 或弱收盘"
+      ref: LIQUIDITY_SWEEP
+    - step: 2
+      name: DISPLACEMENT
+      description: "反向 displacement 出现 (energetic body-close move)"
+      validation: "满足 DISPLACEMENT.parameters 的 ATR 倍数要求"
+      ref: DISPLACEMENT
+    - step: 3
+      name: PD_ARRAY_REACTS
+      description: "PD Array (FVG / OB / Breaker) 出现并被价格参照"
+      validation: "在 displacement 路径上留下 FVG,或反向的 OB 已形成"
+      ref: [FVG, ORDER_BLOCK, BREAKER_BLOCK]
+    - step: 4
+      name: NEW_DELIVERY_CONTINUATION
+      description: "新方向的 delivery 继续 (突破对侧 swing)"
+      validation: "candle body close 穿过 swing 的对侧"
+    - step: 5
+      name: SEQUENCE_VALIDATION
+      description: "5 步顺序完整,MSS 确认;任何一步缺失或乱序 → invalid"
+      validation: "state machine 验证 step 1-4 按序完成"
+
+# ========== 4 种确认 PD Array (子变体) ==========
+confirmation_pda_variants:
+  note: "Ch 15 给出 4 种可作 MSS 确认的 PDA;任选其一即可满足 step 3"
+  - id: via_stop_raid_alone
+    name: "仅 Stop Raid (不足以)"
+    valid: false
+    note: "Stop Raid 单独不能 confirm MSS,必须伴随 body close away + HTF alignment"
+  - id: via_inversion_fvg
+    name: "Inversion FVG"
+    valid: true
+    note: "displacement 后第一个 FVG 被 body close 反向穿过 → 确认 CISD → MSS"
+    ref: INVERSION_FVG
+  - id: via_order_block
+    name: "Order Block"
+    valid: true
+    note: "反向 OB 形成(change in state of delivery 触发),displacement + candle close + follow-through 确认"
+    ref: ORDER_BLOCK
+  - id: via_breaker
+    name: "Breaker"
+    valid: true
+    note: "Breaker 被 body close 穿过,aligned with HTF bias + displacement 确认"
+    ref: BREAKER_BLOCK
+
+# ========== 失效条件 ==========
+invalidation_conditions:
+  - "confirmation sequence 5 步被违反 (顺序错或步骤缺)"
+  - "stop raid 后没有 candle close away from raid"
+  - "不符合 HTF bias (DXY / Index SMT 反向警告)"
+  - "sequence 在 sequence_max_bars 内未完成"
+  - "displacement 强度不足 (ATR 倍数不达标)"
+
+# ========== 使用规则 ==========
+usage:
+  as_entry_prerequisite:
+    description: "MSS 是 Unicorn / 2022 Model / IFVG Entry 的核心前置"
+  as_bias_confirmation:
+    description: "MSS 出现标志当前 TF 的 bias 已切换"
+  at_daily_profile_marker:
+    description: "Daily Profile 的 NY Reversal 需 NY 段 MSS 确认"
+
+# ========== 区分相近概念 ==========
+distinguishing_from:
+  - concept: BOS
+    difference: "BOS 需要 inducement,是趋势延续;MSS 不需要 inducement,是方向变化"
+    source: "docs_extraction/ict_liquidity_structure.md [NEW] BOS vs MSS vs CHOCH"
+  - concept: CHOCH
+    difference: "CHoCH 是长期趋势反转(高 TF 级别);MSS 是短期方向变化(低 TF 级别)"
+  - concept: CISD
+    difference: "CISD 是 delivery shift 事件本身;MSS 是结构级确认,包含 CISD 作为 step 2-4 的组合"
+  - concept: DISPLACEMENT
+    difference: "Displacement 是 MSS 的 step 2,可独立存在于非结构位;MSS 是完整 5 步结构事件"
+
+# ========== 关系 ==========
+related:
+  composed_of:
+    - LIQUIDITY_SWEEP
+    - DISPLACEMENT
+    - FVG
+    - ORDER_BLOCK
+    - BREAKER_BLOCK
+    - INVERSION_FVG
+    - CISD
+  contained_in:
+    - UNICORN_MODEL
+    - MMXM                    # MMXM Phase 3 SMR 中包含 MSS
+  used_by:
+    - MSS_DETECTION_SOP
+    - UNICORN_ENTRY_SOP
+    - ICT_2022_ENTRY_SOP
+    - IFVG_ENTRY_SOP
+    - OTE_ENTRY_SOP
+    - VENOM_MODEL_SOP
+    - OSOK_ENTRY_SOP
+    - DAILY_BIAS_SOP
+    - WEEKLY_BIAS_SOP
+    - MMXM_PHASE_TRACKING_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: displacement_min_atr_multiple
+    type: float
+    default: 1.5
+    description: "displacement 要求的最小 ATR 倍数 (step 2 门槛)"
+  - name: sequence_max_bars
+    type: int
+    default: 20
+    description: "confirmation sequence 允许的最大 K 线数"
+  - name: htf_alignment_required
+    type: bool
+    default: true
+    description: "MSS 是否必须与 HTF bias 对齐"
+  - name: allow_body_close_only
+    type: bool
+    default: true
+    description: "step 4 的 body close 要求 (不接受 wick only)"
+  - name: max_sweep_to_displacement_bars
+    type: int
+    default: 5
+    description: "step 1 到 step 2 的最大间隔 K 线数"
+
+# ========== 强度分级 ==========
+strength_grades:
+  - id: weak
+    cn: 弱 MSS
+    criteria: "只完成 5 步中的 1-2 步,不符合硬序"
+  - id: medium
+    cn: 中等 MSS
+    criteria: "完成 5 步但 displacement 强度刚好达标"
+  - id: strong
+    cn: 强 MSS
+    criteria: "完成 5 步且 displacement >= 2× ATR,与 HTF bias 对齐,位于 HTF PD Array 附近"
+
+# ========== 备注 ==========
+notes: |
+  - 反转确认强度层级 (docs_extraction/ict_liquidity_structure.md): IFVG/BPR < CISD < MSS
+  - Stop raid 单独不能 confirm MSS (ICT 原话)
+  - 冲突 #006 (MSS vs Displacement 一体两面): Ch 3 原文 "Breaks a recent 5m-1m low — this is the M.S.S + displacement" — 实战简化表述,但 Ch 15 的 5 步硬序把 MSS 和 Displacement 清晰分开建模
+  - 项目以 Ch 15 硬序为主定义,MSS 包含 Displacement 作为 step 2,Displacement 可独立存在于非结构位
+
+version: "1.0"

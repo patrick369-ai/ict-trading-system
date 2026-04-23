@@ -1,0 +1,155 @@
+id: HTF_KEY_LEVELS
+name_cn: 高时间框架关键水平
+name_en: HTF Key Levels
+aliases: [HTF Key Levels, Previous Period H/L, Prior H/L]
+category: liquidity
+subcategory: price_anchors
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/pd-arrays-explained.md
+    section: "§22 Old Highs & Lows"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 1 #11 Old Highs & Lows"
+  - file: docs/reading-reports/mentorship-2022-notes.md
+    section: "Ep 12 STH/ITH/LTH 三级结构"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m01.md
+    section: "m01 Daily Range Structure"
+  - inventory_ref: "concepts_inventory.md › liquidity/pools › PDH_PDL + PWH_PWL + PMH_PML (合并)"
+
+# ========== 定义层 ==========
+definition:
+  short: "上一周期形成的 swing 高低点;作为流动性锚点和 DOL 候选。"
+  detailed: >
+    不同时间框架形成的 HTF 关键水平,都是 Smart Money 关注的流动性位置:
+    - 结构定义相同: 上一完整周期的 H/L
+    - 只是时间周期不同 (日 / 周 / 月)
+    - 都充当 BSL (high 上方) 或 SSL (low 下方) 的锚点
+
+    按合并规则 4.4: PDH/PDL + PWH/PWL + PMH/PML 合并为一个 YAML,
+    通过 variants 字段列出各时间框架版本,共享结构逻辑。
+
+# ========== 变体 (按时间框架) ==========
+variants:
+  - id: PDH_PDL
+    cn: 前日高低
+    en: "Previous Day High / Previous Day Low"
+    timeframe: daily
+    update_frequency: "daily at RTH close (16:00 ET for indices)"
+    lifespan_bars: "day + 20 (直到被 sweep 或过 20 个交易日)"
+    typical_use: "日内 DOL 候选;NY KZ 期间常被 sweep;1H Key Level 主要构成"
+    importance_rank: 3    # 1=最高
+
+  - id: PWH_PWL
+    cn: 前周高低
+    en: "Previous Week High / Previous Week Low"
+    timeframe: weekly
+    update_frequency: "weekly at Friday close (16:00 ET)"
+    lifespan_bars: "week + several"
+    typical_use: "周级 DOL;影响跨日级交易;bias-to-execution 周案例核心目标"
+    importance_rank: 2
+
+  - id: PMH_PML
+    cn: 前月高低
+    en: "Previous Month High / Previous Month Low"
+    timeframe: monthly
+    update_frequency: "monthly at last trading day close"
+    lifespan_bars: "month + multiple"
+    typical_use: "月级 DOL;swing trading 参考;The Sequence Monthly → Weekly 的起点"
+    importance_rank: 1    # 最高
+
+# ========== 共同规则 ==========
+common_rules:
+  - "未被扫的 HTF key level 是 DOL 候选"
+  - "被扫后转为 mitigated 状态,成为 S/R 反转位"
+  - "流动性重要性层级: PMH > PWH > PDH (月 > 周 > 日)"
+  - "多时间框架 HTF key level 叠加 = 高概率 DOL (m06-m07 OSOK step 1)"
+
+# ========== 状态机 (所有 variants 共享) ==========
+states:
+  - id: active
+    cn: 活跃
+    description: "未被触及或突破"
+  - id: tapped
+    cn: 被触及
+    description: "wick 触及但 body 未穿越"
+  - id: swept
+    cn: 已扫
+    description: "wick 超过 level 但收回"
+  - id: broken
+    cn: 已突破
+    description: "实体收盘穿过"
+  - id: mitigated
+    cn: 已再平衡
+    description: "突破后回踩验证"
+
+state_transitions:
+  - from: active
+    to: tapped
+    condition: "价格 wick 接触 level"
+  - from: tapped
+    to: swept
+    condition: "价格 wick 超过 level 但 close 回到原侧"
+  - from: active
+    to: broken
+    condition: "价格实体收盘穿过 level"
+  - from: broken
+    to: mitigated
+    condition: "价格回踩 broken level 并延续新方向"
+
+# ========== 使用规则 ==========
+usage:
+  as_dol:
+    description: "HTF key level 是 DOL 的主要候选 (参见 DRAW_ON_LIQUIDITY)"
+  as_bsl_ssl_anchor:
+    description: "high 作 BSL 锚,low 作 SSL 锚 (参见 BSL / SSL)"
+  in_weekly_prep:
+    description: "Weekly Prep 必须标注 PMH/PML + PWH/PWL + 当周 PDH/PDL"
+  in_daily_bias:
+    description: "Daily Bias 分析的 The Sequence 2: Weekly Key Level → Daily Stop Run (PDH/PDL sweep) → Candle Closure"
+
+# ========== 关系 ==========
+related:
+  children_families:
+    - BSL                     # PDH/PWH/PMH 都是 BSL 候选
+    - SSL                     # PDL/PWL/PML 都是 SSL 候选
+  depends_on:
+    - OLD_HIGH_LOW            # tier2, deferred (HTF_KEY_LEVELS 是 Old H/L 的时间分级)
+  used_by:
+    - DRAW_ON_LIQUIDITY
+    - KEY_LEVEL_MARKING_SOP
+    - WEEKLY_BIAS_SOP
+    - DAILY_BIAS_SOP
+    - LIQUIDITY_SWEEP_DETECTION_SOP
+    - ICT_2022_ENTRY_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: keep_pmh_months
+    type: int
+    default: 3
+    description: "保留最近 N 个月的 PMH/PML 作为 active DOL"
+  - name: keep_pwh_weeks
+    type: int
+    default: 4
+    description: "保留最近 N 周的 PWH/PWL"
+  - name: keep_pdh_days
+    type: int
+    default: 5
+    description: "保留最近 N 天的 PDH/PDL"
+  - name: rth_close_hour_et
+    type: int
+    default: 16
+    description: "RTH 收盘时间,用于定义 PDH/PDL (Index 用 16:00 ET)"
+  - name: friday_close_only_for_pwh
+    type: bool
+    default: true
+    description: "PWH/PWL 以 Friday close 为锚"
+
+# ========== 备注 ==========
+notes: |
+  - 合并规则 4.4: PDH_PDL + PWH_PWL + PMH_PML 在同一 YAML 中通过 variants 字段表达
+  - 父子关系: HTF_KEY_LEVELS 是 BSL/SSL 的时间分级版本
+  - STH/ITH/LTH (短期/中期/长期) 是另一维度分级 (mentorship-2022-notes.md Ep 12),在 structure 子类处理 (tier2)
+  - Session H/L 不在本 entity,单独建 (tier2)
+
+version: "1.0"

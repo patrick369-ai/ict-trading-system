@@ -1,0 +1,176 @@
+id: FVG
+name_cn: 公允价值缺口
+name_en: Fair Value Gap
+aliases: [FVG, Fair Value Gap, Imbalance]
+category: pda
+subcategory: imbalance
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/pd-arrays-explained.md
+    section: "§1. Fair Value Gap (FVG)"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 5 IFVG Masterclass 前置 FVG 定义"
+  - file: docs/reading-reports/ict-5-entry-models.md
+    section: "2022 Entry Model 的 FVG 构造"
+  - file: docs_extraction/ict_pd_arrays.md
+    section: "#1 Fair Value Gap"
+  - inventory_ref: "concepts_inventory.md › pda/imbalance › FVG"
+
+# ========== 定义层 ==========
+definition:
+  short: "三根 K 线结构中由快速价格运动造成的价格失衡区域。"
+  detailed: >
+    由三根连续 K 线构成的几何结构:
+    - Bullish FVG (BISI): K[i-1].high < K[i+1].low 且中间 K 线为强势阳线
+    - Bearish FVG (SIBI): K[i-1].low > K[i+1].high 且中间 K 线为强势阴线
+    FVG 代表市场在该价格区间未充分交易,Smart Money 倾向于回到此处做 rebalance(再平衡)。
+    FVG 不是入场信号本身,而是当流动性和叙事对齐时,价格可能交付(反应)的位置。
+
+# ========== 变体 ==========
+variants:
+  - id: BISI
+    name_cn: 买方失衡卖方低效
+    name_en: "Buyside Imbalance Sellside Inefficiency"
+    direction: bullish
+    role: support
+    description: "看涨 FVG,在 HTF bullish narrative 下作为做多入场位"
+
+  - id: SIBI
+    name_cn: 卖方失衡买方低效
+    name_en: "Sellside Imbalance Buyside Inefficiency"
+    direction: bearish
+    role: resistance
+    description: "看跌 FVG,在 HTF bearish narrative 下作为做空入场位"
+
+# ========== 形成条件 ==========
+formation_conditions:
+  required:
+    - "必须由真正的 displacement (位移) 产生,不是缓慢爬行"
+    - "三根 K 线的几何条件必须严格满足"
+  preferred:
+    - "不在盘整区间 (consolidation) 内"
+    - "HTF 位置上的 FVG 更有意义"
+    - "与 HTF narrative 方向一致"
+    - "形成于 Killzone 或 Macro time 内"
+
+# ========== 关键水平 ==========
+key_levels:
+  - name: top
+    cn: 上沿
+    definition_bullish: "K[i+1].low"
+    definition_bearish: "K[i-1].low"
+  - name: bottom
+    cn: 下沿
+    definition_bullish: "K[i-1].high"
+    definition_bearish: "K[i+1].high"
+  - name: ce
+    cn: 中点 (Consequent Encroachment)
+    definition: "(top + bottom) / 2"
+    significance: "50% 中点是高概率反应位,高于 FVG 边缘入场"
+
+# ========== 状态机 ==========
+states:
+  - id: active
+    cn: 活跃
+    description: "FVG 已形成,尚未被价格触及"
+  - id: tested
+    cn: 被测试
+    description: "价格触及 FVG 但未完全填充 (未穿过反向 CE)"
+  - id: mitigated
+    cn: 已再平衡
+    description: "价格完全填充 FVG (触及反向边界)"
+  - id: inverted
+    cn: 已反转
+    description: "被实体收盘反向穿越,转为 IFVG,参见 INVERSION_FVG"
+
+state_transitions:
+  - from: active
+    to: tested
+    condition: "价格触及 FVG 但未穿过反向边界"
+  - from: tested
+    to: mitigated
+    condition: "价格穿过反向边界"
+  - from: active
+    to: inverted
+    condition: "实体收盘反向穿越整个 FVG (body close through)"
+  - from: tested
+    to: inverted
+    condition: "从 tested 后价格实体反向突破"
+
+# ========== 强度分级 ==========
+strength_grades:
+  - id: weak
+    cn: 弱
+    criteria: "完全在前一根 K 线范围内"
+    source: "docs_extraction/ict_pd_arrays.md [NEW] FVG三级强度"
+  - id: quietly_strong
+    cn: 静强
+    criteria: "突破前 K 线范围但第 3 根是内包线"
+  - id: exceptional
+    cn: 卓越
+    criteria: "突破前 K 线且第 3 根继续超越第 2 根"
+
+# ========== 使用规则 ==========
+usage:
+  as_entry:
+    description: "在 CE (50%) 或 FVG 边缘 retest 时入场"
+    preconditions:
+      - "HTF narrative 支持方向 (aligned)"
+      - "流动性已扫 (liquidity sweep preceded)"
+      - "Displacement 确认"
+      - "在 Killzone 或 Macro 时间窗内"
+  as_target:
+    description: "未被触及/未填补的 FVG 是价格 draw 的目标 (IRL)"
+  as_support_resistance:
+    description: "被触及后作为动态 S/R (若未 inverted)"
+
+# ========== 关系 ==========
+related:
+  composes:
+    - UNICORN_MODEL          # FVG + Breaker overlap 形成 Unicorn
+  transforms_into:
+    - INVERSION_FVG          # FVG 被 body close 反向穿越后变为 IFVG
+  depends_on:
+    - DISPLACEMENT           # FVG 必须由 displacement 产生
+  contrasts_with:
+    - LIQUIDITY_VOID         # FVG 3 根 K 线 vs Void 多根且可含多个 FVG
+  used_by:
+    - ICT_2022_ENTRY_SOP
+    - UNICORN_ENTRY_SOP
+    - IFVG_ENTRY_SOP
+    - OTE_ENTRY_SOP
+    - SILVER_BULLET_SOP
+    - HTF_PDA_DETECTION_SOP
+    - MSS_DETECTION_SOP
+
+# ========== 参数化 (供代码消费) ==========
+parameters:
+  - name: min_size_ticks
+    type: int
+    default: 1
+    description: "FVG 最小 size (tick),用于过滤微小 FVG"
+  - name: displacement_required
+    type: bool
+    default: true
+    description: "是否要求中间 K 线有 displacement (见 DISPLACEMENT.parameters)"
+  - name: lookback_bars
+    type: int
+    default: 500
+    description: "检测 FVG 的回溯 K 线数"
+  - name: min_body_ratio
+    type: float
+    default: 0.5
+    description: "中间 K 线实体占整根 K 线的最小比率,过滤长影线假 FVG"
+  - name: ce_touch_tolerance_ticks
+    type: int
+    default: 1
+    description: "判定价格触及 CE 的 tick 容差"
+
+# ========== 备注 ==========
+notes: |
+  - FVG 和 Liquidity Void 区别: Void 可能包含多个 FVG,且不保证完全填充
+  - 影线触及 vs 实体收盘穿过 —— 前者是 test,后者才触发 inverted
+  - 三级强度分级基于 docs_extraction/ict_pd_arrays.md [NEW] FVG三级强度(来源 2023 ICT Mentorship GEMS)
+  - BISI/SIBI 作为 FVG 的方向变体,不单独建档 (按合并规则 4.4)
+
+version: "1.0"

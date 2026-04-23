@@ -1,0 +1,161 @@
+id: KILLZONE
+name_cn: 杀伤时段
+name_en: Killzone
+aliases: [Kill Zone, KZ, Killzones]
+category: time
+subcategory: session_window
+complexity: meta
+source_refs:
+  - file: docs/reading-reports/mentorship-2022-notes.md
+    section: "Ep 8 Killzone 定义"
+  - file: docs/reading-reports/daily-profiles.md
+    section: "London 02:00-05:00 / NY AM 07:00-10:00 (FX) / NY AM 08:30-11:30 (Index)"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m08-m09.md
+    section: "m08-m09 Daytrading Killzone 时间骨架"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 4 Step 4.1 Killzone 时间表"
+  - file: docs_extraction/ict_execution_rules.md
+    section: "Killzones 节"
+  - inventory_ref: "concepts_inventory.md › time/killzone (父概念 + 5 variants)"
+
+# ========== 定义层 ==========
+definition:
+  short: "机构算法主导的高概率交易时段;价格在此窗口到达 HTF PDA 时摆动概率急剧增加。"
+  detailed: >
+    Killzone 不是绝对的交易时段,而是"时间 + HTF 价格水平"的共振窗口。
+    ICT 交易者不追 K 线,而是等时间将价格交付到正确位置。
+
+    按合并规则 4.4: 5 个 Killzone 变体合并为同一 YAML 的 variants 字段,
+    共享"时段内配合 HTF PDA 提升入场概率"的通用逻辑,各自保留时间和角色定义。
+
+    核心使用原则 (Advanced Ch 25 + Playbook Part 4):
+    - Killzone 内 + 价格到达 HTF PDA = 最高概率入场
+    - 非 Killzone 时间 (如 NY Lunch) 尽量不入场
+    - 冲突 #018 裁决: Asia KZ 19:00-21:00 (2 小时 DOL 构建版),
+      Asian Range 20:00-00:00 (4 小时 FLOUT 输入版),
+      Asia Session 19:00-00:00 (5 小时 session 版) — 三层分离
+
+# ========== 变体 (必须全部枚举) ==========
+variants:
+  - id: ASIA_KZ
+    name_cn: 亚洲杀伤时段
+    ny_time: "19:00-21:00"
+    timeframe: "America/New_York"
+    dst_aware: true
+    primary_role: "盘整/设定区间/构建 DOL"
+    typical_behavior: "窄幅整理,为 London 提供 manipulation 目标"
+    importance: medium
+    source: "mentorship-2024-lec-1-15 Lec 5 (短版 2 小时 DOL 构建)"
+
+  - id: LONDON_OPEN_KZ
+    name_cn: 伦敦开盘杀伤时段
+    ny_time: "02:00-05:00"
+    timeframe: "America/New_York"
+    primary_role: "Judas Swing / 首次脉冲腿"
+    typical_behavior: "常产生 Asia range 的假突破;London 交付日内脉冲腿"
+    importance: high
+    source: "daily-profiles + Playbook Part 4"
+
+  - id: LONDON_CLOSE_KZ
+    name_cn: 伦敦收盘杀伤时段
+    ny_time: "10:00-12:00"
+    timeframe: "America/New_York"
+    primary_role: "London 收盘前反转或延续"
+    typical_behavior: "常见 NY AM 向 London Close 过渡;Lunch 前的 final push"
+    importance: medium
+
+  - id: NY_AM_KZ
+    name_cn: 纽约早盘杀伤时段
+    ny_time_fx: "07:00-10:00"
+    ny_time_index: "08:30-11:30"
+    timeframe: "America/New_York"
+    primary_role: "主要 displacement / 最高概率窗口"
+    typical_behavior: "常见 Silver Bullet setup (10:00-11:00);1st Presented FVG 窗 (9:30-10:00);9:50 Macro 核心"
+    importance: highest
+    conflict_note: "冲突 #008 裁决: FX 用 7:00-10:00,Index 用 8:30-11:30 取宽,11:00 后降权"
+    source: "daily-profiles + Advanced Ch 32 NY Continuation"
+
+  - id: NY_PM_KZ
+    name_cn: 纽约午盘杀伤时段
+    ny_time: "13:30-16:00"
+    timeframe: "America/New_York"
+    primary_role: "延续或反转 / Last Hour setups"
+    typical_behavior: "PM Silver Bullet 14:00-15:00;Judas Swing 1:30 PM;Last Hour 3:00-4:00"
+    importance: medium
+    source: "ICT_Trading_Playbook Part 4 + m10 压轴"
+
+# ========== 时间处理规则 ==========
+time_handling:
+  base_timezone: "America/New_York"
+  dst_aware: true
+  implementation_note: "所有时间以 NY 当地时间为准,DST 切换自动调整 UTC offset;不能硬编码 UTC offset"
+  library_recommendation: "pytz 或 zoneinfo (Python 3.9+)"
+
+# ========== 避让时段 ==========
+avoid_windows:
+  - id: NY_LUNCH_WINDOW
+    cn: NY 午休窗
+    ny_time: "12:00-13:30"
+    rule: "尽量不入场,除非有明确 Macro setup"
+    source: "ict_execution_rules.md 何时不交易节"
+  - id: NFP_PRE_RELEASE
+    cn: NFP 数据发布前 30min + 发布后 10min
+    rule: "数据发布后 10 分钟内不交易"
+  - id: FOMC_WINDOW
+    cn: FOMC 发布前后
+    rule: "FOMC 发布后 30 分钟内避免入场"
+
+# ========== 使用规则 ==========
+usage_rules:
+  - "在 Killzone 内且价格到达 HTF PDA 时,入场概率最高"
+  - "非 Killzone 时间 (如 NY Lunch 12:00-13:30) 尽量避免入场"
+  - "NFP / FOMC 发布后 10 分钟内不交易,即使在 Killzone 内"
+  - "Asia KZ 用于构建 DOL,不作主力交易时段"
+  - "NY AM KZ 是主力交易时段 (Index 8:30-11:30 取宽)"
+
+# ========== 关系 ==========
+related:
+  parent_of:
+    - SILVER_BULLET_SOP         # SB 是 Killzone 内的精细窗 (概念+流程合并在 SOP)
+    - MACRO_WINDOW              # Macro 是 Killzone 内的更精细时间窗
+  depends_on:
+    - HTF_PDA_DETECTION_SOP     # Killzone 需要 HTF PDA 配合才能形成高概率
+  used_by:
+    - DAILY_BIAS_SOP
+    - SESSION_BIAS_SOP
+    - ALL_ENTRY_SOPS            # 所有 Entry Model 都检查时间窗
+    - RISK_GATE_SOP             # 非 Killzone 时段 risk gate 关闭
+
+# ========== 参数化 ==========
+parameters:
+  - name: buffer_minutes_before
+    type: int
+    default: 5
+    description: "Killzone 开始前 N 分钟开始准备"
+  - name: buffer_minutes_after
+    type: int
+    default: 5
+    description: "Killzone 结束后 N 分钟仍允许已触发的 setup 完成"
+  - name: news_blackout_minutes
+    type: int
+    default: 10
+    description: "高冲击新闻发布后的禁入分钟数"
+  - name: lunch_blackout_enabled
+    type: bool
+    default: true
+    description: "是否启用 NY Lunch 12:00-13:30 禁入"
+  - name: index_ny_am_extended
+    type: bool
+    default: true
+    description: "Index 的 NY AM 是否取宽到 11:30 (vs 11:00 降权)"
+
+# ========== 备注 ==========
+notes: |
+  - 合并规则 4.4: 5 个 Killzone variants 合并为单一 YAML
+  - 冲突 #018 裁决: Asia KZ 19:00-21:00 (DOL 构建);Asian Range 20:00-00:00 (FLOUT);Asia Session 19:00-00:00 (session 级)
+  - 冲突 #008 裁决: Index NY AM 取宽 8:30-11:30,11:00 后降权
+  - NY AM KZ 是最高概率窗口;9:50 Macro 是核心 (bias-to-execution)
+  - 时区处理必须用 pytz/zoneinfo,不能硬编码 UTC offset
+  - 本 entity 与 MACRO_WINDOW 的区别: Killzone 是 session 级宽时段 (2-3 小时);Macro 是精细时间点 (20 分钟左右)
+
+version: "1.0"

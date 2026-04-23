@@ -1,0 +1,124 @@
+id: CISD_DETECTION_SOP
+name_cn: CISD 检测
+name_en: Change in State of Delivery Detection
+version: "1.0"
+type: event_detection
+executor: code_primary
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 4 CISD Masterclass"
+  - file: docs/reading-reports/bias-to-execution.md
+    section: "p4 Daily CISD 判据"
+  - inventory_ref: "sops_inventory.md › analysis › CISD_DETECTION_SOP"
+
+trigger:
+  mode: event
+  events:
+    - LIQUIDITY_SWEEP_EVENT
+    - DISPLACEMENT_EVENT
+  timeframes: ["1m", "5m", "15m", "1H", "4H", "D"]
+
+depends_on_concepts:
+  - CISD
+  - ORDER_BLOCK
+  - LIQUIDITY_SWEEP
+  - DISPLACEMENT
+  - INVERSION_FVG
+  - HTF_KEY_LEVELS
+
+depends_on_sops:
+  - LIQUIDITY_SWEEP_DETECTION_SOP
+  - DISPLACEMENT_DETECTION_SOP
+  - HTF_PDA_DETECTION_SOP
+
+inputs:
+  required:
+    - name: recent_sweep_event
+      type: LiquiditySweepEvent
+    - name: ltf_candles
+      type: "list[Candle]"
+    - name: htf_key_levels
+      type: "list[Level]"
+    - name: htf_bias
+      type: "enum[bullish, bearish, neutral]"
+    - name: timeframe
+      type: str
+
+detection_sequence:
+  note: "CISD 5 步确认 (Ch 4)"
+
+  - step: 1
+    name: "Stop raid 发生"
+    logic: "LIQUIDITY_SWEEP_EVENT 存在"
+    on_fail: return_no_signal
+
+  - step: 2
+    name: "价格 tap HTF key level"
+    logic: |
+      sweep 位置在 htf_key_levels 附近 (within proximity_ticks)
+    on_fail: return_no_signal
+
+  - step: 3
+    name: "Reversal displacement 出现"
+    logic: |
+      反向 displacement 验证 (参见 DISPLACEMENT_DETECTION)
+    on_fail: return_no_signal
+    max_wait_bars: 5
+
+  - step: 4
+    name: "Body close through 最近反向 delivery candle"
+    logic: |
+      - 找出 sweep 前最近一根反向 delivery candle (下跌或上涨)
+      - 当前 body close 必须穿过该 candle 的 open (Advanced Ch 4)
+      - 这一步是 CISD 的"signature"
+    on_fail: return_no_signal
+    critical: true
+
+  - step: 5
+    name: "OB 生成 + HTF bias 对齐检查"
+    logic: |
+      - 被穿越的反向 candle 标记为 Order Block
+      - CISD direction 与 htf_bias 对齐?
+      - 三条件(Advanced Ch 4): HTF level + Key time + HTF bias aligned
+    output: cisd_result
+
+output_schema:
+  type: CISDEvent
+  fields:
+    - name: cisd_direction
+      type: "enum[bullish, bearish]"
+      required: true
+    - name: resulting_ob
+      type: OrderBlock
+      description: "CISD 事件触发的 OB (depends_on 关系的物化)"
+    - name: htf_level_ref
+      type: Level
+    - name: htf_aligned
+      type: bool
+    - name: timestamp
+      type: datetime
+    - name: timeframe
+      type: str
+
+performance:
+  max_execution_time_ms: 150
+
+parameters:
+  - name: require_stop_raid
+    type: bool
+    default: true
+  - name: body_close_through_strict
+    type: bool
+    default: true
+  - name: htf_alignment_required
+    type: bool
+    default: true
+  - name: proximity_ticks_to_htf
+    type: int
+    default: 10
+
+notes: |
+  - CISD 与 MSS 区别: CISD 聚焦 delivery shift 事件(body close through);MSS 是结构级 5 步硬序
+  - CISD 触发后生成 OB (参见 ORDER_BLOCK.depends_on = CISD)
+  - 高概率 CISD: HTF PDA 处 + 关键 time zone + HTF aligned
+  - Daily 级 CISD (D-BISI inversion) 是 Weekly Bias 的关键确认信号

@@ -1,0 +1,110 @@
+id: MEAN_THRESHOLD
+name_cn: 均值阈值
+name_en: Mean Threshold
+aliases: [MT, Mean Threshold]
+category: pda
+subcategory: reference_level
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/mentorship-2022-notes.md
+    section: "Ep 19, Ep 28 OB 50% Mean Threshold"
+  - file: docs/reading-reports/ict-5-entry-models.md
+    section: "p27 Breaker Mean Threshold"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 13 Propulsion Block Mean Threshold 硬失效线"
+  - file: docs_extraction/ict_pd_arrays.md
+    section: "#6 Propulsion Block Mean Threshold"
+  - inventory_ref: "concepts_inventory.md › pda/meta › MEAN_THRESHOLD"
+
+# ========== 定义层 ==========
+definition:
+  short: "OB / PB 的 50% 中线参考位;不同 entity 的 MT 计算方式不同。"
+  detailed: >
+    Mean Threshold (MT) 是 ICT 体系中对 Order Block 家族 (OB / Breaker / PB) 的
+    "50% 中线"通用名称。MT 与 CE (Consequent Encroachment) 在不同 PDA 类型下等价,
+    但名称不同:
+    - FVG/VI/NWOG/NDOG/ORG/wick 的 50% → 称 CE
+    - Dealing Range 的 50% → 称 EQ (Equilibrium)
+    - OB/Breaker/Propulsion Block 的 50% → 称 MT (Mean Threshold)
+
+    **冲突 #002 裁决** (Propulsion Block Mean Threshold):
+    - PB 的 MT = **50% of candle body** (不是 candle 全高 / 不是 80% body)
+    - Playbook 三处 80% 为 v1 笔记错误
+    - Drevax 原文 + ict_pd_arrays 明文强调 50% body
+
+# ========== 不同 entity 的 MT 计算方式 ==========
+computation_by_entity:
+  - target_entity: ORDER_BLOCK
+    formula: "(OB.high + OB.low) / 2"
+    formula_note: "含影线的 50%"
+    significance: "OB 的最重要反应位;入场候选 (激进)"
+    source: "mentorship-2022-notes.md Ep 28"
+
+  - target_entity: BREAKER_BLOCK
+    formula: "(Breaker.high + Breaker.low) / 2"
+    formula_note: "含影线的 50%"
+    significance: "Breaker Entry Model 的 TP 参考之一"
+    source: "5EM p27"
+
+  - target_entity: PROPULSION_BLOCK
+    formula: "(PB.candle_open + PB.candle_close) / 2"
+    formula_note: "**实体 50%,不含影线**"
+    significance: "**硬失效线**;价格穿过 MT → PB 无效"
+    source: "Advanced Ch 13 + ict_pd_arrays.md #6 (冲突 #002 裁决)"
+    critical_rule: "如果价格穿过 MT,trade idea probably wrong (ICT 原话)"
+
+# ========== 使用规则 ==========
+usage:
+  for_order_block:
+    as_entry: "MT 入场 (激进,SL 靠近 OB 远端)"
+    as_target: "对向 OB 的 MT 作为 partial TP"
+    as_reaction_level: "价格触及 MT 常有反应"
+  for_breaker:
+    as_target: "Breaker Model (5EM) 的 TP 参考"
+  for_propulsion_block:
+    as_hard_invalidation: "**50% body 是硬失效线;穿过 = PB 作废**"
+    as_stop_loss_reference: "SL 放在 MT 外侧 (极紧止损)"
+    critical: true
+
+# ========== 关系 ==========
+related:
+  applicable_to:
+    - ORDER_BLOCK
+    - BREAKER_BLOCK
+    - PROPULSION_BLOCK
+    - INVERSION_BREAKER          # tier2, deferred
+  equivalent_in_different_context:
+    - CE                         # gap 类 PDA 的 50% 中点
+    - EQUILIBRIUM                # Dealing Range 的 50% 中点
+  used_by:
+    - HTF_PDA_DETECTION_SOP
+    - ICT_2022_ENTRY_SOP
+    - UNICORN_ENTRY_SOP
+    - OTE_ENTRY_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: ob_mt_mode
+    type: str
+    default: "high_low_50pct"
+    allowed: ["high_low_50pct", "body_50pct"]
+    description: "OB 的 MT 计算模式 (默认含影线的 50%)"
+  - name: pb_mt_mode
+    type: str
+    default: "body_50pct"
+    allowed: ["body_50pct"]
+    description: "PB 的 MT 必须用 body 50% (冲突 #002 硬裁决)"
+  - name: mt_touch_tolerance_ticks
+    type: int
+    default: 2
+    description: "判定价格触及 MT 的容差"
+
+# ========== 备注 ==========
+notes: |
+  - **冲突 #002 裁决**: PB 的 MT = 50% body (不是 80%,不是含影线)
+  - "MT 被穿 → trade idea 错误" (ICT 原话,仅对 PB 绝对成立)
+  - 对 OB/Breaker: MT 是反应位,不是硬失效线 (价格可以穿 MT 后继续回测)
+  - CE / EQ / MT 三者在不同上下文下是同一概念的不同名称 (50% midpoint)
+  - 项目实现层: PB 类必须特殊处理,用 body 50% 而非 high/low 50%
+
+version: "1.0"

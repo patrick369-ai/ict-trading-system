@@ -1,0 +1,177 @@
+id: UNICORN_ENTRY_SOP
+name_cn: 独角兽入场模型
+name_en: Unicorn Entry Model
+version: "1.0"
+type: entry_model
+executor: code_primary
+source_refs:
+  - file: docs/reading-reports/ict-5-entry-models.md
+    section: "Model 2: ICT Unicorn Model (p10-15)"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 22 Unicorn Model"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 6.2 Unicorn Model"
+  - inventory_ref: "sops_inventory.md › entry › UNICORN_ENTRY_SOP"
+
+trigger:
+  mode: event
+  events:
+    - NEW_LTF_CANDLE_CLOSED
+  timeframes: ["1m", "5m"]
+
+preconditions:
+  all_must_be_true:
+    - "当前时间在 Killzone 内"
+    - "daily_bias.confidence >= 0.6"
+    - "HTF narrative 清晰 (essential per Advanced Ch 22)"
+    - "不在新闻 blackout 窗口"
+    - "今日未达 daily loss limit"
+    - "持仓数 < max_concurrent"
+
+depends_on_concepts:
+  - UNICORN_MODEL
+  - FVG
+  - BREAKER_BLOCK
+  - LIQUIDITY_SWEEP
+  - DISPLACEMENT
+  - MSS
+  - KILLZONE
+  - DRAW_ON_LIQUIDITY
+
+depends_on_sops:
+  - DAILY_BIAS_SOP
+  - SESSION_BIAS_SOP
+  - RISK_GATE_SOP
+  - MSS_DETECTION_SOP
+  - HTF_PDA_DETECTION_SOP
+
+inputs:
+  required:
+    - name: market_state
+      type: MarketState
+      source: real_time_pipeline
+      includes: ["ltf_candles", "active_pda_list", "swing_structure"]
+    - name: daily_bias
+      type: DailyBiasOutput
+      source: redis
+    - name: session_bias
+      type: SessionBiasOutput
+      source: redis
+
+detection_sequence:
+  note: "严格按 UNICORN_MODEL.formation_sequence 执行"
+
+  - step: 1
+    name: "查找相关 swing"
+    logic: "在最近 N 根 K 线内找与 daily_bias 反向的 swing high (做多) 或 swing low (做空)"
+    on_fail: return_no_signal
+
+  - step: 2
+    name: "验证 sweep"
+    logic: "价格必须已触及或突破 swing level (LIQUIDITY_SWEEP confirmed)"
+    on_fail: return_no_signal
+
+  - step: 3
+    name: "识别反向 displacement"
+    logic: "sweep 后出现反向 displacement (close-through, size >= 1.5 × ATR)"
+    on_fail: return_no_signal
+
+  - step: 4
+    name: "识别 displacement 中的 FVG"
+    logic: "displacement 区间内找最新 FVG"
+    on_fail: return_no_signal
+
+  - step: 5
+    name: "确认 Breaker 成立"
+    logic: "原 swing 区域按 BREAKER_BLOCK 规则确认 (MSS 完成)"
+    on_fail: return_no_signal
+
+  - step: 6
+    name: "计算 overlap"
+    logic: |
+      overlap_low  = max(breaker.bottom, fvg.bottom)
+      overlap_high = min(breaker.top,    fvg.top)
+      valid = (overlap_high > overlap_low) AND
+              (overlap_high - overlap_low) >= min_overlap_ticks
+    on_fail: return_no_signal
+    critical: true
+
+  - step: 7
+    name: "等待入场触发"
+    logic: "价格 tap overlap zone + LTF CISD 向 bias 方向"
+    timeout: "15 K 线"
+    on_timeout: invalidate_setup
+
+entry:
+  trigger: "LTF CISD at overlap zone"
+  price: "overlap_ce 或 LTF CISD 确认价"
+
+stop_loss:
+  method: overlap_extreme_plus_buffer
+  formula: |
+    做多: overlap_low - (ATR * 0.5) - buffer_ticks
+    做空: overlap_high + (ATR * 0.5) + buffer_ticks
+  parameters:
+    buffer_ticks: 2
+    max_sl_points: 15
+
+take_profit:
+  targets:
+    - id: tp1
+      method: nearest_opposing_liquidity
+      description: "对向最近 BSL/SSL 或 EQH/EQL"
+      partial_close_pct: 50
+    - id: tp2
+      method: next_htf_pda_or_fixed_rr
+      fallback_rr: 3.0
+
+management:
+  after_tp1:
+    - "SL 移到 BE"
+  after_tp2:
+    - "全部平仓"
+  trailing:
+    mode: structure_based
+    rule: "每形成新 swing 向 bias 方向时,SL 移到前一 swing 外"
+
+invalidation:
+  - condition: "价格实体收盘跌破 overlap 底部 (做多) / 突破顶部 (做空)"
+    action: "立即平仓"
+  - condition: "超过 15 根 K 线未触发入场"
+    action: "取消 setup"
+  - condition: "daily_bias invalidated"
+    action: "立即平仓 + 取消 setup"
+  - condition: "HTF narrative 反转"
+    action: "立即平仓"
+
+output_schema:
+  type: TradeSignal
+  includes: ["direction", "entry", "sl", "tp1", "tp2", "size", "setup_id", "confluence_score"]
+
+performance:
+  max_execution_time_ms: 100
+  checks_per_bar: 1
+
+parameters:
+  - name: min_overlap_ticks
+    type: int
+    default: 2
+  - name: max_formation_bars
+    type: int
+    default: 15
+  - name: entry_wait_bars
+    type: int
+    default: 15
+  - name: displacement_atr_multiple
+    type: float
+    default: 1.5
+  - name: htf_alignment_required
+    type: bool
+    default: true
+
+notes: |
+  - 纯代码实现,不调 LLM
+  - 多个 Unicorn setup 可并发存在,各自跑状态机
+  - 检测到 setup 后仍需过 RISK_GATE_SOP 才能下单
+  - Unicorn 下方 gap 留空 = 方向强度信号 (Advanced Ch 22 经验)
+  - 不必等 FVG 完全填满 ("Don't expect price to deliver FVG completely")

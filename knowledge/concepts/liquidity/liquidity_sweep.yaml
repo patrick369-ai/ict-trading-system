@@ -1,0 +1,179 @@
+id: LIQUIDITY_SWEEP
+name_cn: 流动性扫荡
+name_en: Liquidity Sweep
+aliases: [Liquidity Sweep, Stop Hunt, Stop Raid, Liquidity Raid, Sweep]
+category: liquidity
+subcategory: liquidity_event
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 10 Turtle Soup + Ch 15 MSS 5 步 step 1"
+  - file: docs/reading-reports/mentorship-2022-notes.md
+    section: "Ep 2 Liquidity / Buy stops / Sell stops"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m01.md
+    section: "m01 Liquidity Runs"
+  - file: docs/reading-reports/mastering-institutional-orderflow.md
+    section: "IOF 11 条判别信号中的 Liquidity Raid 前置"
+  - file: docs_extraction/ict_liquidity_structure.md
+    section: "流动性本质 + Institutional Swing Points"
+  - inventory_ref: "concepts_inventory.md › liquidity/events › LIQUIDITY_SWEEP"
+
+# ========== 定义层 ==========
+definition:
+  short: "价格扫除流动性池 (BSL/SSL/EQH/EQL) 的事件;可能伴随反转或延续。"
+  detailed: >
+    Liquidity Sweep 是价格触及或穿越流动性池的事件,将"停损挂单"转化为市场订单,
+    为 Smart Money 提供入场流动性。根据目的区分三种变体:
+    1. LIQUIDITY_SWEEP: 通用术语,泛指任何扫流动性事件
+    2. STOP_HUNT: 强调 Smart Money 主动诱导散户止损后反向
+    3. STOP_RAID: 单次扫止损动作 (颗粒更细,可不含完整反转意图)
+
+    三者合并为单一概念,通过 variants 字段区分语义色彩。
+
+    核心哲学 (m01, mentorship-2022-notes.md):
+    "Buystops are above old highs / Sellstops are below previous lows"
+    "显著方向性移动前必先 raid 反向 stops"
+
+# ========== 变体 ==========
+variants:
+  - id: LIQUIDITY_SWEEP_GENERIC
+    name_cn: 流动性扫荡 (通用)
+    scope: "泛指任何扫流动性事件"
+    intent: "neutral - 不强调方向或 Smart Money 意图"
+  - id: STOP_HUNT
+    name_cn: 止损猎杀
+    scope: "Smart Money 主动诱导散户止损"
+    intent: "有明确的反向展开意图"
+    typical_context: "HTF swing 被扫 + 反向 displacement"
+  - id: STOP_RAID
+    name_cn: 止损扫除
+    scope: "单次扫止损动作,颗粒更细"
+    intent: "可为 Judas Swing 一部分,不一定伴随完整反转"
+    typical_context: "日内 pre-market 或 Judas Swing 窗口"
+
+# ========== 流动性池目标 ==========
+sweep_targets:
+  note: "扫荡的对象分类"
+  categories:
+    - id: external_range
+      name: "External Range Liquidity (ERL)"
+      examples: [BSL, SSL, Old_H_L]
+      ref: LIQUIDITY
+    - id: session_extremes
+      name: "Session 极值"
+      examples: [Asia_H_L, London_H_L, Session_H_L]
+    - id: key_time_level
+      name: "时间基准"
+      examples: [PDH_PDL, PWH_PWL, PMH_PML]
+      ref: HTF_KEY_LEVELS
+    - id: equal_highs_lows
+      name: "Relative Equal H/L (EQH/EQL)"
+      ref: EQUAL_HIGHS_LOWS
+    - id: intraday_pda_boundary
+      name: "Intraday PDA 边界 (OB/FVG/Breaker 的 high/low)"
+      examples: [OB_high, FVG_top, Breaker_boundary]
+
+# ========== 识别条件 ==========
+formation_conditions:
+  required:
+    - "当前 K 线 high/low 超过目标流动性水平"
+    - "流动性水平是"有意义的"(HTF swing / session H/L / EQH-EQL / key time level);随机的 micro 高低点不算"
+  preferred:
+    - "扫后价格快速回到 sweep level 以下/以上 (wick 形态典型)"
+    - "扫在 Killzone 或 Macro 时间窗内"
+    - "多个流动性水平同时被扫 (sweep cluster)"
+
+# ========== 状态机 ==========
+states:
+  - id: approaching
+    cn: 接近
+    description: "价格靠近流动性水平 (在 proximity_ticks 内)"
+  - id: swept
+    cn: 已扫
+    description: "价格 high/low 超过流动性水平 (wick 触及或 body 穿过)"
+  - id: reversed
+    cn: 反转
+    description: "扫后价格反向,伴随 body close away from sweep level"
+  - id: continued
+    cn: 延续
+    description: "扫后价格继续同方向 (不是 stop hunt,是延续性扫荡)"
+  - id: multiple_attempts
+    cn: 多次尝试
+    description: "价格多次触及同一水平 (Three Drives 形态)"
+
+state_transitions:
+  - from: approaching
+    to: swept
+    condition: "价格 high 或 low 超过流动性水平"
+  - from: swept
+    to: reversed
+    condition: "body close away from sweep level + 反向 displacement"
+  - from: swept
+    to: continued
+    condition: "价格继续同方向穿越"
+
+# ========== 使用规则 ==========
+usage:
+  as_entry_prerequisite:
+    description: "几乎所有 Entry Model 都要求 liquidity sweep 作为前置条件"
+    models: [ICT_2022_ENTRY_SOP, UNICORN_ENTRY_SOP, IFVG_ENTRY_SOP, TURTLE_SOUP_ENTRY_SOP, OTE_ENTRY_SOP, SILVER_BULLET_SOP, VENOM_MODEL_SOP]
+  as_mss_step:
+    description: "MSS.confirmation_sequence 的 step 1"
+  as_bias_indicator:
+    description: "Daily Bias 分析中,判断昨日扫了什么 (ERL vs IRL) 作为今日 bias 输入"
+  for_turtle_soup:
+    description: "Turtle Soup 需要 sweep + imbalance 未 rebalance 的组合"
+
+# ========== 关系 ==========
+related:
+  triggers:
+    - CISD                    # sweep 是 CISD 的前置事件
+    - MSS                     # sweep 是 MSS step 1
+    - TURTLE_SOUP_ENTRY_SOP   # sweep 是 Turtle Soup 入场的前置条件
+  depends_on:
+    - LIQUIDITY               # tier2, deferred (父概念)
+    - HTF_KEY_LEVELS          # 扫的目标常为 HTF key level
+    - EQUAL_HIGHS_LOWS        # EQH/EQL 是高概率 sweep 目标
+  used_by:
+    - LIQUIDITY_SWEEP_DETECTION_SOP
+    - MSS_DETECTION_SOP
+    - CISD_DETECTION_SOP
+    - DAILY_BIAS_SOP
+    - WEEKLY_BIAS_SOP
+    - ICT_2022_ENTRY_SOP
+    - UNICORN_ENTRY_SOP
+    - TURTLE_SOUP_ENTRY_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: min_liquidity_tier
+    type: str
+    default: "session_or_higher"
+    allowed: ["any", "intraday_high", "session_or_higher", "htf_key_level"]
+    description: "最小流动性层级;高概率 sweep 要求 session 级以上"
+  - name: require_wick_form
+    type: bool
+    default: false
+    description: "是否要求 sweep 以 wick 形式发生 (未 body close 穿越);false 允许 body close"
+  - name: reversal_confirmation_bars
+    type: int
+    default: 5
+    description: "判定 sweep 后 reversal 的观察 K 线数"
+  - name: proximity_ticks
+    type: int
+    default: 10
+    description: "判定价格"接近"流动性水平的 tick 阈值"
+  - name: body_close_away_required_for_reversal
+    type: bool
+    default: true
+    description: "reversal 状态是否要求 body close away from sweep level"
+
+# ========== 备注 ==========
+notes: |
+  - 三变体 (LIQUIDITY_SWEEP / STOP_HUNT / STOP_RAID) 在 ICT 语料中常互换使用,本项目合并为单一 entity 的 variants (合并规则 4.4)
+  - Institutional Swing Points 仅两种 (m05a): Breaker + Failure Swing;两者都以 Liquidity Sweep 为核心步骤
+  - Turtle Soup 是基于 sweep + unrebalanced imbalance 的高概率反转模式
+  - Purge and Revert (m04_05/11) 是 Breaker 的宏观版: 先扫流动性再反向回到 HTF 目标
+  - 扫了不等于反转: 需配合 HTF bias + PD Array 反应才是高概率 stop hunt
+
+version: "1.0"

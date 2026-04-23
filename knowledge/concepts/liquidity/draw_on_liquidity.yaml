@@ -1,0 +1,169 @@
+id: DRAW_ON_LIQUIDITY
+name_cn: 流动性吸引
+name_en: Draw on Liquidity
+aliases: [DOL, Draw on Liquidity, Draw]
+category: liquidity
+subcategory: ranking
+complexity: meta
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 2 The Draw on Liquidity Masterclass"
+  - file: docs/reading-reports/bias-to-execution.md
+    section: "p11-p12 DOL 三问 / ERL↔IRL 循环"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 3 Step 3.2 DOL Framework (First Rule of Engagement)"
+  - file: docs/reading-reports/mastering-institutional-orderflow.md
+    section: "IOF 必然包含 DOL 目标"
+  - inventory_ref: "concepts_inventory.md › liquidity/ranking › DRAW_ON_LIQUIDITY"
+
+# ========== 定义层 ==========
+definition:
+  short: "价格最可能到达的下一个流动性目标;所有入场决策的基础。"
+  detailed: >
+    DOL 是 Smart Money 算法在下一阶段最可能引导价格到达的位置。
+    核心铁律 (Advanced Ch 2): "If you can't spot a clear DOL, there is no trade."
+
+    First Rule of Engagement (Playbook Part 3.2, Advanced):
+    "Know your Draw On Liquidity, where is Price most likely reaching to.
+     If you can't determine this with a great deal of conviction...
+     it is not high probability and stillness is king."
+    → 无法高度确信 DOL → 不交易。
+
+    判别框架:
+    - Q1: Where did price come from? (从哪来)
+    - Q2: Where is price right now? (现在在哪)
+    - Q3: Where is price going to? (要去哪)
+
+# ========== DOL 的 4 类候选目标 (Advanced Ch 2) ==========
+dol_target_categories:
+  - id: A_LIQUIDITY
+    cn: 流动性池类
+    examples: [BSL, SSL, EQH, EQL]
+    priority: 1
+    description: "最直接的流动性目标;Smart Money 必须 sweep 的停损簇"
+  - id: B_INDICATIONS
+    cn: 时间基准类
+    examples: [PDH, PDL, PWH, PWL, Session_H_L]
+    priority: 2
+    description: "HTF key level,作为流动性锚"
+  - id: C_PD_ARRAYS
+    cn: PD Array 类
+    examples: [unfilled_FVG, open_OB, NWOG, NDOG, ORG]
+    priority: 3
+    description: "未填补的 imbalance / 未触及的 OB"
+  - id: D_CHART_PATTERNS
+    cn: 图形形态类 (逆向利用)
+    examples: [H&S neckline, trendline breakout level, double top]
+    priority: 4
+    description: "散户看到的形态突破位 = Smart Money 的流动性目标 (逆向利用)"
+
+# ========== ERL↔IRL 循环 ==========
+erl_irl_cycle:
+  description: "价格在 External Range Liquidity 和 Internal Range Liquidity 之间交替"
+  rules:
+    - "如果昨日扫了 ERL (旧高/旧低) → 今日 DOL = IRL (FVG)"
+    - "如果昨日到了 IRL (FVG) → 今日 DOL = ERL (旧高/旧低)"
+  erl:
+    definition: "Dealing Range 外的流动性 (Old H/L, PDH/PDL)"
+  irl:
+    definition: "Dealing Range 内的低效 (FVG)"
+    note: "冲突 #001 裁决: IRL 只含 FVG,OB 不是 IRL"
+
+# ========== DOL 确定性等级 ==========
+confidence_grades:
+  - id: high
+    cn: 高确信
+    criteria: "单一清晰 DOL;HTF + LTF 同向;多源汇合 (LIQ + PDA + PROFILE)"
+    action: "允许交易"
+  - id: medium
+    cn: 中确信
+    criteria: "DOL 候选 2-3 个但方向一致"
+    action: "降低仓位或等待确认"
+  - id: low
+    cn: 低确信
+    criteria: "多个 DOL 方向冲突;等概率结果"
+    action: "不交易 (stillness is king)"
+
+# ========== 与 3 问框架的结合 ==========
+three_questions:
+  - q1: "Where did price come from?"
+    checks:
+      - "从哪个流动性池出发 (EQH/EQL / Old H/L / PWH/PWL)?"
+      - "是从 FVG 反弹还是从 Displacement 启动?"
+      - "来自 Premium 还是 Discount?"
+  - q2: "Where is price right now?"
+    checks:
+      - "在 Premium 还是 Discount?"
+      - "在 Equilibrium 附近?"
+      - "在哪个 Dealing Range 内?"
+      - "靠近哪个 PD Array?"
+  - q3: "Where is price going to?"
+    checks:
+      - "下一个 DOL 目标是什么?"
+      - "是在寻找 ERL 还是 IRL?"
+
+# ========== 使用规则 ==========
+usage:
+  core_rule:
+    description: "没有清晰 DOL → 不交易 (stillness is king)"
+  in_weekly_prep:
+    description: "Weekly Prep Step 2.3 确定 Primary DOL + Secondary DOL"
+  in_daily_bias:
+    description: "Daily Bias Step 3.2 DOL Framework 作为核心"
+  in_entry_decision:
+    description: "Entry Model 的 TP 必须指向 DOL"
+  in_a_plus_checklist:
+    description: "A+ Entry Checklist 第 1 条: Clear DOL aligned with HTF bias"
+
+# ========== 关系 ==========
+related:
+  composed_of:
+    - BSL
+    - SSL
+    - EQUAL_HIGHS_LOWS
+    - HTF_KEY_LEVELS
+    - FVG                     # 未填补的 FVG 作为 IRL
+    - NWOG
+    - NDOG
+    - LIQUIDITY_VOID
+  depends_on:
+    - LIQUIDITY               # tier2, deferred (父概念)
+    - DEALING_RANGE           # ERL/IRL 的定义基于 Dealing Range
+  used_by:
+    - WEEKLY_BIAS_SOP
+    - DAILY_BIAS_SOP
+    - SESSION_BIAS_SOP
+    - MONTHLY_BIAS_SOP
+    - ALL_ENTRY_SOPS          # 所有 Entry Model 都需要 DOL
+    - RISK_GATE_SOP           # 无 DOL 则 risk gate 关闭
+    - KEY_LEVEL_MARKING_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: min_dol_confidence
+    type: float
+    default: 0.6
+    description: "启动交易所需的最小 DOL 置信度 (0-1)"
+  - name: max_dol_candidates
+    type: int
+    default: 3
+    description: "同一场景下最多考虑的 DOL 候选数"
+  - name: require_htf_alignment
+    type: bool
+    default: true
+    description: "DOL 是否必须与 HTF bias 对齐"
+  - name: erl_irl_lookback_bars
+    type: int
+    default: 100
+    description: "判断昨日扫 ERL 还是 IRL 的回溯 K 线数"
+
+# ========== 备注 ==========
+notes: |
+  - 核心铁律 (Advanced Ch 2): "If you can't spot a clear DOL, there is no trade"
+  - First Rule of Engagement: 无法高度确信 DOL → 静观其变
+  - Draw 本身不是概念实体,是"算法吸引方向"的描述性术语
+  - DOL 4 类目标的优先级: A > B > C > D (A 最直接,D 最间接)
+  - bias-to-execution Monday 原则: "即使日内形成 bullish bar,若 HTF bearish narrative,不交易"
+  - 本 entity 是 meta 级别 (元框架),不是单一结构,服务于所有入场决策
+
+version: "1.0"

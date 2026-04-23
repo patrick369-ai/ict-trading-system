@@ -1,0 +1,151 @@
+id: TURTLE_SOUP_ENTRY_SOP
+name_cn: 龟汤入场模型
+name_en: Turtle Soup Entry Model
+version: "1.0"
+type: entry_model
+executor: code_primary
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 10 Turtle Soup Explained"
+  - file: docs_extraction/ict_entry_models.md
+    section: "§14 Turtle Soup"
+  - inventory_ref: "sops_inventory.md › entry › TURTLE_SOUP_ENTRY_SOP"
+
+trigger:
+  mode: event
+  events:
+    - LIQUIDITY_SWEEP_EVENT
+  timeframes: ["1m", "5m", "15m"]
+
+preconditions:
+  all_must_be_true:
+    - "当前时间在 Killzone 内 (首选 NY_AM)"
+    - "HTF bias 清晰"
+    - "已发生 opposing side liquidity sweep"
+    - "不在新闻 blackout"
+    - "今日未达 daily loss limit"
+
+depends_on_concepts:
+  - LIQUIDITY_SWEEP
+  - EQUAL_HIGHS_LOWS
+  - FVG
+  - INVERSION_FVG
+  - CISD
+  - HTF_KEY_LEVELS
+
+depends_on_sops:
+  - LIQUIDITY_SWEEP_DETECTION_SOP
+  - CISD_DETECTION_SOP
+  - DAILY_BIAS_SOP
+  - RISK_GATE_SOP
+
+inputs:
+  required:
+    - name: sweep_event
+      type: LiquiditySweepEvent
+    - name: market_state
+      type: MarketState
+    - name: daily_bias
+      type: DailyBiasOutput
+    - name: active_fvgs
+      type: "list[FVG]"
+
+detection_sequence:
+  note: "Turtle Soup 四步 (Ch 10)"
+
+  - step: 1
+    name: "Identify Imbalance"
+    logic: |
+      找 partially-rebalanced imbalance (FVG)
+      - 价格已触及 FVG 但未到达 CE
+      - 关键: 未完全 rebalance
+    on_fail: return_no_signal
+
+  - step: 2
+    name: "Look for Stop Raid"
+    logic: |
+      - sweep 发生在 meaningful level (PDH/PDL/EQH-EQL/Session H-L)
+      - sweep 后价格**仍未 hit FVG CE**
+      - 这个 "未到 CE" 是核心信号 (market doesn't want to go there)
+    critical: true
+    on_fail: return_no_signal
+
+  - step: 3
+    name: "Confirm the Swing"
+    logic: |
+      sweep 后观察 swing shift:
+      - 反向 displacement 出现
+      - short-term structure shift (MSS 或 CISD)
+    on_fail: return_no_signal
+    max_wait_bars: 5
+
+  - step: 4
+    name: "Entry Logic (两档选择)"
+    logic: |
+      Aggressive Entry: swing confirmation 即入场
+      Deferred Entry (ICT 2022 Model 变体): 等 IFVG CISD 后入 D Entry
+    output: entry_mode
+
+entry:
+  trigger:
+    aggressive: "立即在 sweep 反向入场 (raid confirmation)"
+    deferred: "等 IFVG + CISD 后入场 (参见 IFVG_ENTRY_SOP)"
+  price:
+    aggressive: "sweep 发生位 + small offset"
+    deferred: "IFVG edge or CE"
+
+stop_loss:
+  method: sweep_extreme_plus_buffer
+  formula: |
+    做多: sweep 低点 - buffer_ticks
+    做空: sweep 高点 + buffer_ticks
+  parameters:
+    buffer_ticks: 2
+    max_sl_points_index: 10
+
+take_profit:
+  targets:
+    - id: tp1
+      method: imbalance_ce
+      description: "对向 imbalance 的 CE (常为起始 FVG CE)"
+      partial_close_pct: 50
+    - id: tp2
+      method: dol_target
+
+management:
+  after_tp1:
+    - "SL 移到 BE"
+  trailing:
+    mode: structure_based
+
+invalidation:
+  - condition: "价格触及原 imbalance CE 并 rebalance"
+    action: "TS 作废 (market wants to go there 信号)"
+  - condition: "无 swing shift"
+    action: "no signal"
+  - condition: "与 HTF draw/bias 冲突"
+    action: "low probability,避免入场"
+
+performance:
+  max_execution_time_ms: 100
+
+parameters:
+  - name: max_wait_bars_for_swing_shift
+    type: int
+    default: 5
+  - name: entry_mode_default
+    type: str
+    default: "deferred"
+    allowed: ["aggressive", "deferred"]
+    description: "默认用 Deferred (更稳);激进模式 raid 即入"
+  - name: require_partially_rebalanced_imbalance
+    type: bool
+    default: true
+
+notes: |
+  - **本 SOP 无独立 concept 文件,SOP 自身即 TURTLE_SOUP 概念定义** (partially-rebalanced imbalance + stop raid + swing shift + aggressive/deferred 入场全部编码在本 SOP 内)
+  - 外部文件若以 `TURTLE_SOUP` 字符串引用,加载器应 alias 到 `TURTLE_SOUP_ENTRY_SOP`
+  - 核心信号: sweep 后价格未到 CE = market doesn't want to go there
+  - 两档入场 (Ch 10): Aggressive (raid) / Deferred (IFVG CISD)
+  - HTF bias & Draw 必须给定方向性 (bullish 例子则 reverse pattern)
+  - Turtle Soup 常与 Rejection Block Deferred Entry 结合使用 (tier2, deferred)

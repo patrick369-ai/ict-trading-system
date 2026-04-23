@@ -1,0 +1,188 @@
+id: UNICORN_MODEL
+name_cn: 独角兽模型
+name_en: Unicorn Model
+aliases: [Unicorn, ICT Unicorn, Unicorn Setup]
+category: pda
+subcategory: composite_setup
+complexity: composite
+source_refs:
+  - file: docs/reading-reports/ict-5-entry-models.md
+    section: "Model 2: ICT Unicorn Model (p10-15)"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 22 Unicorn Model"
+  - file: docs_extraction/ict_entry_models.md
+    section: "Model 2 Unicorn"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 6.2 Unicorn Model"
+  - inventory_ref: "concepts_inventory.md › pda/composite › UNICORN_MODEL"
+
+# ========== 定义层 ==========
+definition:
+  short: "Breaker Block 与反向位移中形成的 FVG 在价格上重叠形成的复合 PD Array。"
+  detailed: >
+    Unicorn 是一个复合结构,要求在时间序列上严格满足:
+    1. 市场形成 swing
+    2. 该 swing 被 sweep (流动性被扫)
+    3. 反向 displacement 伴随 FVG 形成
+    4. 原 swing 区域成为 Breaker Block
+    5. **关键**: Breaker 的价格区间和 FVG 的价格区间有重叠
+
+    重叠区 (overlap zone) 是最高概率入场区,两种 PDA 的 confluence。
+
+    Advanced Ch 22 执行细节:
+    - "Don't expect price to deliver FVG completely." (不必等 FVG 完全填满)
+    - "Gaps below Unicorn range left open = bullish intent & speed"
+      (Unicorn 下方残留未填 gap = 方向强度证据)
+
+# ========== 构成 (composed_of) ==========
+composed_of:
+  - id: LIQUIDITY_SWEEP
+    role: "第一步: swing 被扫"
+  - id: DISPLACEMENT
+    role: "第二步: 反向强位移"
+  - id: FVG
+    role: "第三步: displacement 中形成"
+  - id: BREAKER_BLOCK
+    role: "第四步: 被扫的 swing 反转为 Breaker"
+  - id: OVERLAP_ZONE
+    role: "第五步: Breaker ∩ FVG 的价格交集 (Unicorn 灵魂)"
+
+# ========== 形成序列 ==========
+formation_sequence:
+  - step: 1
+    action: "识别 swing high 或 swing low"
+    output: "swing_reference"
+    validation: "参照 Four-Candle Rule"
+  - step: 2
+    action: "价格扫过 swing (liquidity sweep confirmed)"
+    validation: "参见 LIQUIDITY_SWEEP"
+  - step: 3
+    action: "反向 displacement + 留下 FVG"
+    validation: "displacement 必须有 close-through,不只是影线"
+    ref: DISPLACEMENT
+  - step: 4
+    action: "原 swing 区域作为 Breaker 生效"
+    validation: "参照 BREAKER_BLOCK 的确认规则"
+  - step: 5
+    action: "计算 Breaker range 和 FVG range 的 overlap"
+    formula: |
+      overlap_low  = max(breaker.bottom, fvg.bottom)
+      overlap_high = min(breaker.top,    fvg.top)
+      valid = overlap_high > overlap_low AND (overlap_high - overlap_low) >= min_overlap_ticks
+
+# ========== 关键水平 ==========
+key_levels:
+  - name: overlap_top
+    definition: "min(breaker.top, fvg.top)"
+  - name: overlap_bottom
+    definition: "max(breaker.bottom, fvg.bottom)"
+  - name: overlap_ce
+    definition: "(overlap_top + overlap_bottom) / 2"
+    significance: "重叠区 50% 中点,最优入场"
+
+# ========== 变体 ==========
+variants:
+  - id: BULLISH_UNICORN
+    direction: bullish
+    formation: "Bearish swing 被扫 + Bullish displacement 留 FVG + 原 swing 变 Bullish Breaker"
+    entry_zone: "overlap_zone 在 Discount 区域"
+  - id: BEARISH_UNICORN
+    direction: bearish
+    formation: "Bullish swing 被扫 + Bearish displacement 留 FVG + 原 swing 变 Bearish Breaker"
+    entry_zone: "overlap_zone 在 Premium 区域"
+
+# ========== 有效条件 ==========
+formation_conditions:
+  required:
+    - "五步序列严格完成 (见 formation_sequence)"
+    - "Breaker 和 FVG 必须在价格上重叠 (min_overlap_ticks)"
+    - "HTF bias 清晰 (essential,不可选)"
+  preferred:
+    - "Overlap 位于 HTF PD Array 附近"
+    - "在 Killzone 或 Macro 内"
+    - "下方 gap 残留未填 → 增强方向强度信号 (Advanced Ch 22)"
+
+# ========== 失效条件 ==========
+invalidation_conditions:
+  - "价格实体收盘跌破 overlap 底部 (做多) / 突破顶部 (做空)"
+  - "formation 过程中超过 max_formation_bars 未完成"
+  - "HTF narrative 反转"
+  - "Breaker 和 FVG 没有 valid overlap"
+
+# ========== 状态机 ==========
+states:
+  - id: forming
+    cn: 形成中
+    description: "部分步骤完成,overlap 尚未形成"
+  - id: active
+    cn: 活跃
+    description: "overlap 已形成,等待价格回测"
+  - id: tested
+    cn: 被测试
+    description: "价格回到 overlap 区间"
+  - id: validated
+    cn: 已验证
+    description: "价格从 overlap 反应并延续新方向"
+  - id: invalidated
+    cn: 已失效
+    description: "失效条件触发"
+
+# ========== 使用规则 ==========
+usage:
+  as_entry:
+    description: "在 overlap_ce 或 overlap 边缘入场"
+    preferred_method: "等待 price tap FVG + 方向性反应"
+    note: "不必等 FVG 完全填补 (Advanced Ch 22)"
+  stop_loss:
+    formula: |
+      做多: overlap_low - buffer_ticks
+      做空: overlap_high + buffer_ticks
+  take_profit:
+    description: "Engineered BSL/SSL in direction of bias & draw"
+    method: "ICT standard deviations 投射 + opposing liquidity"
+
+# ========== 关系 ==========
+related:
+  composed_of:
+    - FVG
+    - BREAKER_BLOCK
+    - LIQUIDITY_SWEEP
+    - DISPLACEMENT
+  depends_on:
+    - MSS                     # Breaker 成立需要 MSS
+    - DRAW_ON_LIQUIDITY       # DOL 作为 TP 目标
+  used_by:
+    - UNICORN_ENTRY_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: max_formation_bars
+    type: int
+    default: 15
+    description: "formation 过程允许的最大 K 线数"
+  - name: min_overlap_ticks
+    type: int
+    default: 2
+    description: "有效 overlap 的最小 tick 数"
+  - name: entry_wait_bars
+    type: int
+    default: 15
+    description: "overlap 形成后等待入场触发的最大 K 线数"
+  - name: sl_buffer_ticks
+    type: int
+    default: 2
+    description: "SL 放在 overlap 极值外的 buffer"
+  - name: htf_alignment_required
+    type: bool
+    default: true
+    description: "HTF bias 对齐是硬性要求"
+
+# ========== 备注 ==========
+notes: |
+  - Unicorn 的"灵魂"在于 Breaker + FVG 的 overlap,缺少 overlap 不是 Unicorn
+  - 最强 Unicorn: overlap 还与 HTF level (PDA/Old H/L) 重叠
+  - "下方 gap 留空" 是 Advanced Ch 22 的独特洞察: 未填 gap = 方向强度
+  - Unicorn 是"执行级"模型,前置依赖完整的 HTF narrative
+  - 使用 Standard Deviations 投射高概率 target 点
+
+version: "1.0"

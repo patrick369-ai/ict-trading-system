@@ -1,0 +1,110 @@
+id: SMT_DIVERGENCE_SOP
+name_cn: SMT 背离检测
+name_en: SMT Divergence Detection
+version: "1.0"
+type: filter_analysis
+executor: code_primary
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 9 SMT Explained"
+  - file: docs/reading-reports/bias-to-execution.md
+    section: "p11 NQ vs ES divergence"
+  - inventory_ref: "sops_inventory.md › analysis › SMT_DIVERGENCE_SOP"
+
+trigger:
+  mode: event
+  events:
+    - NEW_LTF_CANDLE_CLOSED
+  timeframes: ["5m", "15m", "1H", "4H", "D"]
+
+depends_on_concepts:
+  - SMT_DIVERGENCE
+  - CISD
+
+inputs:
+  required:
+    - name: primary_symbol_candles
+      type: "list[Candle]"
+      description: "例: NQ"
+    - name: correlated_symbol_candles
+      type: "list[Candle]"
+      description: "例: ES (Index 轨) 或 DXY (FX 轨)"
+    - name: correlation_track
+      type: "enum[INDEX, FX, RATES]"
+    - name: timeframe
+      type: str
+    - name: htf_bias
+      type: "enum[bullish, bearish, neutral]"
+
+detection_sequence:
+  - step: 1
+    name: "确定两资产的相关性历史"
+    logic: |
+      - 计算最近 N 根 K 线的相关系数
+      - 若 < min_correlation_coefficient → 不可用,跳过
+  - step: 2
+    name: "识别 swing H/L 的对称破裂"
+    logic: |
+      对每对近期 swing 点:
+      - 主资产 HH + 相关资产 HH → 同步 (无 SMT)
+      - 主资产 HH + 相关资产 未 HH → **SMT bearish for primary** (主弱)
+      - 主资产 LL + 相关资产 未 LL → **SMT bullish for primary** (主强)
+      - Index 正相关: 同向预期
+      - FX DXY 反相关: 反向预期
+
+  - step: 3
+    name: "SMT 不是入场信号的铁律"
+    logic: |
+      SMT 结果作为 observation/filter,不作 trade signal
+      - 若 require_cisd_for_entry: 必须等 CISD 后才视为 actionable
+
+  - step: 4
+    name: "判定 SMT 对 target 的影响"
+    logic: |
+      - 若 SMT 与 htf_bias 一致 → 提升 confidence
+      - 若 SMT 反向 → 降低 confidence / 警告反转可能
+      - smt_strictness 参数控制
+
+output_schema:
+  type: SMTDivergenceResult
+  fields:
+    - name: track
+      type: "enum[INDEX, FX, RATES]"
+    - name: divergence_present
+      type: bool
+      required: true
+    - name: divergence_direction
+      type: "enum[primary_strong, primary_weak, none]"
+    - name: actionable
+      type: bool
+      description: "是否达到可以用于 entry permission 的阶段 (需 CISD)"
+    - name: htf_aligned
+      type: bool
+    - name: confidence_adjustment
+      type: float
+    - name: narrative
+      type: string
+
+performance:
+  max_execution_time_ms: 300
+
+parameters:
+  - name: min_correlation_coefficient
+    type: float
+    default: 0.7
+  - name: divergence_lookback_bars
+    type: int
+    default: 20
+  - name: require_cisd_for_entry
+    type: bool
+    default: true
+  - name: smt_strictness
+    type: str
+    default: "observation_only"
+    allowed: ["observation_only", "confluence_booster", "entry_signal"]
+
+notes: |
+  - **SMT is NOT trade signal** (Advanced Ch 9 铁律)
+  - 主要使用 INDEX 轨 (ES vs NQ vs YM),MNQ/MES/MYM 项目直接适用
+  - DXY 轨用于 FX filter (与 DXY_FILTER_SOP 有交叉)
+  - RATES 轨暂为 tier2 (E-04 裁决)

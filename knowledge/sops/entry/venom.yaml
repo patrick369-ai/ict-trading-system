@@ -1,0 +1,143 @@
+id: VENOM_MODEL_SOP
+name_cn: Venom 2025 入场模型
+name_en: Venom Model 2025
+version: "1.0"
+type: entry_model
+executor: code_primary
+source_refs:
+  - file: docs_extraction/ict_entry_models.md
+    section: "[NEW] Venom Model 2025"
+  - inventory_ref: "sops_inventory.md › entry › VENOM_MODEL_SOP"
+
+trigger:
+  mode: event
+  events:
+    - TIME_WINDOW_ENTERED
+    - NEW_LTF_CANDLE_CLOSED
+  time_windows:
+    - "01:30-03:00"              # Pre-London
+    - "08:00-09:30"              # Pre-NY (主要窗)
+    - "12:00-13:30"              # NY Lunch 前
+  timezone: "America/New_York"
+  timeframes: ["1m", "5m"]
+
+preconditions:
+  all_must_be_true:
+    - "当前时间在 Venom 三窗之一 (90 分钟窗口)"
+    - "DOL 清晰"
+    - "不在新闻 blackout"
+    - "今日未达 daily loss limit"
+
+depends_on_concepts:
+  - FVG
+  - BALANCED_PRICE_RANGE        # tier2, deferred (Venom 需用但 MVP 未建,运行时作 FVG overlap 替代)
+  - MSS
+  - LIQUIDITY_SWEEP
+  - MACRO_WINDOW
+
+depends_on_sops:
+  - LIQUIDITY_SWEEP_DETECTION_SOP
+  - MSS_DETECTION_SOP
+  - RISK_GATE_SOP
+
+inputs:
+  required:
+    - name: market_state
+      type: MarketState
+    - name: current_dol
+      type: float
+    - name: window_id
+      type: "enum[pre_london, main_pre_ny, pre_lunch]"
+
+detection_sequence:
+  note: "Venom 5 步流程 (ict_entry_models.md [NEW])"
+
+  - step: 1
+    name: "标记窗口 range"
+    logic: |
+      在 90 分钟窗口开始时,标记当前 range (high/low)
+
+  - step: 2
+    name: "等开盘 / 延续"
+    logic: "等待窗口内价格发展"
+
+  - step: 3
+    name: "扫荡"
+    logic: "窗口内发生 liquidity sweep (扫窗口 high 或 low)"
+    on_fail: return_no_signal
+
+  - step: 4
+    name: "FVG + BPR 形成"
+    logic: |
+      - sweep 后反向 displacement + FVG
+      - BPR 条件: BISI ∩ SIBI 重叠 (本 MVP 用 FVG overlap 替代)
+    on_fail: return_no_signal
+    critical: true
+
+  - step: 5
+    name: "MSS 确认"
+    logic: "MSS 5 步硬序完成"
+    on_fail: return_no_signal
+
+  - step: 6
+    name: "入场"
+    logic: "价格回测 FVG/BPR 入场"
+    timeout: "10 K 线"
+
+entry:
+  trigger: "Price tap FVG in window"
+  price: "FVG edge"
+
+stop_loss:
+  method: window_extreme_plus_buffer
+  formula: |
+    SL 放在 90 分钟窗 range 对侧外
+  parameters:
+    buffer_ticks: 3
+    max_sl_ticks: 50
+
+take_profit:
+  targets:
+    - id: tp1
+      method: 50pct_to_dol
+      partial_close_pct: 50
+    - id: tp2
+      method: dol_target
+  daily_target_ticks:
+    default: 50-80
+
+management:
+  after_tp1:
+    - "SL 移到 BE"
+  trailing:
+    mode: structure_based
+
+invalidation:
+  - condition: "窗口结束仍未入场"
+    action: "取消 setup"
+  - condition: "FVG 被 body close through 反向"
+    action: "立即平仓"
+
+performance:
+  max_execution_time_ms: 100
+
+parameters:
+  - name: window_duration_minutes
+    type: int
+    default: 90
+  - name: daily_target_ticks_min
+    type: int
+    default: 50
+  - name: daily_target_ticks_max
+    type: int
+    default: 80
+  - name: primary_window
+    type: str
+    default: "main_pre_ny"
+    description: "08:00-09:30 ET 为主要窗口"
+
+notes: |
+  - Venom 2025 是较新的 Entry Model (ict_entry_models [NEW])
+  - 三个 90 分钟窗口;主要用 08:00-09:30 ET 窗
+  - 目标 50-80 ticks/天
+  - BPR 在 MVP 未单独建档,本 SOP 运行时用 FVG overlap 作替代逻辑

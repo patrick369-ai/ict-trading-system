@@ -1,0 +1,133 @@
+id: PREMIUM_DISCOUNT
+name_cn: 溢价折扣分区
+name_en: Premium / Discount Zones
+aliases: [Premium / Discount, PD Zones, Premium-Discount System]
+category: structure
+subcategory: price_zones
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/ict-5-entry-models.md
+    section: "Premium/Discount 以 EQ 划分 (p7, p25, p27)"
+  - file: docs/reading-reports/pd-arrays-explained.md
+    section: "§4 Premium & Discount 定义"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 2 DOL Masterclass 中 Premium/Discount 判别"
+  - file: docs_extraction/ict_core_framework.md
+    section: "Premium & Discount 节"
+  - inventory_ref: "concepts_inventory.md › structure/patterns › PREMIUM + EQUILIBRIUM + DISCOUNT (合并)"
+
+# ========== 定义层 ==========
+definition:
+  short: "Dealing Range 内以 50% 为界划分的价格分区系统。"
+  detailed: >
+    从最近 swing H 到 swing L 画 Fibonacci,50% 线将 range 一分为二:
+    - 上半区 = Premium (适合做空)
+    - 下半区 = Discount (适合做多)
+    - 50% 线本身 = Equilibrium
+
+    核心使用铁律 (m01, m03, 5EM):
+    - 做多必须在 Discount 区域入场
+    - 做空必须在 Premium 区域入场
+    - Equilibrium 附近通常不入场 (无边际优势)
+
+    按合并规则 4.4: PREMIUM / EQUILIBRIUM / DISCOUNT 三个子概念合并为
+    同一 YAML 的 zones 字段。每个子概念保持完整定义。
+
+# ========== zones (合并的三子概念) ==========
+zones:
+  - id: PREMIUM
+    cn: 溢价区
+    en: "Premium Zone"
+    range: [0.5, 1.0]
+    direction_bias: short
+    description: "Dealing Range 的上半区,适合做空"
+    typical_pdas:
+      - "Bearish OB (-OB)"
+      - "Bearish FVG (SIBI)"
+      - "Bearish Breaker (-BB)"
+      - "Rejection Block 80-90% 回撤 (tier2)"
+    entry_rule: "做空必须价格位于 Premium,不在 Premium 的做空为低概率"
+    source: "5EM p7 + pd-arrays-explained §4"
+
+  - id: EQUILIBRIUM
+    cn: 均衡点
+    en: "Equilibrium (EQ)"
+    range: [0.5, 0.5]
+    direction_bias: neutral
+    description: "50% 中点,Premium/Discount 分界线"
+    typical_use:
+      - "Dealing Range 的正中"
+      - "CE (Consequent Encroachment) 的等价概念 (参见 CE)"
+      - "入场区域交叉分水岭,价格此处无边际优势"
+    aliases: [EQ, 50 Line]
+    source: "pd-arrays-explained §4"
+
+  - id: DISCOUNT
+    cn: 折扣区
+    en: "Discount Zone"
+    range: [0.0, 0.5]
+    direction_bias: long
+    description: "Dealing Range 的下半区,适合做多"
+    typical_pdas:
+      - "Bullish OB (+OB)"
+      - "Bullish FVG (BISI)"
+      - "Bullish Breaker (+BB)"
+    entry_rule: "做多必须价格位于 Discount,不在 Discount 的做多为低概率"
+    source: "5EM p7 + pd-arrays-explained §4"
+
+# ========== 使用规则 ==========
+usage:
+  - "做多必须在 Discount 区域入场"
+  - "做空必须在 Premium 区域入场"
+  - "Equilibrium 附近通常不入场 (无边际优势)"
+  - "2022 Model: Bearish FVG 必须在 Premium,Bullish FVG 必须在 Discount"
+  - "OTE 62%-79% 回撤区域横跨 Premium/Discount 边界,根据方向定位"
+  - "Advanced Ch 33 Heart of Price Delivery (0.25-0.75) 是核心交付区域"
+
+# ========== 状态 / 位置判定 ==========
+position_check:
+  description: "判断当前价格在哪个 zone 的函数逻辑"
+  logic: |
+    current_ratio = (current_price - range_low) / (range_high - range_low)
+    if current_ratio > 0.5:
+      zone = PREMIUM
+    elif current_ratio < 0.5:
+      zone = DISCOUNT
+    else:
+      zone = EQUILIBRIUM
+
+# ========== 关系 ==========
+related:
+  depends_on:
+    - DEALING_RANGE           # PD 分区依赖 Dealing Range 的 swing 点
+  siblings:
+    - OTE_ZONE                # OTE 在 Discount (做多) 或 Premium (做空) 内
+    - CE                      # CE = 50% = EQUILIBRIUM 的另一表述
+  used_by:
+    - OTE_ENTRY_SOP
+    - UNICORN_ENTRY_SOP
+    - ICT_2022_ENTRY_SOP
+    - DAILY_BIAS_SOP
+    - WEEKLY_BIAS_SOP
+    - HTF_PDA_DETECTION_SOP
+    - ALL_ENTRY_SOPS          # 所有 Entry Model 都检查 zone
+
+# ========== 参数化 ==========
+parameters:
+  - name: boundary
+    type: float
+    default: 0.5
+    description: "Premium/Discount 的分界线 (默认 50%)"
+  - name: eq_neutral_zone_ticks
+    type: int
+    default: 5
+    description: "EQ 两侧 ±N ticks 视为 neutral zone (不交易)"
+
+# ========== 备注 ==========
+notes: |
+  - 合并规则 4.4 严格执行: Premium + Equilibrium + Discount 合并为同一 YAML 的 zones 字段
+  - Equilibrium 与 CE (Consequent Encroachment) 语义等价,但 CE 通常指"任何 gap 的 50% 中点"(更广义),而 EQ 特指 Dealing Range 的 50%
+  - 做多/做空的 zone 要求是硬性的 (not preference),违反 = 低概率交易
+  - Premium/Discount 的 range 可以嵌套: Weekly PD 内嵌 Daily PD 内嵌 Intraday PD
+
+version: "1.0"

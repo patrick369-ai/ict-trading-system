@@ -1,0 +1,10 @@
+# Risk parameters, all configurable. Defaults per IMPLEMENTATION_PLAN Part 1.5
+risk:
+  per_trade_risk_pct: 2.0
+  daily_loss_limit_pct: 25.0
+  daily_max_trades: 3
+  max_concurrent_positions: 2
+  consecutive_loss_cooldown:
+    enabled: true
+    after_losses: 3
+    cooldown_minutes: 60

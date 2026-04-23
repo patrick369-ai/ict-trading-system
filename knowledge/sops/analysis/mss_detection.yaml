@@ -1,0 +1,146 @@
+id: MSS_DETECTION_SOP
+name_cn: MSS 检测
+name_en: Market Structure Shift Detection
+version: "1.0"
+type: event_detection
+executor: code_primary
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 15 Advanced Methods for MSS (5 步硬序)"
+  - inventory_ref: "sops_inventory.md › analysis › MSS_DETECTION_SOP"
+
+trigger:
+  mode: event
+  events:
+    - LIQUIDITY_SWEEP_EVENT       # 来自 LIQUIDITY_SWEEP_DETECTION_SOP
+    - DISPLACEMENT_EVENT          # 来自 DISPLACEMENT_DETECTION_SOP
+  timeframes: ["1m", "5m", "15m", "1H"]
+
+depends_on_concepts:
+  - MSS
+  - LIQUIDITY_SWEEP
+  - DISPLACEMENT
+  - FVG
+  - ORDER_BLOCK
+  - BREAKER_BLOCK
+  - INVERSION_FVG
+  - CISD
+
+depends_on_sops:
+  - LIQUIDITY_SWEEP_DETECTION_SOP
+  - DISPLACEMENT_DETECTION_SOP
+  - HTF_PDA_DETECTION_SOP
+
+inputs:
+  required:
+    - name: recent_sweep_event
+      type: LiquiditySweepEvent
+      source: event_bus
+    - name: ltf_candles
+      type: "list[Candle]"
+    - name: htf_bias
+      type: "enum[bullish, bearish, neutral]"
+      description: "来自上游 DAILY_BIAS_SOP"
+    - name: symbol
+      type: str
+    - name: atr_value
+      type: float
+
+detection_sequence:
+  note: "严格按 MSS 5 步硬序 (Advanced Ch 15)"
+
+  - step: 1
+    name: "step 1 - Liquidity Sweep 已发生"
+    logic: "recent_sweep_event 必须存在"
+    on_fail: return_no_signal
+
+  - step: 2
+    name: "step 2 - Displacement 出现"
+    logic: |
+      sweep 后是否出现 displacement:
+      - body close >= min_body_size_atr_multiple × ATR
+      - range >= displacement_atr_multiple × ATR
+      - close through 前 candle 对侧
+    on_fail: return_no_signal
+    max_wait_bars: 5
+
+  - step: 3
+    name: "step 3 - PD Array 反应"
+    logic: |
+      displacement 路径上必须:
+      - 留下 FVG, 或
+      - 反向 OB 已形成, 或
+      - Inversion FVG 出现 (first FVG 被 body close through)
+    on_fail: return_no_signal
+
+  - step: 4
+    name: "step 4 - New Delivery 继续"
+    logic: |
+      body close 穿过 swing 对侧
+      (前 swing high 被实体突破 → 看涨;反之 → 看跌)
+    on_fail: return_no_signal
+    max_wait_bars: 15
+
+  - step: 5
+    name: "step 5 - Sequence validation"
+    logic: |
+      验证 1-4 步按序完成 + 未超 sequence_max_bars
+      若通过 → MSS confirmed
+    on_fail: return_no_signal
+
+  - step: 6
+    name: "HTF alignment 检查"
+    logic: |
+      MSS direction 是否与 htf_bias 对齐?
+      不对齐 → 标记 low-confidence MSS
+    output: mss_alignment_state
+
+output_schema:
+  type: MSSEvent
+  fields:
+    - name: mss_direction
+      type: "enum[bullish, bearish]"
+      required: true
+    - name: mss_strength
+      type: "enum[weak, medium, strong]"
+    - name: confirming_pda
+      type: "enum[INVERSION_FVG, ORDER_BLOCK, BREAKER_BLOCK]"
+      description: "Step 3 的 PDA 类型"
+    - name: timestamp
+      type: datetime
+    - name: htf_aligned
+      type: bool
+    - name: sequence_details
+      type: dict
+      description: "5 步的时间戳和 K 线索引"
+
+invalidation:
+  - condition: "5 步顺序违反"
+    action: "return_no_signal"
+  - condition: "sequence_max_bars 内未完成"
+    action: "重置"
+  - condition: "与 HTF bias 严重冲突"
+    action: "降级为 low-confidence (不 invalidate,但下游降权)"
+
+performance:
+  max_execution_time_ms: 200
+
+parameters:
+  - name: sequence_max_bars
+    type: int
+    default: 20
+  - name: displacement_atr_multiple
+    type: float
+    default: 1.5
+  - name: htf_alignment_required
+    type: bool
+    default: true
+  - name: allow_body_close_only
+    type: bool
+    default: true
+
+notes: |
+  - MSS 是 Entry Model 的核心前置
+  - 5 步硬序任何违反 → MSS invalid
+  - Stop raid 单独不能 confirm (ICT 铁律)
+  - 下游消费: UNICORN_ENTRY_SOP / ICT_2022_ENTRY_SOP / etc

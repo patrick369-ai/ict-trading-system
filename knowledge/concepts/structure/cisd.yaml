@@ -1,0 +1,174 @@
+id: CISD
+name_cn: 交付状态变化
+name_en: Change in State of Delivery
+aliases: [CISD, C.I.S.D, Change in State of Delivery]
+category: structure
+subcategory: delivery_shift_event
+complexity: composite
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 4 CISD Masterclass (二元论权威定义)"
+  - file: docs/reading-reports/bias-to-execution.md
+    section: "p4 daily CISD 判据"
+  - file: docs/reading-reports/mentorship-2024-lec-1-15.md
+    section: "Lec 2, Lec 14 CISD 使用"
+  - file: docs/reading-reports/daily-profiles.md
+    section: "NY Reversal Profile 的 CISD 确认"
+  - file: docs_extraction/ict_liquidity_structure.md
+    section: "CISD 节"
+  - inventory_ref: "concepts_inventory.md › structure/events › CISD"
+
+# ========== 定义层 ==========
+definition:
+  short: "算法交付方向切换的动态事件;Order Block 的成立判据。"
+  detailed: >
+    CISD 是价格交付算法从一个方向切换到另一个方向的事件,不是一个价格水平。
+    与 Order Block 形成二元关系(冲突 #005 裁决,Drevax 二元论):
+    - ORDER_BLOCK: 静态结构 (哪根蜡烛)
+    - CISD: 动态事件 (何时算法换挡)
+    - CISD 是 OB 形成的判据;OB 是 CISD 在价格坐标上的物化载体
+
+    典型触发信号 (Advanced Ch 4):
+    1. Stop raid 发生
+    2. 价格 tap HTF key level
+    3. body close 反转最后一根反向 delivery 蜡烛
+    4. 该蜡烛的 opening price 成为敏感价位
+
+    三条件 (Ch 4):
+    - HTF key level (应在高级 PD Array 处出现)
+    - Key time zone (Killzone/Macro 时间窗内)
+    - HTF bias/orderflow 对齐
+
+  philosophical_note: |
+    ICT 2016-2017 原版 Mentorship 中不使用 "CISD" 术语 (已跨文档确认)。
+    CISD 是 ICT 2022+ Mentorship 引入的新术语,用于区分"静态 OB 结构"与"动态换挡事件"。
+    在项目中: 两者作为独立 entity 并存,ORDER_BLOCK.depends_on 引用 CISD。
+
+# ========== 变体 ==========
+variants:
+  - id: BULLISH_CISD
+    name_cn: 看涨 CISD
+    direction: bullish
+    trigger: "价格跌破旧低 + 反向上行 body close 突破最近反向 delivery 蜡烛"
+    resulting_structure: "Bullish OB 在被突破的下跌蜡烛位置形成"
+
+  - id: BEARISH_CISD
+    name_cn: 看跌 CISD
+    direction: bearish
+    trigger: "价格突破旧高 + 反向下行 body close 突破最近反向 delivery 蜡烛"
+    resulting_structure: "Bearish OB 在被突破的上涨蜡烛位置形成"
+
+# ========== 确认序列 ==========
+confirmation_sequence:
+  note: "CISD 的典型确认路径,与 MSS 5 步有交叉但更聚焦于 delivery shift 事件本身"
+  steps:
+    - step: 1
+      name: STOP_RAID
+      description: "价格扫除对侧流动性 (旧高/旧低)"
+      validation: "参见 LIQUIDITY_SWEEP"
+    - step: 2
+      name: HTF_LEVEL_TAP
+      description: "价格到达 HTF PD Array (OB/FVG/Breaker 等)"
+      validation: "从 HTF_PDA_DETECTION_SOP 识别"
+    - step: 3
+      name: REVERSAL_DISPLACEMENT
+      description: "反向 displacement 出现"
+      validation: "参见 DISPLACEMENT.parameters"
+    - step: 4
+      name: BODY_CLOSE_THROUGH
+      description: "body close 反向穿越最后一根同向 delivery 蜡烛"
+      validation: "candle body close 必须穿过 (不是 wick)"
+    - step: 5
+      name: OB_MARK
+      description: "被穿越的蜡烛成为 Order Block (CISD 的物化)"
+      output: "ORDER_BLOCK (bullish 或 bearish)"
+
+# ========== 时间框架对齐 ==========
+timeframe_alignment:
+  note: "CISD 在多尺度上可识别 (Advanced Ch 4 p12)"
+  mapping:
+    - htf_bias_tf: Daily
+      cisd_tf: H1
+    - htf_bias_tf: H4
+      cisd_tf: M15
+    - htf_bias_tf: H1
+      cisd_tf: M5
+    - htf_bias_tf: M15
+      cisd_tf: M1
+
+# ========== 失效条件 ==========
+invalidation_conditions:
+  - "confirmation sequence 被违反 (5 步顺序错)"
+  - "body close 未实际穿越 (只有 wick 或部分 body)"
+  - "不符合 HTF bias (冲突状态不形成有效 CISD)"
+  - "stop raid 缺失 (无前置流动性扫荡)"
+
+# ========== 使用规则 ==========
+usage:
+  as_bias_confirmation:
+    description: "CISD 出现后可确认当前时间框架的 bias"
+    output_schema: "bias_confirmation_event with direction, timeframe, htf_level_ref"
+  triggers:
+    - ORDER_BLOCK         # CISD 触发 OB 形成 (OB 标记被穿越的蜡烛)
+  used_as_entry_signal:
+    description: "LTF CISD 在 HTF aligned 时可作为入场触发"
+    models: [UNICORN_ENTRY_SOP, IFVG_ENTRY_SOP, TURTLE_SOUP_ENTRY_SOP]
+
+# ========== 区分相近概念 ==========
+distinguishing_from:
+  - concept: MSS
+    difference: "CISD 聚焦 delivery shift 事件(body close through);MSS 是结构级别的方向转换(5 步硬序);CISD 是 MSS 的必要组成但不等同"
+  - concept: ORDER_BLOCK
+    difference: "CISD = 事件(when);OB = 结构(where);二元论关系,不等同"
+  - concept: DISPLACEMENT
+    difference: "Displacement 是运动特征(energetic move);CISD 是事件分类(delivery shift);CISD 需 Displacement 作为表现之一"
+  - concept: BOS
+    difference: "BOS 需要 inducement + 趋势延续;CISD 是方向事件,可发生在反转或延续场景"
+
+# ========== 关系 ==========
+related:
+  triggers:
+    - ORDER_BLOCK             # CISD 导致 OB 形成
+  depends_on:
+    - LIQUIDITY_SWEEP         # 前置条件
+    - DISPLACEMENT            # body close through 是 displacement 的表现
+    - FVG                     # 常与 FVG 一起出现 (IFVG 即为 CISD 视觉形式之一)
+  composes:
+    - MSS                     # MSS 的 5 步中包含 CISD 事件
+  equivalent_in_2024_lec:
+    - ORDER_BLOCK             # mentorship-2024-lec-1-15.md Lec 2 使用 "orderblock (change in state of delivery)" 等价表述 (冲突 #005 被本项目二元论覆盖)
+  used_by:
+    - CISD_DETECTION_SOP
+    - MSS_DETECTION_SOP
+    - UNICORN_ENTRY_SOP
+    - IFVG_ENTRY_SOP
+    - DAILY_BIAS_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: require_stop_raid
+    type: bool
+    default: true
+    description: "是否要求 CISD 前必须有 stop raid (高概率 CISD 要求)"
+  - name: body_close_through_strict
+    type: bool
+    default: true
+    description: "是否严格要求 body close 穿越 (false 则允许 70% body 穿越)"
+  - name: htf_alignment_required
+    type: bool
+    default: true
+    description: "CISD 是否必须与 HTF bias 对齐 (参见 MSS 配合使用)"
+  - name: cisd_tf_vs_bias_tf_gap
+    type: int
+    default: 1
+    description: "CISD 时间框架应低于 HTF bias TF 几级 (默认 1 级,见 timeframe_alignment)"
+
+# ========== 备注 ==========
+notes: |
+  - 冲突 #005 裁决 (Drevax 二元论): CISD 与 OB 独立建档,depends_on 双向引用
+  - ICT 2016-2017 原版 Mentorship 无 CISD 术语 (m01-m12 全扫描确认),2022+ 引入
+  - mentorship-2024-lec-1-15.md p4 使用 "orderblock (change in state of delivery)" 等价表述,项目以 Drevax 二元论为准,不取等价口径
+  - Daily Profile 的 NY Reversal Profile 以 CISD 作为 NY 反转确认信号 (daily-profiles.md)
+  - D-BISI inversion = Daily 级 CISD 信号 (Advanced Ch 33,但仅作日线尺度引用)
+
+version: "1.0"

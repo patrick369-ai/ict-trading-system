@@ -1,0 +1,263 @@
+id: DAILY_BIAS_SOP
+name_cn: 每日偏见分析
+name_en: Daily Bias Analysis
+version: "1.0"
+type: bias_analysis
+executor: llm_primary
+source_refs:
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 3 Daily Bias Module"
+  - file: docs_extraction/ict_execution_rules.md
+    section: "Daily Bias 判断方法"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 2 DOL Masterclass + Ch 32 NY Continuation Model"
+  - file: docs/reading-reports/bias-to-execution.md
+    section: "全文 Bias → Execution 完整链路"
+  - inventory_ref: "sops_inventory.md › bias › DAILY_BIAS_SOP"
+
+# ========== 触发 ==========
+trigger:
+  mode: scheduled
+  frequency: daily
+  time: "06:00"
+  timezone: "America/New_York"
+
+# ========== 依赖 ==========
+depends_on_concepts:
+  - WEEKLY_RANGE_PROFILE
+  - HTF_KEY_LEVELS
+  - NWOG
+  - NDOG
+  - FVG
+  - ORDER_BLOCK
+  - MSS
+  - CISD
+  - IPDA_LOOKBACK
+  - DXY_EXTERNAL_REFERENCE
+  - SMT_DIVERGENCE
+  - DRAW_ON_LIQUIDITY
+  - POWER_OF_3
+
+depends_on_sops:
+  - WEEKLY_BIAS_SOP            # 必须 weekly bias 已生成
+  - IPDA_LOOKBACK_SOP
+  - KEY_LEVEL_MARKING_SOP
+  - DXY_FILTER_SOP
+  - SMT_DIVERGENCE_SOP
+  - WICK_GRADIENT_SOP
+
+# ========== 输入 ==========
+inputs:
+  required:
+    - name: weekly_bias
+      type: WeeklyBiasOutput
+      source: redis
+      key: "bias:weekly:current"
+    - name: daily_candles_30d
+      type: "list[Candle]"
+      source: data_pipeline
+    - name: h4_candles_5d
+      type: "list[Candle]"
+      source: data_pipeline
+    - name: h1_candles_2d
+      type: "list[Candle]"
+      source: data_pipeline
+    - name: pdh_pdl
+      type: "tuple[float, float]"
+      source: computed
+    - name: pwh_pwl
+      type: "tuple[float, float]"
+      source: computed
+    - name: nwog_current
+      type: Gap
+      source: computed
+    - name: ndog_today
+      type: Gap
+      source: computed
+    - name: active_htf_pdas
+      type: "list[PDA]"
+      source: pda_engine
+    - name: ipda_state
+      type: IPDAState
+      source: computed
+    - name: dxy_state
+      type: DXYState
+      source: external_data
+    - name: wick_gradient_prev_day
+      type: WickGradient
+      source: computed
+  optional:
+    - name: news_events_today
+      type: "list[NewsEvent]"
+      source: economic_calendar
+    - name: smt_state
+      type: SMTState
+      description: "ES/NQ/YM divergence snapshot"
+
+# ========== 决策步骤 ==========
+decision_steps:
+  - step: 1
+    name: "确认 HTF 方向"
+    logic: |
+      - 读取 weekly_bias.direction 和 confidence
+      - 如 weekly_bias 为 neutral,本日 confidence 上限 = 0.5
+      - 如 weekly_bias.confidence < 0.5,标注 "HTF 不清晰"
+      - 记录 HTF alignment 状态
+    output_field: htf_alignment
+
+  - step: 2
+    name: "The Sequence 2 分析"
+    logic: |
+      - 分析前一日 K 线行为:
+        1. 扫了什么流动性? (PDH/PDL/Session H-L)
+        2. 收盘位置? (high-close / low-close / inside)
+        3. 是否在 HTF PDA 处反应?
+        4. 是否收在 Daily BISI/SIBI CE 上方/下方?
+      - Apply Sequence 2: Weekly Key Level → Daily Stop Run → Candle Closure → Session Run → Entry
+    output_field: sequence_analysis
+
+  - step: 3
+    name: "ERL ↔ IRL 循环判断"
+    logic: |
+      - 检查最近 N 根 daily K 线是否已扫 PDH 或 PDL (ERL)
+      - 若已扫 ERL → 预期 draw 到 IRL (最近的 active FVG)
+      - 若最近已回到 IRL → 预期 draw 到 ERL (未扫的 PDH/PDL)
+      - 此为 daily bias 核心
+    output_field: erl_irl_phase
+
+  - step: 4
+    name: "Today's DOL 识别"
+    logic: |
+      - 基于 step 3 的循环阶段
+      - 结合最近未被扫的流动性池
+      - DOL 候选池 (4 类):
+        A) Liquidity: BSL/SSL/EQH/EQL
+        B) Indications: PDH/PDL/PWH/PWL/Session H-L
+        C) PD Arrays: unfilled FVG, open OB, NWOG, NDOG, ORG
+        D) Chart Patterns (逆向利用)
+      - 给出 primary_dol + secondary_dol
+    output_field: dol_analysis
+    critical_gate: "若 DOL 不明确 (confidence < min_dol_confidence) → 当日不交易"
+
+  - step: 5
+    name: "DXY 冲突检查"
+    logic: |
+      - DXY 方向与本日拟定 bias 矛盾?
+      - DXY 是否在 Daily OB 处被拒绝?
+      - SMT divergence (ES vs NQ) 存在?
+      - confidence 调整
+      - narrative 中必须说明
+    output_field: dxy_smt_check
+
+  - step: 6
+    name: "Inside Day / Today's Session Bias"
+    logic: |
+      - 前日 K 线是否为 inside bar?
+      - 若是 → 预期今日突破 PDH 或 PDL
+      - 基于 Weekly Profile 匹配推断今日是否 pivot day
+    output_field: inside_day_and_session_bias
+
+  - step: 7
+    name: "Seek & Destroy 红旗检查"
+    logic: |
+      检查红旗:
+      - 假期后第一天
+      - HTF 目标在 9:30 前已达到
+      - 两个等概率结果
+      - NWOG 被多次触碰
+      - 今日 Economic Calendar 高冲击新闻
+      任一红旗 → 降低 confidence 或不交易
+    output_field: caution_flags
+
+  - step: 8
+    name: "综合 Daily Bias + narrative"
+    logic: |
+      - 综合前 7 步,输出 direction + confidence + narrative
+      - 明确今日计划 (Session / PD Array / Direction)
+      - invalidation 价位明确
+    output_field: daily_bias_summary
+
+# ========== 输出 ==========
+output_schema:
+  type: DailyBiasOutput
+  fields:
+    - name: direction
+      type: "enum[bullish, bearish, neutral]"
+      required: true
+    - name: confidence
+      type: float
+      range: [0.0, 1.0]
+      required: true
+    - name: primary_dol
+      type: float
+      required: true
+    - name: secondary_dol
+      type: "float | null"
+    - name: invalidation_price
+      type: float
+      description: "价位,突破后本 bias 失效"
+      required: true
+    - name: expected_killzone
+      type: "enum[NY_AM, NY_PM, LONDON_OPEN, LONDON_CLOSE]"
+      required: true
+    - name: narrative
+      type: string
+      max_length: 300
+      language: zh
+      required: true
+    - name: key_levels
+      type: "list[Level]"
+      required: true
+    - name: reasoning_steps
+      type: dict
+      description: "8 个 step 的输出"
+    - name: htf_alignment
+      type: string
+    - name: erl_irl_phase
+      type: "enum[ERL_to_IRL, IRL_to_ERL, unclear]"
+    - name: dxy_conflict
+      type: bool
+    - name: smt_present
+      type: bool
+    - name: inside_day_expectation
+      type: "enum[expect_break_pdh, expect_break_pdl, none]"
+    - name: caution_flags
+      type: "list[str]"
+
+# ========== 失效条件 ==========
+invalidation:
+  - condition: "价格实体收盘突破 invalidation_price"
+    action: "标记 bias 为 invalidated,立即重跑 DAILY_BIAS_SOP"
+  - condition: "出现反向 HTF MSS"
+    action: "标记 bias 为 invalidated"
+  - condition: "重大突发新闻"
+    action: "暂停所有基于此 bias 的入场"
+  - condition: "DOL confidence 未达 min_dol_confidence"
+    action: "当日不交易 (stillness is king)"
+
+# ========== 缓存 ==========
+cache:
+  backend: redis
+  key: "bias:daily:{date}"
+  ttl_seconds: 86400
+
+# ========== 性能 ==========
+performance:
+  max_execution_time_seconds: 30
+  retry_on_failure: 2
+  fallback: "使用前日 daily_bias + 告警"
+
+# ========== 下游消费 ==========
+downstream_consumers:
+  - SESSION_BIAS_SOP
+  - INTRADAY_PROFILE_BIAS_SOP
+  - ALL_ENTRY_SOPS              # 所有入场 SOP 检查 daily bias
+
+# ========== 备注 ==========
+notes: |
+  - executor = llm_primary: 8 个 decision step 由 LLM prompt 执行,代码准备 context
+  - 使用 Anthropic prompt caching: system prompt 含完整 ICT 概念字典 (从 concepts/ 目录加载)
+  - 输出必须是严格 JSON (output_schema) 便于下游 code 消费
+  - DOL 确信度 < 0.6 → 当日不交易 (First Rule of Engagement: stillness is king)
+  - Step 4 DOL 是核心,DOL 不清晰则后续 step 不再执行,直接输出 no-trade
+  - Prompt 样例 1 原型: 本 SOP 是 llm_primary 模式的代表

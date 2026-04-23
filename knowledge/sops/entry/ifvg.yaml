@@ -1,0 +1,159 @@
+id: IFVG_ENTRY_SOP
+name_cn: IFVG 入场模型
+name_en: Inversion FVG Entry Model
+version: "1.0"
+type: entry_model
+executor: code_primary
+source_refs:
+  - file: docs/reading-reports/ict-5-entry-models.md
+    section: "Model 3: ICT IFVG Entry Model (p16-20)"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 5 IFVG Masterclass + Ch 24 High Probability IFVG"
+  - inventory_ref: "sops_inventory.md › entry › IFVG_ENTRY_SOP"
+
+trigger:
+  mode: event
+  events:
+    - IFVG_FORMED                # 由 HTF_PDA_DETECTION 广播
+    - NEW_LTF_CANDLE_CLOSED
+  timeframes: ["1m", "5m", "15m"]
+
+preconditions:
+  all_must_be_true:
+    - "当前时间在 Killzone 内"
+    - "IFVG 已形成 (body close through FVG confirmed)"
+    - "HTF bias 清晰 + 方向与 IFVG 一致"
+    - "stop hunt 前置存在"
+
+depends_on_concepts:
+  - INVERSION_FVG
+  - FVG
+  - LIQUIDITY_SWEEP
+  - DISPLACEMENT
+  - CISD
+  - KILLZONE
+
+depends_on_sops:
+  - HTF_PDA_DETECTION_SOP
+  - LIQUIDITY_SWEEP_DETECTION_SOP
+  - DISPLACEMENT_DETECTION_SOP
+  - RISK_GATE_SOP
+
+inputs:
+  required:
+    - name: ifvg_event
+      type: IFVGFormationEvent
+    - name: market_state
+      type: MarketState
+    - name: daily_bias
+      type: DailyBiasOutput
+    - name: preceding_sweep
+      type: "LiquiditySweepEvent | null"
+
+detection_sequence:
+  note: "四步模型 (Advanced Ch 24)"
+
+  - step: 1
+    name: "Stop Hunt (前置条件)"
+    logic: |
+      有意义的 HTF/LTF swing 被 raid (PDH/PDL/range extremes/session H-L)
+      - 随机高低点不算
+      - 必须存在 → 否则 inversion 非高概率
+    on_fail: return_no_signal
+    critical: true
+
+  - step: 2
+    name: "Diversion (IFVG 形成)"
+    logic: |
+      - 原 FVG 被 body close through (wick 不算)
+      - IFVG 方向与 HTF bias 一致
+    on_fail: return_no_signal
+
+  - step: 3
+    name: "Time 验证"
+    logic: |
+      当前时间在 Killzone / Macro Window 内
+      - 窗口外 follow-through 低
+    on_fail: return_no_signal
+
+  - step: 4
+    name: "Targets 确认"
+    logic: |
+      TP 候选 (liquidity-based, not RR-based):
+      - REQLs / PSL / REQHs / PSH
+      - Prior session H/L
+      - Internal liquidity
+    output: targets_list
+
+  - step: 5
+    name: "等待 IFVG retest"
+    logic: "价格回测 IFVG 区间"
+    timeout: "10 K 线"
+
+entry:
+  trigger: "Price tap IFVG"
+  price_options:
+    ce_entry: "IFVG CE (激进)"
+    edge_entry: "IFVG edge (保守)"
+
+stop_loss:
+  method: htf_structure_reference
+  formula: |
+    bearish IFVG (做空): max(IFVG 外沿 + 反向 CISD 失效点) + buffer_ticks
+    bullish IFVG (做多): 对称镜像
+  parameters:
+    buffer_ticks: 3
+    max_sl_points_index: 10
+  note: "5EM p17: 参考 HTF 结构,无明文;本 SOP 选择 IFVG + 反向 CISD 双重参照"
+
+take_profit:
+  targets:
+    - id: tp1
+      method: nearest_reqls_or_reqh
+      partial_close_pct: 50
+    - id: tp2
+      method: prior_session_extreme
+    - id: tp3
+      method: dol_target
+  note: "Targets are liquidity-based, not RR-based (Ch 24 硬铁律)"
+
+management:
+  after_tp1:
+    - "SL 移到 BE"
+  trailing:
+    mode: structure_based
+
+invalidation:
+  - condition: "价格 body close 反向穿越 IFVG (又翻回原 FVG 方向)"
+    action: "立即平仓"
+  - condition: "缺 stop hunt 前置 (step 1 未通过)"
+    action: "no signal"
+  - condition: "在 Killzone / Macro 窗外形成"
+    action: "降级为 low-probability,可不入"
+
+performance:
+  max_execution_time_ms: 100
+
+parameters:
+  - name: require_stop_hunt
+    type: bool
+    default: true
+    locked: true
+  - name: require_body_close_through
+    type: bool
+    default: true
+    locked: true
+    description: "wick 不算,必须 body close (Ch 5 铁律)"
+  - name: require_killzone_or_macro
+    type: bool
+    default: true
+  - name: entry_mode_default
+    type: str
+    default: "edge_entry"
+    allowed: ["ce_entry", "edge_entry"]
+
+notes: |
+  - IFVG 四要素 (Ch 24): Stop Hunt + Diversion + Time + Targets
+  - 硬铁律 (Ch 5): "Price Must Close THROUGH the Gap. Not wick."
+  - "IFVG 代表 already underway change, not anticipation" (Ch 5)
+  - Targets 基于 liquidity,不基于 RR (Ch 24)

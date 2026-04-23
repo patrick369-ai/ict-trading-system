@@ -1,0 +1,179 @@
+id: EVENTS_CATALOG
+name_cn: 事件清单
+name_en: Events Catalog
+version: "1.0"
+type: runtime_registry
+description: |
+  Phase 2 审核 Part E 识别到的运行时事件汇总。
+  YAML 中 `trigger.events`、`global_invalidation` 等字段引用的事件字符串,
+  在此统一注册,避免字符串硬编码漂移。
+  本文件不参与 concept/SOP 的 cross-ref 校验 (events 是 runtime 层约定)。
+
+source_refs:
+  - file: phase2_review_report.md
+    section: "Section 5.2 运行时事件名 (18 项)"
+
+# ========== 市场数据事件 (4) ==========
+market_data_events:
+  - id: NEW_TICK
+    cn: 新 tick
+    description: "交易品种收到新的 tick 数据"
+    emitted_by: real_time_pipeline
+    consumed_by: [TRADE_MANAGEMENT_SOP]
+    rate: "100-500 per second"
+
+  - id: NEW_BAR_CLOSED
+    cn: 新 K 线收盘
+    description: "任意 TF 的 K 线收盘完成 (通用事件,消费者按 TF 过滤)"
+    emitted_by: real_time_pipeline
+    consumed_by: [TRADE_MANAGEMENT_SOP, MSS_DETECTION_SOP, CISD_DETECTION_SOP]
+    rate: "1-10 per minute"
+
+  - id: NEW_LTF_CANDLE_CLOSED
+    cn: LTF K 线收盘
+    description: "Lower Timeframe (1m/5m) K 线收盘"
+    emitted_by: real_time_pipeline
+    consumed_by:
+      - ICT_2022_ENTRY_SOP
+      - UNICORN_ENTRY_SOP
+      - OTE_ENTRY_SOP
+      - SILVER_BULLET_SOP
+      - IFVG_ENTRY_SOP
+      - VENOM_MODEL_SOP
+      - OSOK_ENTRY_SOP
+
+  - id: NEW_HTF_CANDLE_CLOSED
+    cn: HTF K 线收盘
+    description: "Higher Timeframe (1h/4h/D/W/M) K 线收盘"
+    emitted_by: real_time_pipeline
+    consumed_by:
+      - HTF_PDA_DETECTION_SOP
+      - KEY_LEVEL_MARKING_SOP
+      - MMXM_PHASE_TRACKING_SOP
+
+# ========== 分析事件 (5) ==========
+analysis_events:
+  - id: MSS_EVENT
+    cn: MSS 事件
+    description: "MSS_DETECTION_SOP 检测到有效 Market Structure Shift"
+    emitted_by: MSS_DETECTION_SOP
+    payload_ref: MSS
+    consumed_by: [HTF_PDA_DETECTION_SOP, TRADE_MANAGEMENT_SOP]
+
+  - id: CISD_EVENT
+    cn: CISD 事件
+    description: "CISD_DETECTION_SOP 检测到 Change in State of Delivery"
+    emitted_by: CISD_DETECTION_SOP
+    payload_ref: CISD
+    consumed_by: [ICT_2022_ENTRY_SOP, TURTLE_SOUP_ENTRY_SOP, TRADE_MANAGEMENT_SOP]
+
+  - id: DISPLACEMENT_EVENT
+    cn: Displacement 事件
+    description: "DISPLACEMENT_DETECTION_SOP 确认满足 ATR 阈值的位移"
+    emitted_by: DISPLACEMENT_DETECTION_SOP
+    payload_ref: DISPLACEMENT
+
+  - id: LIQUIDITY_SWEEP_EVENT
+    cn: 流动性扫荡事件
+    description: "LIQUIDITY_SWEEP_DETECTION_SOP 确认流动性池被扫"
+    emitted_by: LIQUIDITY_SWEEP_DETECTION_SOP
+    payload_ref: LIQUIDITY_SWEEP
+    consumed_by:
+      - UNICORN_ENTRY_SOP
+      - TURTLE_SOUP_ENTRY_SOP
+      - SILVER_BULLET_SOP
+      - MSS_DETECTION_SOP
+
+  - id: IFVG_FORMED
+    cn: IFVG 形成事件
+    description: "原 FVG 被 displacement 穿破,转为 Inversion FVG"
+    emitted_by: HTF_PDA_DETECTION_SOP
+    payload_ref: INVERSION_FVG
+    consumed_by: [IFVG_ENTRY_SOP]
+
+# ========== Bias 生命周期事件 (1) ==========
+bias_lifecycle_events:
+  - id: WEEKLY_BIAS_COMPLETE
+    cn: 周度偏见完成
+    description: "WEEKLY_BIAS_SOP 输出就绪,下游 Entry (如 OSOK) 可进入 setup 规划"
+    emitted_by: WEEKLY_BIAS_SOP
+    payload_ref: WeeklyBiasOutput
+    consumed_by: [OSOK_ENTRY_SOP, DAILY_BIAS_SOP]
+
+# ========== 时间事件 (1) ==========
+time_events:
+  - id: TIME_WINDOW_ENTERED
+    cn: 时间窗进入
+    description: "到达 Killzone / Macro / SB window 起点"
+    emitted_by: scheduler
+    payload: "{window_id: str, window_type: enum[killzone|macro|silver_bullet]}"
+    consumed_by:
+      - SILVER_BULLET_SOP
+      - VENOM_MODEL_SOP
+      - SESSION_BIAS_SOP
+      - INTRADAY_PROFILE_BIAS_SOP
+
+# ========== 订单事件 (3) ==========
+order_events:
+  - id: ORDER_FILLED
+    cn: 订单完全成交
+    emitted_by: broker_api
+    consumed_by: [TRADE_MANAGEMENT_SOP, POST_TRADE_REVIEW_SOP]
+
+  - id: ORDER_PARTIAL_FILLED
+    cn: 订单部分成交
+    emitted_by: broker_api
+    consumed_by: [TRADE_MANAGEMENT_SOP]
+
+  - id: ORDER_REJECTED
+    cn: 订单被拒
+    emitted_by: broker_api
+    consumed_by: [TRADE_MANAGEMENT_SOP, RISK_GATE_SOP]
+
+# ========== 交易生命周期事件 (3) ==========
+trade_lifecycle_events:
+  - id: TRADE_CLOSED
+    cn: 交易正常平仓
+    description: "TP 命中或手动平仓,非止损"
+    emitted_by: TRADE_MANAGEMENT_SOP
+    consumed_by: [POST_TRADE_REVIEW_SOP]
+
+  - id: TRADE_STOPPED_OUT
+    cn: 交易被止损
+    description: "SL 命中"
+    emitted_by: TRADE_MANAGEMENT_SOP
+    consumed_by: [POST_TRADE_REVIEW_SOP, RISK_GATE_SOP]  # RISK_GATE 累加 daily_loss_count
+
+  - id: TRADE_INVALIDATED
+    cn: 交易被失效
+    description: "global_invalidation 触发 (bias 反转 / PB MT 被穿 / prop firm DD 等)"
+    emitted_by: TRADE_MANAGEMENT_SOP
+    consumed_by: [POST_TRADE_REVIEW_SOP]
+
+# ========== 管控事件 (1) ==========
+control_events:
+  - id: RISK_GATE_PASSED
+    cn: 风控闸门通过
+    description: "TradeSignal 过了 RISK_GATE_SOP 的所有检查"
+    emitted_by: RISK_GATE_SOP
+    payload_ref: TradeSignal
+    consumed_by: [POSITION_SIZING_SOP]
+
+# ========== 统计 ==========
+stats:
+  total_events: 18
+  categories:
+    - {name: market_data, count: 4}
+    - {name: analysis, count: 5}
+    - {name: bias_lifecycle, count: 1}
+    - {name: time, count: 1}
+    - {name: order, count: 3}
+    - {name: trade_lifecycle, count: 3}
+    - {name: control, count: 1}
+
+notes: |
+  - 本清单用于统一事件命名,**字符串必须大写下划线,与 entity ID 同风格**
+  - Phase 4 的 event_bus 实现须以此清单为枚举源 (例: Python Enum 或 JSON Schema)
+  - 若 SOP 中新增 `trigger.events` 条目,须先在此注册再使用
+  - 事件 payload 推荐用 Pydantic model;其字段来自相关 concept 的 output_schema
+  - 消费者 (consumed_by) 列表**不是完备的**,只是主要消费者;Phase 4 按实际订阅关系修订

@@ -1,0 +1,560 @@
+# ICT 原材料矛盾定义清单（Phase 1 · Conflicts）
+
+> 本清单记录整理过程中发现的原材料矛盾 / 模糊 / 跨源差异。**按 Prompt 规定，Phase 1 不擅自裁决**，等用户决策后再进入 Phase 2。
+>
+> **分类**：
+> - **A 类（同概念多定义）**：同一术语在不同文档给出不同定义
+> - **B 类（边界不清）**：两概念边界模糊或包含关系不明
+> - **C 类（SOP 步骤歧义）**：流程步骤缺失或表述歧义
+> - **D 类（独立 vs 子情况不确定）**：不确定某术语应独立建档还是归入某概念
+> - **E 类（超出范围）**：原材料提及但 Prompt 范围外，待用户确认是否建档
+
+---
+
+## 冲突 #001：IRL 的定义（A 类）
+
+**位置**：
+- `docs_extraction/ict_core_framework.md` "External vs Internal Range Liquidity" 节：**IRL 包括 FVG 和 OB**
+- `docs_extraction/ict_core_framework.md` "[NEW] IRL关键修正" 节：**IRL 只包括 FVG，Order Block 不是 IRL**（作者自己标注两版并存）
+
+**冲突内容**：OB 是否属于 IRL 的范畴。
+
+**建议决策方向**：采用 [NEW] 版本（更新版），但在 `order_block.yaml` 的 notes 字段保留旧定义的存在说明。
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #002：Propulsion Block Mean Threshold（A 类 · 重要）
+
+**位置**：
+- `advanced-ict-concepts-explained.md` Ch 13：**Mean Threshold = 50% of candle body**（Drevax 原文）
+- `docs_extraction/ict_advanced_visual_details.md` Propulsion Block 节：**Mean Threshold = 80% of candle body**
+- `docs_extraction/ICT_Trading_Playbook.md` Part 1 #6 + Part 5 + Part 6.12：**80% of body**（三处一致）
+- `docs_extraction/ict_pd_arrays.md` #6：**50% of candle BODY**（明文强调"不是整根 K 线含影线！是实体的 50%"）
+
+**冲突内容**：PB 的硬失效线阈值是 50% body 还是 80% body？差距极大，直接影响 PB 是否有效的判定。
+
+**建议决策方向**：
+- 建议回查 `advanced-ict-concepts-explained.md` 的第 2 段精读报告（`advanced-ict-sections/section-02-pages-21-30.md`）原文引用，确定 Drevax 写的是 50% 还是 80%
+- Playbook 三处 80% 可能是作者的 v1 笔记错误（80% 在业内 ICT 讨论中不常见）；**推测正确值 = 50%**，但必须语料复核
+
+**等待用户决策** ✋ · **此项裁决前不进入 Phase 2 的 propulsion_block.yaml**
+
+---
+
+## 冲突 #003：Rejection Block 的两种定义（A 类）
+
+**位置**：
+- `docs_extraction/ict_pd_arrays.md` #5：**一组下跌 K 线中最低收盘价的位置 / 长下影线**（单蜡烛视角）
+- `docs_extraction/ict_pd_arrays.md` `[NEW] Rejection Block位置修正`：Rejection Block 在 **80-90% 回撤位**（vs OB 在 50-70%）
+- `advanced-ict-concepts-explained.md` Ch 11 权威裁决：**multi-candle wick+body zone**，内含 0.25/0.5/0.75 分位（多蜡烛 zone 视角）
+- `ict-mentorship-2016-2017-sections/m04.md` Lec 4_06：RB 定义为"最高影线到前一实体 Open/Close 较高者"（wick-body 段视角）
+
+**冲突内容**：RB 是单蜡烛 wick-body 段（A）还是 multi-candle zone（B）？回撤位是 80-90%？
+
+**建议决策方向**：
+- **采用 Advanced Ch 11 的 B 版为主**（multi-candle zone + 0.25/0.5/0.75 分位）
+- **保留 A 版为"单蜡烛特例"子情况**写入 notes
+- 80-90% 回撤位与 B 版不冲突，可作为一个 parameter（`retracement_range: [0.8, 0.9]`）
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #004：Balanced Price Range (BPR) 两种定义（A 类）
+
+**位置**：
+- `pd-arrays-explained.md` §18：**BISI ∩ SIBI 重叠区**（区域视角，宏观）
+- `mentorship-2024-lec-1-15.md` Lec 11：**4 根 up-down-up 蜡烛穿越同一区间**（微观 SL 参考，M1/15s 用）
+- `docs_extraction/ict_pd_arrays.md` #8：采用区域视角
+
+**冲突内容**：BPR 是"区域重叠"还是"4 根 K 线形态"？
+
+**建议决策方向**：**两版并建**
+- `BALANCED_PRICE_RANGE`（区域视角，L2/宏观 SL）
+- `BPR_4_CANDLE`（4 根蜡烛，L0/微观 SL 参考）
+- notes 互相引用，标注使用场景不同
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #005：CISD 是 OB 别名还是独立信号（B 类）
+
+**位置**：
+- `advanced-ict-concepts-explained.md` Ch 4 权威裁决：**二元论** —— OB = 静态结构（哪根蜡烛），CISD = 动态事件（何时算法换挡），**CISD 是 OB 的成立判据**
+- `mentorship-2024-lec-1-15.md` p4：明确 "orderblock (change in state of delivery)" —— **OB = CISD 等同**
+- `mentorship-2024-lec-1-15.md` p36：CISD 单独列为 OB 并列讨论 nullify 规则 —— **CISD 独立于 OB**
+- `ict-mentorship-2016-2017-sections/m02-m03.md` 明确：**ICT 原版 2016-2017 Mentorship 不使用 "CISD" 术语**（搜索确认）—— CISD 是 ICT 2022+ 新增术语
+
+**冲突内容**：
+- 时间演化：ICT 2016-2017 原版无 CISD，2022+ 引入
+- 同期冲突：Drevax 版（二元论）vs 2024 Dr Raj 版（OB = CISD）
+
+**建议决策方向**：
+- 采用 Drevax 二元论（**更工程化**）：分建 `ORDER_BLOCK`（静态 entity）+ `CISD`（动态 event）
+- `depends_on` 字段建立：CISD `triggers` OB formation
+- notes 记录时间演化（2016-17 无此术语，2022+ 引入）
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #006：MSS 与 Displacement 的关系（B 类）
+
+**位置**：
+- `advanced-ict-concepts-explained.md` Ch 3：**"Breaks a recent 5m-1m low — (this is the M.S.S + displacement)"** —— 一体两面
+- `advanced-ict-concepts-explained.md` Ch 15：MSS **5 步硬序**，Displacement 是其中 1 步（独立要素）
+- `pd-arrays-explained.md`：Displacement 作为 IFVG / Inversion Breaker / Immediate Rebalance 的独立前置条件
+- `mentorship-2024-lec-1-15.md`：Displacement = "energetic / pronounced move"，MSS = 短期高/低被破，**两者关联但不完全等同**
+
+**冲突内容**：MSS 是否总等于 Displacement？独立 Displacement 能否发生在非结构位？
+
+**建议决策方向**：
+- **保留二者作为独立 entity**
+- `MSS` 的 `confirmation_sequence` 包含 `DISPLACEMENT` 作为 step 之一（Ch 15 权威）
+- `DISPLACEMENT` 可独立存在于非结构位（如 Killzone 内的方向性 body close）
+- notes 引用 Ch 3 的"一体两面"表述作为实战简化说法
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #007：Macro 的两种含义（A 类）
+
+**位置**：
+- `mentorship-2022-notes.md` p12：**Macro = "算法内部阻止 delivery 的片段"**（结构态含义）
+- `mentorship-2022-notes.md` p9：**Macro = "1:30 PM 一个 macro 算法开始运行"**（时间窗含义）
+- `advanced-ict-concepts-explained.md` Ch 14 + Ch 34 图例：**全部使用时间窗含义**（8:50 / 9:50 / 1:50 等）
+
+**冲突内容**：Macro 是"算法状态"还是"时间窗"？
+
+**建议决策方向**：**分两个 concept**
+- `MACRO_WINDOW` (time/macro 子类) —— 时间窗含义，**主定义**
+- `MACRO_STATE` (meta/philosophy 子类) —— 结构态含义，**备选/保留**
+- 或：合并到 `MACRO_WINDOW` 的 definition.detailed 解释两种含义，time 子类优先
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #008：NY AM Index 时段（A 类）
+
+**位置**：
+- `docs_extraction/ict_pd_arrays.md` / `5EM p.6`：**8:30-11:00 NY**（Index Futures AM session）
+- `daily-profiles.md` p.2：**8:30-11:30 NY**（NY AM FX 7:00-10:00；Index 8:30-11:30）
+- `advanced-ict-concepts-explained.md` Ch 32：Retracement **07:00-10:00 NY**；Expansion **10:00-Noon**（NY Continuation Model）
+- `ICT_Trading_Playbook.md` Part 4 Step 4.1：NY AM Session **8:30-11:00 AM**；NY Open KZ **7:00-10:00 AM**
+
+**冲突内容**：NY AM session 的精确边界（10:00 / 11:00 / 11:30 / Noon）。
+
+**建议决策方向**：**分层而不是单一时间窗**
+- `NY_OPEN_KZ`: 07:00-10:00 ET（KZ 级别，涵盖 retracement 窗）
+- `NY_AM_SESSION`: 08:30-11:30 ET 取宽（Index 成交密集段）；**11:00-11:30 降权**
+- `NY_AM_EXPANSION`: 10:00-Noon（可延 13:00）—— NY Continuation 专用
+- 具体 Entry Model 的 time_window 参数各自指定
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #009：NDOG 锚点时间（A 类）
+
+**位置**：
+- `mentorship-2024-lec-1-15.md` Lec 3 p9：**16:59 close → 18:00 open**（RTH 前 1 分钟 + ETH 开盘；ICT 2024 版本）
+- `pd-arrays-explained.md` §23：**5pm close → 6pm open**（标准 17:00 → 18:00）
+- `ict-mentorship-2016-2017-sections/m04.md` Lec 4_09：**跳空区有虚拟 OHLC/MT**（Vacuum Block 理论）
+
+**冲突内容**：NDOG 的收盘锚点是 16:59 还是 17:00？
+
+**建议决策方向**：采用标准 **17:00-18:00 ET**。16:59 疑为 Dr Raj 笔误（RTH 收盘是 17:00，不是 16:59）。参数化：`close_anchor: "17:00"`，可在 notes 保留 16:59 的存在。
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #010：CBDR 时间（A 类）
+
+**位置**：
+- `docs_extraction/ict_core_framework.md` "[NEW] CBDR" 节：**14:00-20:00 NY**
+- `advanced-ict-concepts-explained.md` Ch 20：**16:00-20:00 NY**（Drevax 版）
+- `ict-mentorship-2016-2017-sections/m08-m09.md`：**16:00-20:00 NY**（ICT 原版 m08_09）
+
+**冲突内容**：CBDR 起始时间是 14:00 还是 16:00？
+
+**建议决策方向**：采用 **16:00-20:00 ET**（ICT 原版 + Drevax 两处一致，压倒 Patrick 一处）。Patrick 的 14:00 可能是 4:00 PM = 16:00 的笔误（14:00 = 2:00 PM 与 ICT CBDR 逻辑不符）。
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #011：Vacuum Block 语义（A 类）
+
+**位置**：
+- `ict-mentorship-2016-2017-sections/m04.md` Lec 4_09：**跳空区被赋予虚拟 OHLC/MT；NDOG 理论底座；三种交付（Perfect / FVG 残留 / Breakaway Gap）**（ICT 原版结构视角）
+- `docs_extraction/ict_pd_arrays.md` `[NEW] Vacuum Block`：**高波动事件（新闻）导致的缺口；可能只部分回填**（事件驱动视角）
+
+**冲突内容**：Vacuum Block 是"跳空结构"还是"新闻缺口"？
+
+**建议决策方向**：
+- 采用 **ICT 原版 m04_09 结构视角**作为主定义
+- notes 记录 Patrick 的"新闻缺口"视角作为一个**应用场景**（新闻引发的跳空符合 Vacuum Block 的结构特征）
+- 或：分建 `VACUUM_BLOCK`（结构）和 `NEWS_GAP`（事件）两个 entity
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #012：Weekly Profile 的数量（A 类 · D 类）
+
+**位置**：
+- `mastering-weekly-profiles.md`：**3 种**（Classic Expansion / Mid-Week Reversal / Consolidation Reversal），作者自称"ICT 共 6 种，本册仅讲 3 种"
+- `advanced-ict-concepts-explained.md` Ch 33：用 **Weekday Profile**（Mon/Tue/Wed/Fri 跳 Thu）**替代 Weekly Profile 形态分类**（不同维度）
+- `ict-mentorship-2016-2017-sections/m06-m07.md` Lec 7_02：**12 种 Weekly Range Profile**（ICT 原版数量）
+- `docs_extraction/ict_core_framework.md` "[NEW] Weekly Profiles（12种）" 节：**12 种**，每种有具体名称（Classic Tuesday Low 等）
+
+**冲突内容**：Weekly Profile 是 3 种、6 种、还是 12 种？
+
+**建议决策方向**：
+- 采用 **12 种**（ICT 原版权威，m07_02）
+- 建 `WEEKLY_RANGE_PROFILE` 为父概念
+- 12 种 variant 分别建 variant entry
+- `mastering-weekly-profiles.md` 的 3 种是 12 种里的前 3（Classic Tuesday Low 等）
+- `advanced-ict-concepts-explained.md` Ch 33 的 Weekday Profile 是**正交维度**，独立建 `WEEKDAY_PROFILE`
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #013：MMXM 是否等于 MMBM+MMSM（B 类）
+
+**位置**：
+- `advanced-ict-concepts-explained.md` Ch 29 p48：**MMXM = ICT Market Maker Model**（父术语，含 MMBM 和 MMSM）；**不是** "Market Maker eXhaustion Model"
+- `mentorship-2022-notes.md` 部分段落：MMXM 单独使用，语义模糊
+- `docs_extraction/ict_entry_models.md` §4：MMBM + MMSM 分别定义，未明确 MMXM 是父术语
+
+**冲突内容**：MMXM 是父术语、同义词、还是独立概念？
+
+**建议决策方向**：采用 Advanced Ch 29 权威：**MMXM = 父术语 = MMBM + MMSM 的合并**。`MMXM` entity 的 `composed_of` 字段含 `MMBM` 和 `MMSM`。
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #014：Silver Bullet 是否需要 daily bias（B 类）
+
+**位置**：
+- `advanced-ict-concepts-explained.md` Ch 6：**"SB need not be daily bias, only needs DOL"**（罕见论断）
+- `ict-5-entry-models.md` p3：核心原则"所有模型必须与 HTF 订单流对齐"
+- `ICT_Trading_Playbook.md` Part 6.6 Silver Bullet：**4 要素**中 Time-based 第一，但未明说是否需 bias
+
+**冲突内容**：SB 是否必须有 daily bias？
+
+**建议决策方向**：采用 Advanced Ch 6 论断：**SB 不需 daily bias，只需明确 DOL**。notes 说明这是 SB 相对其它 Entry Model 的独特宽松点。
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #015：Power of 3 的两种版本（A 类 / D 类）
+
+**位置**：
+- `advanced-ict-concepts-explained.md` Ch 7：**经典 AMD**（Accumulation / Manipulation / Distribution）+ 几何锚（Mani=wick / Dist=body）
+- `mentorship-2026-lec-notes.md`：**日内版**（Morning / Lunch / PM 三段）
+- `ict-mentorship-2016-2017-sections/m03.md` Lec 3_03：经典 AMD
+
+**冲突内容**：PO3 是 AMD 还是 Morning-Lunch-PM？
+
+**建议决策方向**：
+- 建 **父概念** `POWER_OF_3`（AMD 核心定义）
+- 建 **variant** `POWER_OF_3_INTRADAY`（Morning-Lunch-PM 映射到 AMD）
+- 两者关系：日内版 = AMD 在 M1-H4 尺度的具体时间化
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #016：Judas Swing 与 PO3 Manipulation 关系（B 类）
+
+**位置**：
+- `ict-mentorship-2016-2017-sections/m01.md` Lec 1_08：**Judas Swing = Market Protraction 的 NY 7 AM 特例**
+- `advanced-ict-concepts-explained.md` Ch 7：**Judas Swing 归入 PO3 Manipulation 阶段**
+- `ict_entry_models.md` §7 Judas Swing：**独立的 Entry Model**
+
+**冲突内容**：Judas Swing 是 Market Protraction 的子集、PO3 阶段的子集、还是独立概念？
+
+**建议决策方向**：**三种关系并列保留**
+- `JUDAS_SWING` 独立建档
+- `related.variant_of: MARKET_PROTRACTION`（上位概念）
+- `related.phase_of: POWER_OF_3`（作为 Manipulation 阶段的典型表现）
+- 作为独立 Entry Model 时：`JUDAS_SWING_1_30PM_SOP` 单独建 SOP
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #017：1st Presented FVG 的同义词（D 类）
+
+**位置**：
+- `advanced-ict-concepts-explained.md` Ch 21：**"1st Presented FVG"**
+- `bias-to-execution.md` p11：**"1st PFVG" / "1st P.F.V.G"**（缩写，同义词）
+- `advanced-ict-concepts-explained.md` Ch 30 Step 3：**"1st Presented FVG"**（与 Ch 21 一致）
+
+**冲突内容**：`1st Presented FVG` 与 `1st PFVG` 是否同一概念？
+
+**建议决策方向**：**同一概念，不同写法**。主 ID `1ST_PRESENTED_FVG`，`aliases` 字段列 `["1st P.F.V.G", "1st PFVG", "Presented FVG"]`。
+
+**等待用户决策（偏程式化）** ✋
+
+---
+
+## 冲突 #018：Asia Session Killzone 时间（A 类）
+
+**位置**：
+- `mentorship-2022-notes.md` p5：**19:00-21:00 ET**（短版 2 小时）
+- `mentorship-2024-lec-1-15.md` Lec 5 p14：**19:00-21:00 ET**（短版 2 小时）
+- `ict-mentorship-2016-2017-sections/m08-m09.md`：**20:00-00:00 ET**（Asian Range 定义，4 小时）
+- `ICT_Trading_Playbook.md` Part 4 Step 4.1：**19:00-00:00 ET**（宽版 5 小时，与 Patrick Playbook 一致）
+- `docs_extraction/ict_execution_rules.md` Killzones 节：**19:00-21:00 ET**
+
+**冲突内容**：Asia Killzone 是 2 小时（构建 DOL 窗）还是 5 小时（宽版 session）？
+
+**建议决策方向**：**分层**
+- `ASIA_KZ` = 19:00-21:00 ET（2 小时 DOL 构建窗）
+- `ASIAN_RANGE_WINDOW` = 20:00-00:00 ET（4 小时，FLOUT 输入）
+- `ASIA_SESSION` = 19:00-00:00 ET（5 小时，session 级）
+- 三者不同粒度，各有用途
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #019：OB 是否必须有 FVG 跟随（A 类）
+
+**位置**：
+- `mentorship-2022-notes.md` p27：**"OB 必须其后有 imbalance 才有效"**
+- `advanced-ict-concepts-explained.md` Ch 4：OB = CISD；未明说必须有 FVG 跟随
+- `ict-mentorship-2016-2017-sections/m04.md` Lec 4_03 Validated OB：**后续 K 线必须突破 OB 高点才有效**（另一维度）
+
+**冲突内容**：OB 有效性的判据是"后有 imbalance / FVG"还是"后有 displacement"还是"被突破验证"？
+
+**建议决策方向**：**三个维度各为一个参数 / variant**
+- `validation_mode: imbalance_follows`（2022Notes 版）
+- `validation_mode: displacement_follows`（Advanced Ch 4 版）
+- `validation_mode: breakout_validated`（Validated OB 版）
+- Entry SOP 可选用哪种验证策略
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #020：跨 Entry Model 的 SL 规则不统一（C 类 · 自构层）
+
+**位置**：
+- `ict-5-entry-models.md`：2022 Model (swing L/H 外 / FVG 首根 K 线外)、Unicorn (Breaker+FVG 高/低外)、Breaker (Breaker K 线极值外)；IFVG/OTE **未给明文 SL**
+- `mentorship-2024-lec-1-15.md` Lec 2：**Breaker 高 + 2pt (ES)**
+- `ict-mentorship-2016-2017-sections/m05b.md`：**初始 SL = 40 交易日极值 → 50-75% 进程收紧至 20 日极值**
+- `advanced-ict-concepts-explained.md` Ch 30 1st Presentation Model：**未给结构 SL**，只给 2% 仓位上限
+- `advanced-ict-concepts-explained.md` Ch 34 A+ Checklist：**4 条里不含 SL**
+- `cpm-part1.md` cpm_01：Model #1 **OTE Anchor ± 5 pips**
+- `ICT_Trading_Playbook.md` Part 5：已汇总 8 个 Entry Model 的 SL 表
+
+**冲突内容**：9+ 个 Entry Model 每家 SL 规则各异；部分模型完全不给结构 SL；全语料无统一框架。
+
+**建议决策方向**：
+- 本项不建议修改 L1 概念（各 Entry Model 有自己的 SL 参数是合理的）
+- 自构层（SELF_* 或 `M8_SL_ANCHOR_TABLE`）需自建一张跨模型 SL 规则对照表
+- 写在 CONFLICTS 是为了追踪语料层的不统一，Phase 2 每个 Entry Model YAML 各自在 `stop_loss` 字段写自己的规则，Phase 3 建一个 `UNIFIED_SL_FALLBACK_SOP` 作为兜底
+
+**等待用户决策** ✋（与 D1 相关联）
+
+---
+
+## 冲突 #021：Trending vs Consolidation 量化判据（C 类 · 自构层）
+
+**位置**：
+- `mastering-institutional-orderflow.md` p3：IOF **"只在 trending 市场有效，consolidation 失效"**，但未给量化
+- `ict-mentorship-2016-2017-sections/m05a.md`：Cracking Correlation 作为宏观判据，未量化
+- `ict-mentorship-2016-2017-sections/m04.md`：LRLR vs HRLR，未量化
+- `ict-mentorship-2016-2017-sections/m06-m07.md` Lec 6_01：Market Profile 3 态（CS/TD/RV），未量化
+
+**冲突内容**：ICT 全体系仅给定性 trending/consolidation 判别，无 ATR%/ADX/BB Squeeze 等量化阈值。
+
+**建议决策方向**：
+- 语料层无法解决
+- 项目自构层建 `TRENDING_GATE` entity，引入 ATR% / ADX / structure counter 等指标
+- Phase 2 `market_profile.yaml` 的 parameters 字段留 `trending_threshold_*` 空位，Phase 3 的 SOP 填充具体阈值
+
+**等待用户决策** ✋（与 D1 相关联）
+
+---
+
+## 冲突 #022：Displacement 量化判据（C 类 · 自构层）
+
+**位置**：
+- 全 162+ 份材料：Displacement **全部定性**（"energetic" / "rapid" / "body close through"）
+- 无任何文档给 ATR 倍数 / candle range / volume 阈值
+
+**冲突内容**：Displacement 量化判据缺失。
+
+**建议决策方向**：项目自构层定义 `displacement_atr_multiple` 参数（典型值 1.5-2.0），作为 MSS / Entry Model SOP 的前置判据之一。
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #023：1H Key Level 的构成（C 类）
+
+**位置**：
+- `daily-profiles.md` 全文：**1H Key Level** 是 Daily Profile 三元分支树的核心之一，但**无独立定义**
+- `advanced-ict-concepts-explained.md` Ch 23 HP Breaker：`Context → Time → Price → Displacement → PD Array → Entry` 六步公式中的"PD Array"在 1H TF 即 1H Key Level，但未枚举
+- 其它语料未展开
+
+**冲突内容**：1H Key Level 由哪些 entity 构成？PDH/PDL？OB？FVG？Breaker？
+
+**建议决策方向**：
+- 建 `1H_KEY_LEVEL` meta/framework 子类 entity
+- `composed_of` 字段列候选：PDH/PDL + 1H OB + 1H FVG + 1H Breaker + EQH/EQL on 1H
+- 具体优先级 + 筛选规则作为自构层参数
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #024：OTE 百分比的权威性（A 类）
+
+**位置**：
+- `cpm-part1.md` cpm_01-03：**62% / 70.5% / 79%** 三档（ICT 原版权威）
+- `ict-5-entry-models.md` p20-24：62%-79% 回撤区 + 0.62/0.705/0.79 三档
+- `advanced-ict-concepts-explained.md` Ch 21 + Ch 30：**未用 OTE，用 1st Presented FVG 取代**
+- `mentorship-2022-notes.md` p43：Gold Standard Setup 含 OTE 但未给百分比
+- `ict-mentorship-2016-2017-sections/m01.md`：**讲 3 = 70.5/79**，**讲 4/5 = 62-79 sweet spot**，**讲 8 = 62/70.5**（ICT 自己在 2016 不一致）
+
+**冲突内容**：OTE 精确百分比有多个版本，ICT 本人 2016 年也不一致。
+
+**建议决策方向**：
+- 采用 **62 / 70.5 / 79** 三档（cpm + 5EM 共识，是 OTE 的标准化版本）
+- notes 保留 ICT 2016 不一致的事实
+- Drevax 的"1st Presented FVG 取代 OTE"是**另一种 Entry Model**，不推翻 OTE 定义本身
+
+**等待用户决策** ✋
+
+---
+
+## 冲突 #025：Liquidity Void 与 FVG 的层级（B 类）
+
+**位置**：
+- `ict-mentorship-2016-2017-sections/m01.md` Lec 1_06：**LV ≠ FVG，LV 是宏观单边带，包含多个 FVG**（严格分层，ICT 原版）
+- `ict-mentorship-2016-2017-sections/m04.md` Lec 4_10 / 4_12：**HTF FVG = LTF LV**（统一性视角）
+- `docs_extraction/ict_liquidity_structure.md` "[NEW] Liquidity Void vs FVG 区别" 节：两者不同，LV 回填不保证
+
+**冲突内容**：LV 是 FVG 的"宏观版"（包含多个 FVG）还是"HTF 的 FVG"（TF 不同的 FVG）？
+
+**建议决策方向**：
+- 采用 Lec 1_06 严格分层：**LV 是宏观单边带，可包含多个 FVG**
+- Lec 4_12 的"HTF FVG = LTF LV"是**观察角度**不是定义，作为 notes 补充
+- `LIQUIDITY_VOID` 的 `contains` 字段明确可包含多个 `FVG`
+
+**等待用户决策** ✋
+
+---
+
+## 范围外项（E 类 · 按 Prompt 排除，记录待 review）
+
+### E-01：Williams %R (10) 的使用
+
+**位置**：
+- `ict-mentorship-2016-2017-sections/m08-m09.md`：**Williams %R(10) 反向情绪**（ICT 直接引用的传统指标）
+- `ict-mentorship-2016-2017-sections/m11-m12.md` m12：**Williams %R 周期 20/14/10 配 weekly**
+
+**Prompt 规定**：不融合传统指标（MACD/RSI/布林带）。
+
+**判断**：**Williams %R 是 ICT 直接引用的唯一传统指标**。是否纳入？
+
+**建议**：**纳入**。作为 meta/external_reference 子类，建 `WILLIAMS_PERCENT_R` entity。在 `DXY_FILTER_SOP` 或 `INTRADAY_PROFILE_BIAS_SOP` 中可选使用。理由：ICT 2016 原版明确使用，不是"融合传统指标"，是 ICT 方法论的组成部分。
+
+**等待用户决策** ✋
+
+### E-02：DXY 作为外部数据
+
+**Prompt 规定**：专注期货，不含外汇特有规则。
+
+**判断**：DXY 是**外部数据对象**（美元指数），ICT 用来做 filter 和 SMT，**不是外汇规则**。项目标的是 Index/Metals/Energy，DXY 作为 filter 合理。
+
+**建议**：**纳入**。建 `DXY_EXTERNAL_REFERENCE` meta entity。
+
+**等待用户决策** ✋
+
+### E-03：Intermarket 4 大类 lead-lag
+
+**位置**：`ict-mentorship-2016-2017-sections/m05a.md`：Bonds / Commodities / Stocks / Currencies 四大类 lead-lag 6-12 月。
+
+**Prompt 规定**：专注期货（Bonds/Stocks 属于期货，Currencies 外汇，Commodities 期货）。
+
+**判断**：Intermarket Analysis 是 ICT 宏观分析框架，**不是外汇特有**。
+
+**建议**：**纳入**。建 `INTERMARKET_ANALYSIS` meta entity。
+
+**等待用户决策** ✋
+
+### E-04：Interest Rate Triads (ZB/ZN/ZF)
+
+**位置**：`ict-mentorship-2016-2017-sections/m04.md` + `m05a.md`：30Y/10Y/5Y T-Note 三元 SMT。
+
+**Prompt 规定**：期货范围。
+
+**判断**：**期货，纳入**。关联 `SMT_RATES_TRACK`。
+
+**等待用户决策** ✋
+
+### E-05：MMXM Trader / Goldbach Trading 的分支流派规则
+
+**位置**：桌面 `ICT Trading/` 目录下的 MMXMTrader handbook / Goldbach PDF。
+
+**Prompt 规定**：ICT 专注流派。
+
+**判断**：**排除**。MMXM Trader 和 Goldbach 虽源于 ICT，但有独立变体规则（如 Goldbach 的 17 levels），不是 ICT 原生。
+
+**建议**：**排除**。记录在此但不建档。未来如项目扩展可再纳入。
+
+### E-06：LumiTraders 2022 Mentorship 解读 (407 页)
+
+**位置**：`docs_extraction/2026-04-04-playbook-design.md` 明确引用。
+
+**判断**：LumiTraders 是 ICT 2022 Mentorship 的二次整理，**属于 ICT 流派**，不是外源。但本项目精读未覆盖这 407 页。
+
+**建议**：**纳入范围但标记"待第二轮精读"**。Phase 2 不使用其为 source，Phase 后期如缺内容可作为补源。
+
+---
+
+## 附：Prompt 规范强调的冲突处理铁律
+
+按 Prompt "冲突处理规则"，遇到以下情况**不擅自处理，记录等 review**：
+
+1. ✅ 同一概念多定义（#001, #002, #003, #004, #007, #009, #010, #011, #018, #024）
+2. ✅ 独立概念 vs 子情况不确定（#005, #006, #013, #016, #017）
+3. ✅ SOP 步骤歧义 / 缺失（#020, #021, #022, #023）
+4. ✅ 两概念边界不清（#005, #006, #015, #025）
+
+**已记录 25 条冲突（#001-#025）+ 6 条范围外项（E-01 到 E-06）**。
+
+---
+
+# Phase 1 完成
+
+请 review 三个 inventory 文件：
+
+1. `/home/patrick/InnerCircleTrader/ict_system_knowledge/concepts_inventory.md`（135 候选概念 × 5 category）
+2. `/home/patrick/InnerCircleTrader/ict_system_knowledge/sops_inventory.md`（60 候选 SOP × 5 category）
+3. `/home/patrick/InnerCircleTrader/ict_system_knowledge/conflicts.md`（25 冲突 + 6 范围外项）
+
+**请确认清单无误，或提出修改。尤其需要你对以下几类做裁决**：
+
+- **冲突 #002（PB MT 50% vs 80%）**：最重要的语料层冲突，**必须在 Phase 2 前裁决**
+- **冲突 #012（Weekly Profile 数量）**：决定 Phase 2 是建 3、6 还是 12 个 variant
+- **范围外项（E-01 Williams %R / E-02 DXY / E-03 Intermarket / E-04 Interest Rate）**：是否纳入
+- **Phase 2 规模策略**：全量 135 个 concept YAML，还是分 Tier 生成
+- **Phase 3 规模策略**：全量 60 个 SOP YAML，还是先做 Tier 1 核心 25 个
+
+**确认后再进入 Phase 2 开始填充 YAML。**

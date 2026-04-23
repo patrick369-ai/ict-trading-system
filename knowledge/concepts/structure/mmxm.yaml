@@ -1,0 +1,165 @@
+id: MMXM
+name_cn: 做市商模型
+name_en: Market Maker Model
+aliases: [MMXM, Market Maker Model, ICT Market Maker Model]
+category: structure
+subcategory: market_model
+complexity: composite
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 29 MMXM Explained (父术语权威)"
+  - file: docs/reading-reports/bias-to-execution.md
+    section: "p14 MMBM 切换 + Friday 转向"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m04.md
+    section: "m04_07 Reclaimed Block (MM Buy/Sell Model 基础)"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 6 框架模型 MMXM"
+  - inventory_ref: "concepts_inventory.md › structure/market_model › MMXM (父) + MMBM + MMSM"
+
+# ========== 定义层 ==========
+definition:
+  short: "MMXM = MMBM + MMSM 的父术语;Smart Money 价格交付的 4 阶段战略框架。"
+  detailed: >
+    ICT Market Maker Model (MMXM) 是 Smart Money 价格交付的战略框架蓝图。
+    X 作为通配符,含 B (Buy) 和 S (Sell) 两个对称版本。
+
+    **冲突 #013 裁决**: MMXM = 父术语 (不是独立概念,不是"Exhaustion Model"),
+    由 MMBM 和 MMSM 通过 composed_of 字段构成;MMBM 和 MMSM 各自独立建档。
+
+    核心特征 (Advanced Ch 29):
+    - Fractal: 在所有 TF 上出现 (Monthly → 1m)
+    - "Nearly all ICT concepts can be logically summarized within MMXM"
+    - Method of internalizing price delivery with buy-side + sell-side delivery curves
+
+    4 阶段 Curve:
+    - Phase 1: Original Consolidation (原始盘整,engineer EQH/EQL)
+    - Phase 2: Engineering Liquidity (工程化流动性,Accumulation/Distribution)
+    - Phase 3: Smart Money Reversal (SMR,反转点,HTF PDA 处 MSS)
+    - Phase 4: Distribution/Re-accumulation Leg (最肥段)
+
+# ========== 构成 (composed_of) ==========
+composed_of:
+  - id: MMBM
+    role: "Buy Model 版本 (镜像对称)"
+    direction: bullish
+  - id: MMSM
+    role: "Sell Model 版本"
+    direction: bearish
+
+# ========== 4 阶段 Curve 模型 ==========
+four_phase_curve:
+  - phase: 1
+    name: Original_Consolidation
+    cn: 原始盘整
+    description: "横盘;engineer EQH/EQL 建立流动性池"
+    typical_duration: "varies by TF"
+    key_feature: "价格围绕某参考点来回"
+
+  - phase: 2
+    name: Engineering_Liquidity
+    cn: 工程化流动性
+    description: "阶梯式 price movement 诱骗散户"
+    buy_model_version: "Sell-Side Curve (价格阶梯下推,诱空)"
+    sell_model_version: "Buy-Side Curve (价格阶梯上推,诱多)"
+    stages:
+      - Accumulation
+      - Distribution
+    key_feature: "制造假象让散户选错方向"
+
+  - phase: 3
+    name: Smart_Money_Reversal
+    cn: 聪明钱反转 (SMR)
+    description: "转折点;HTF PD Array 处 MSS;程序从卖翻买 (MMBM) 或反之"
+    critical_condition: "HTF PDA tap + final sweep + MSS 完成"
+    ref: SMR
+    significance: "最明确的结构转折信号"
+
+  - phase: 4
+    name: Distribution_Re_accumulation_Leg
+    cn: 分配 / 再积累段
+    description: "价格回到 Original Consolidation;算法收割 Phase 1 + 2 的工程化流动性"
+    importance: "最赚钱的阶段"
+    substages:
+      - id: STAGE_1
+        description: "第一次 redistribution/reaccumulation"
+      - id: STAGE_2
+        description: "第二次 (Second Stage Distribution) - ICT 最爱"
+        ref: SECOND_STAGE_DISTRIBUTION     # tier2, deferred
+        critical_gate: "第一腿必须达到 SMR-to-liquidity 50% 门槛"
+
+# ========== 5 级 Timeframe Alignment Table ==========
+timeframe_alignment:
+  description: "HTF PD Array → MMXM TF → Entry TF 的 5 级对应 (Advanced Ch 29 p50)"
+  note: "Bias/Reaction 在 HTF → Structure 在 MMXM TF → Precision 在 Entry TF"
+  mapping:
+    - htf_bias_tf: Monthly
+      mmxm_tf: Daily
+      entry_tf: "1H / 15m"
+    - htf_bias_tf: Weekly
+      mmxm_tf: 4H
+      entry_tf: "15m / 5m"
+    - htf_bias_tf: Daily
+      mmxm_tf: 1H
+      entry_tf: "5m / 1m"
+    - htf_bias_tf: 4H
+      mmxm_tf: 15m
+      entry_tf: 1m
+    - htf_bias_tf: 1H
+      mmxm_tf: 5m
+      entry_tf: "1m / 30s"
+
+# ========== 右侧 curve respect 左侧 levels 规则 ==========
+curve_respect_rule:
+  description: "MMXM 右侧 curve 运行时如何 respect 左侧的 levels (Advanced Ch 29 p52)"
+  rules:
+    - "Buyside curve 上最强 entry 常是 Sellside curve 上形成的 Breaker"
+    - "左侧创造的 FVG 是 'open' areas,右侧必回访"
+    - "左侧曾充当支撑/阻力的 FVG,在右侧反向起作用 = IFVG (Inversion FVG)"
+    - "IFVG 不是独立存在,是 MMXM 右侧 Curve 运行中左侧 FVG 的角色反转"
+  ifvg_relation: "MMXM 提供了 IFVG 生成的内在机制"
+
+# ========== 关系 ==========
+related:
+  composed_of:
+    - MMBM                      # 独立建档
+    - MMSM                      # 独立建档
+  contains:
+    - SMR                       # Phase 3 的核心事件
+    - SECOND_STAGE_DISTRIBUTION  # tier2, deferred (Phase 4 的 Stage-2)
+    - MSS                       # SMR 必然伴随 MSS
+  generates:
+    - INVERSION_FVG             # MMXM 右侧 curve 产生 IFVG
+  depends_on:
+    - HTF_KEY_LEVELS            # Phase 3 需 HTF PDA
+    - LIQUIDITY_SWEEP           # Phase 2/3 的 final sweep
+  used_by:
+    - MMXM_PHASE_TRACKING_SOP
+    - DAILY_BIAS_SOP
+    - WEEKLY_BIAS_SOP
+    - MONTHLY_BIAS_SOP
+
+# ========== 参数化 ==========
+parameters:
+  - name: tf_alignment_required
+    type: bool
+    default: true
+    description: "是否要求 HTF Bias TF / MMXM TF / Entry TF 严格遵守 5 级对照表"
+  - name: phase_tracking_lookback_bars
+    type: int
+    default: 100
+    description: "识别当前 Phase 的回溯 K 线数"
+  - name: smr_requires_htf_pda
+    type: bool
+    default: true
+    description: "SMR 是否必须在 HTF PD Array 处发生"
+
+# ========== 备注 ==========
+notes: |
+  - **冲突 #013 裁决**: MMXM = MMBM + MMSM 父术语 (不是 "Exhaustion Model")
+  - "Nearly all ICT concepts can be logically summarized within MMXM" (Advanced Ch 29)
+  - MMXM 是项目知识模型的顶层框架之一 (与 PO3 并列)
+  - Phase 4 Stage-2 需要 50% SMR-to-liquidity 门槛 (tier2 的 SECOND_STAGE_DISTRIBUTION)
+  - Fractal 特性: MMXM 在 Monthly/Daily/1H/15m/5m 等所有 TF 都会出现
+  - IFVG 的生成机制在 MMXM 内部 (右侧 curve 反转左侧 FVG)
+
+version: "1.0"

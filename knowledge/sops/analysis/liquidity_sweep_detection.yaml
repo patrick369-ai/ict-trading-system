@@ -1,0 +1,109 @@
+id: LIQUIDITY_SWEEP_DETECTION_SOP
+name_cn: 流动性扫荡检测
+name_en: Liquidity Sweep Detection
+version: "1.0"
+type: event_detection
+executor: code_primary
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 10 Turtle Soup + Ch 15 MSS step 1"
+  - file: docs_extraction/ICT_Trading_Playbook.md
+    section: "Part 4 Step 4.2 流动性扫荡检测"
+  - inventory_ref: "sops_inventory.md › analysis › LIQUIDITY_SWEEP_DETECTION_SOP"
+
+trigger:
+  mode: event
+  events:
+    - NEW_LTF_CANDLE_CLOSED
+  timeframes: ["1m", "5m", "15m"]
+
+depends_on_concepts:
+  - LIQUIDITY_SWEEP
+  - BSL
+  - SSL
+  - EQUAL_HIGHS_LOWS
+  - HTF_KEY_LEVELS
+
+depends_on_sops:
+  - KEY_LEVEL_MARKING_SOP       # 需要 active liquidity pools 列表
+
+inputs:
+  required:
+    - name: ltf_candles
+      type: "list[Candle]"
+      source: real_time_pipeline
+    - name: active_liquidity_pools
+      type: "list[LiquidityLevel]"
+      source: redis
+      description: "BSL/SSL/EQH/EQL/PDH/PDL 列表"
+    - name: symbol
+      type: str
+
+detection_sequence:
+  - step: 1
+    name: "检查 LTF candle 是否触及任何 active liquidity"
+    logic: |
+      For each active_liquidity_pool:
+        if candle.high > pool.level (for BSL) or candle.low < pool.level (for SSL):
+          候选 sweep
+
+  - step: 2
+    name: "判定 sweep 严格度"
+    logic: |
+      - wick_only: wick 触及但 body close 回原侧
+      - body_close_through: body close 穿过 level
+      - 按 sweep_confirmation_mode 参数处理
+
+  - step: 3
+    name: "事件分类"
+    logic: |
+      基于 post-sweep 行为:
+      - reversed: body close away from sweep + 反向 displacement
+      - continued: 同向 continued breakout
+      - pending: 尚未确认
+
+  - step: 4
+    name: "广播事件"
+    logic: |
+      - 发布 LIQUIDITY_SWEEP_EVENT 到下游
+      - 下游消费: MSS_DETECTION_SOP / CISD_DETECTION_SOP / Entry SOPs
+
+output_schema:
+  type: LiquiditySweepEvent
+  fields:
+    - name: pool_swept
+      type: LiquidityLevel
+      required: true
+    - name: sweep_variant
+      type: "enum[LIQUIDITY_SWEEP_GENERIC, STOP_HUNT, STOP_RAID]"
+    - name: sweep_mode
+      type: "enum[wick_only, body_close_through]"
+    - name: subsequent_behavior
+      type: "enum[reversed, continued, pending]"
+    - name: timestamp
+      type: datetime
+    - name: reversal_confirmation_bars_waited
+      type: int
+
+performance:
+  max_execution_time_ms: 100
+  ticks_per_bar: 1
+
+parameters:
+  - name: min_liquidity_tier
+    type: str
+    default: "session_or_higher"
+  - name: sweep_confirmation_mode
+    type: str
+    default: "wick_or_body"
+  - name: reversal_confirmation_bars
+    type: int
+    default: 5
+  - name: proximity_ticks
+    type: int
+    default: 10
+
+notes: |
+  - 事件驱动 (每 LTF K 线收线检查)
+  - 是 MSS_DETECTION 的上游 (MSS step 1 = Liquidity Sweep)
+  - 高概率 sweep: session 级以上 liquidity + wick form + 反向 displacement
