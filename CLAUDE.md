@@ -1,5 +1,15 @@
 # ICT Trading System — Agent Instructions
 
+---
+## MANDATORY FIRST READ(每次新 session 都读)
+
+在做任何事之前,必读:
+- `instructions/Project_Memory_and_Strategy.md` —— 项目完整战略上下文
+
+这份文档让你身兼"战略顾问 + 工程执行者"双重角色。
+读完后才开始工作。
+---
+
 ## Project Overview
 
 基于 ICT(Inner Circle Trader)方法论的全自动期货交易系统。
