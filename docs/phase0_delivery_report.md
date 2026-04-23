@@ -2,7 +2,7 @@
 
 **日期**:2026-04-23(初始) / 2026-04-23(追加 Gemini smoke + 3 ADR)
 **执行人**:Agent (Claude Code, Opus 4.7 1M, session be418de4)
-**状态**:COMPLETED(一项 PENDING USER:gstack 手测;一项 PENDING - awaiting key:Anthropic smoke)
+**状态**:COMPLETED(gstack 手测已 VERIFIED 2026-04-24;仅一项 PENDING - awaiting key:Anthropic smoke)
 
 ---
 
@@ -26,7 +26,7 @@
 - [x] `CLAUDE.md` 完整
 - [x] `.env.example` 完整(含 Anthropic / Gemini / TV Paper / Tradovate / 飞书 / Redis / SQLite / LOG_LEVEL)
 - [x] Git 提交成功 — commit `b037d4e` "Phase 0: Initial project skeleton"(local-only,未推远端,符合用户决策)
-- [ ] **PENDING USER** — gstack `/plan-eng-review` 可调用(需用户在 Claude Code 中实测,skill 文件已在 `~/.claude/skills/plan-eng-review/SKILL.md`)
+- [x] **VERIFIED 2026-04-24** — gstack `/plan-eng-review` 可调用(Patrick 亲测通过;skill 文件位于 `~/.claude/skills/plan-eng-review/SKILL.md`)
 
 ---
 
