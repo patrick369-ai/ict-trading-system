@@ -1,11 +1,11 @@
-# ICT Trading System 实施计划书 v1.0
+# ICT Trading System 实施计划书 v1.1
 
 > **本文档作为项目 baseline,后续所有开发工作以此为准。**
 > **如有需求变更,先改本文档,再改代码。**
 
-**版本**:v1.0
+**版本**:v1.1
 **创建日期**:2026-04-23
-**最后更新**:2026-04-23
+**最后更新**:2026-04-24
 **状态**:ACTIVE BASELINE
 
 ---
@@ -236,7 +236,7 @@ resp = await llm.generate(system=prompt, messages=[...])
 providers:
   primary: anthropic
   fallback_chain: [anthropic_backup, gemini]
-  
+
 routing:
   weekly_bias: opus
   daily_bias: sonnet
@@ -269,11 +269,11 @@ class TradovateAdapter(BrokerAdapter): ...
 broker:
   active: tradingview_paper  # 一期
   # active: tradovate  # 二期
-  
+
   tradingview_paper:
     api_endpoint: ...
     account_id: ...
-  
+
   tradovate:
     api_key: !env TRADOVATE_API_KEY
     environment: demo  # / live
@@ -633,18 +633,20 @@ Step 8: DoD 通过,进入下一个
 
 **前置条件**:阶段 0 通过
 
-**任务清单**:
+**任务清单**(v1.1 修订 — 详见 `docs/ADR/001-broker-adapter-choice.md` v2 + `docs/ADR/004-tradingview-mcp-usage-boundary.md`):
 
 - [ ] 设计 `MarketData` / `Candle` / `Timeframe` 核心数据结构(Pydantic)
-- [ ] `adapters/broker/base.py` — BrokerAdapter 抽象接口
-- [ ] `adapters/broker/tv_paper_trader.py` — TV Paper Trader 实现
-  - 市场数据订阅(WebSocket)
-  - 历史数据拉取(REST)
-  - 模拟下单、查仓位接口
-- [ ] `data_pipeline/aggregator.py` — 多时间框架聚合(1m → 5m / 15m / 1H / 4H / 1D)
+- [ ] `adapters/broker/base.py` — BrokerAdapter 抽象接口(Protocol + Pydantic models + 异常类型)
+- [ ] `adapters/mcp/client.py` — Python ↔ MCP JSON-RPC client(stdio spawn Node tradingview-mcp)
+- [ ] `adapters/mcp/host_detect.py` — CDP host IP 自动检测(WSL 重启后不 break)
+- [ ] `adapters/broker/tv_paper.py` — **TV UI Paper Broker Adapter**(via MCP + CDP + place_order.js)
+- [ ] `adapters/broker/js/place_order.js` 迁移 + 版本控制(项目内 copy,不与上游同步)
+- [ ] `adapters/broker/factory.py` — 根据 config 选择 adapter(预留 internal / tradovate 实现位)
+- [ ] `config/tradingview.yaml` — MCP server 路径、CDP host、轮询与超时参数
+- [ ] `data_pipeline/aggregator.py` — 多时间框架聚合(1m → 5m / 15m / 1H / 4H / 1D,含实时增量)
 - [ ] `data_pipeline/storage.py` — Parquet 持久化 + 实时增量
-- [ ] 历史数据回填工具(下载 NQ / GC 过去 6 个月 1m 数据)
-- [ ] Redis 状态 schema 设计(`candle:NQ:1m:latest` 等)
+- [ ] 历史数据回填工具(via TV MCP `data_get_ohlcv`,见 ADR-002 v2)
+- [ ] Redis 状态 schema 设计(`candle:NQ:1m:latest` 等)+ `redis_keys.py` 常量函数
 - [ ] 数据一致性校验(时间戳对齐、volume 非空等)
 
 **gstack 工作流**:
@@ -715,12 +717,17 @@ Step 8: DoD 通过,进入下一个
 
 ---
 
-#### 阶段 3: 核心 PDA 批量实现
+#### 阶段 3: 核心 PDA 批量实现 + Internal Paper Broker
 
 **前置条件**:阶段 2 PILOT 通过,方法论已验证
 
 **任务清单**(每个 PDA 都走完整流程):
 
+- [ ] **Internal Paper Broker 实现(纯代码撮合)** — 新增任务(v1.1,参见 ADR-001 v2)
+  - 新增 `adapters/broker/internal_paper.py`,按 BrokerAdapter interface 实现
+  - 撮合参数(滑点、延迟等)参考 Phase 1-2 PILOT 的真实 TV UI 数据校准
+  - Phase 4 切入生产路径,TV UI Adapter 降级为可选验证工具
+  - 需补写 ADR-005 记录撮合算法决策
 - [ ] Order Block(`order_block.yaml` → `order_block.py`)
 - [ ] Breaker Block(`breaker_block.yaml` → `breaker.py`)
 - [ ] Inversion FVG(`inversion_fvg.yaml` → `ifvg.py`)
@@ -1123,12 +1130,16 @@ Step 8: DoD 通过,进入下一个
 - `/plan-eng-review` 强制先想清楚再写代码
 - `/review` 提供"自动同事" code review
 
-### ADR-006: Broker 抽象层,TV Paper 先,Tradovate 后
+### ADR-006: [SUPERSEDED by ADR-001 v2] Broker 抽象层(原两段式)
 
-**决策**:第一阶段 TV Paper Trader,第二阶段 Tradovate
-**理由**:
-- TV Paper 无需申请账户,快速起步
-- Tradovate 是真实通路,要在系统成熟后接入
+> **本条已被 ADR-001 v2 取代(2026-04-24,v1.1)**。权威决策见:
+> - `docs/ADR/001-broker-adapter-choice.md`(v2,三段式)
+> - `docs/ADR/004-tradingview-mcp-usage-boundary.md`(MCP 使用边界)
+> - `docs/ADR/archive/001-broker-adapter-choice-v1.md`(v1 历史存档)
+
+**新决策**:Phase 1-2 PILOT TV UI Paper(via MCP)→ Phase 3 Internal Paper Broker → Phase 13 Tradovate。业务代码通过 `BrokerAdapter` interface 保持零改动。
+
+原 v1 决策(TV Paper Trader 直接用到 Phase 11,然后切 Tradovate)已被推翻,原因见 ADR-001 v2 的 "为什么推翻" 节(核心:Patrick 已验证 TV UI 自动化可工作,Phase 12 上云前 TV 必须退出生产路径)。
 
 ### ADR-007: FVG 作为 PILOT PDA
 
@@ -1423,6 +1434,7 @@ ict-trader pause
 
 **版本历史**:
 - v1.0(2026-04-23):初始版本
+- v1.1(2026-04-24):ADR-001 升级到 v2(TV UI Paper → Internal Paper → Tradovate 三段式),新增 ADR-004(TradingView MCP 使用边界)。Part 4 Phase 1/3 任务表相应调整,Part 5 ADR-006 标记为 SUPERSEDED。
 
 ---
 
