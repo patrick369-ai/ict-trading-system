@@ -21,8 +21,10 @@
 ### Archived
 - `docs/ADR/archive/001-broker-adapter-choice-v1.md`(v1 原 Internal Paper Broker from Phase 1 的决策被推翻)
 
+### Revised (A3 批次)
+- `docs/ADR/002-historical-data-source.md` 升到 v2:Phase 1-11 本地阶段主数据源切到 **TradingView MCP**(复用 ADR-004 的 MCP 基础设施,零额外成本)。v1 的 tvdatafeed 路径拒绝(ToS + 稳定性)。Phase 11 收尾为硬门槛,必须迁移到 Databento 或 Tradovate。ADR-002 v2 直接覆盖文件,v1 历史通过 git history 查。
+
 ### Unchanged
-- `docs/ADR/002-historical-data-source.md`(原 v1 保留;A3 会升到 v2 加入 "Phase 1-11 用 TV MCP 拉 OHLCV" 决策)
 - `docs/ADR/003-contract-rollover-strategy.md`(不受本次 bump 影响)
 
 ---

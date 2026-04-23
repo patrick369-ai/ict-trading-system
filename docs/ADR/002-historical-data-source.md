@@ -1,120 +1,176 @@
-# ADR-002: 历史数据源 — 分段递进(试用源 → Databento 正式)
+# ADR-002: 历史 / 实时数据源 — TV MCP(Phase 1-11)→ Databento / Tradovate(Phase 12+)
 
-**状态**:Accepted(试用阶段);**最终签字延后到 Phase 3 前**
-**日期**:2026-04-23
-**决策人**:Patrick
+**Status**: Accepted (Revised v2)
+**Date**: 2026-04-24
+**Supersedes**: ADR-002 v1 (tvdatafeed/polygon → Databento, 2026-04-23)
+**Related**: ADR-001 v2 (Broker Adapter), ADR-004 (TradingView MCP 使用边界)
 
 ---
 
-## Context(背景)
+## Context
 
-Phase 1-2 需要的历史数据量:**NQ + GC 过去 3-6 个月 1 分钟 K 线**,用于:
+Phase 1-2 需要的数据量:**NQ + GC 过去 3-6 个月 1 分钟 K 线**,用于:
 
 - Phase 1 数据管道压力测试 / 聚合结果对照 TV 图表
 - Phase 2 FVG PILOT 的 100+ 样本 sanity check(ICT 可视化审阅)
 - Phase 3 核心 PDA 每个 30-50 样本复核
 - 后续 Structure / Entry Model 都需要回放历史数据
+- **新增**(相对 v1):Phase 1-11 的**实时** K 线数据,用于 Phase 2 PILOT "实时 FVG 识别"场景
 
 需求画像:
 
-- **精度**:至少 1m OHLCV,带 tick 或 sub-minute 更好
+- **精度**:至少 1m OHLCV
 - **准确性**:官方交易所数据,非合成
-- **成本**:Phase 1-2 PILOT 阶段不想在数据上花钱
-- **时间轴**:至少覆盖最近 6 个月,可选回溯数年
-- **合约处理**:能明确区分 front-month,支持手动切 roll
+- **成本**:Phase 1-11 阶段不想在数据上花钱
+- **时间轴**:至少覆盖最近 6 个月
+- **合约处理**:能明确区分 front-month,配合 ADR-003 rollover 策略
 
-潜在候选:
+### v1 决策回顾(已推翻)
 
-| 源 | 成本 | 覆盖 | API 质量 | 备注 |
-|---|---|---|---|---|
-| tvdatafeed(非官方 TV scraper) | 免费 | 较全 | Python 包,依赖 TV 账号 | 灰色地带,可能随时失效 |
-| polygon.io | 免费 tier 有限,$29/月起 | 近 2 年 1m | 官方 REST + WebSocket,质量高 | 期货数据在更贵 tier |
-| Databento | 按量付费,历史 NQ/GC 1m 约 $100-300 covers 3-6 月 | 交易所官方数据 | 高质量,行业标准 | Phase 3+ 正式路径 |
-| CME DataMine | 官方但贵 | 全量 | 繁琐,适合机构 | 过度 |
-| yfinance / Interactive Brokers TWS | 免费 / 账户附带 | 较差(1m 数据稀疏) | 延迟数据多 | 不适合 ICT 精度 |
+ADR-002 v1 决定:
+- 段 1 (Phase 1-2):tvdatafeed 或 polygon.io 免费 tier
+- 段 2 (Phase 3+):Databento 正式订阅
 
-本项目:
+### 为什么推翻
 
-- `IMPLEMENTATION_PLAN.md` Part 4.1 阶段 1 含"历史数据回填工具"
-- Part 8 测试策略依赖历史数据做 E2E 回放
+Phase 0 收尾引入两个关键事实,改变了 v1 的前提:
 
-## Decision(决策)
+1. **Patrick 的 TV UI 自动化已打通,`tradingview-mcp` 可用**(参见 ADR-001 v2 + ADR-004):
+   - MCP 的 `data_get_ohlcv` 工具可以直接拉 TV 图表上的历史 OHLCV
+   - **零额外成本**(复用 Patrick 已付 TV 订阅)
+   - 数据质量是 TV 官方交付数据,与 Patrick 人眼看图时的数据同源
+   - 合规性落在 "personal / research use" 范围(详见 ADR-004 §Consequences §2)
+2. **Phase 1-11 阶段同时需要历史 + 实时数据**,而不只是历史:
+   - v1 只讨论了历史数据,实时数据留白
+   - TV MCP 通过 `data_get_ohlcv` 周期轮询最新 bar,可以同时承担**历史 + 实时**两条路径
+   - `DataSource` 抽象 interface 一次设计到位(`get_historical_ohlcv` + `subscribe_realtime`),Phase 13 切 Tradovate 时,subscribe_realtime 实现改为真实 WebSocket 推送,interface 不变
 
-**分两段**:
+v1 的 tvdatafeed 路径更有吃亏:
+- 违反 TV ToS(非官方 scraper,TV 明确禁止)
+- 依赖 TV web session token,易失效
+- 数据与 TV Desktop 图表可能有微差,与 Phase 2 PILOT "代码 vs Pine 指标对齐度" 校验有冲突
 
-**段 1 — Phase 1 开工 到 Phase 2 PILOT 完成(预计 3-6 周)**:
-- 主用 **tvdatafeed**(或 polygon.io 免费 tier 作备)
-- 下载 NQ / GC 过去 3 个月 1m 数据,存 `data/historical/*.parquet`
-- 用途仅限开发 / PILOT sanity check,**不参与任何生产/发布路径**
+---
 
-**段 2 — Phase 3 核心 PDA 批量实施前**:
-- 评估是否切 **Databento** 为正式数据源
-- 签字前做一次小规模比对(同日期 NQ 1m,看 Databento vs tvdatafeed 差异)
-- 确认后写 ADR-002-R1(Revision 1)正式定稿
-- Phase 3+ 的所有测试数据 / 回放基准统一换 Databento
+## Decision
 
-**段 1 的交付物**:`tools/backfill_historical.py` 支持 `--source {tvdatafeed,polygon}`,源切换无需动业务代码
+### 段 1 — Phase 1 ~ Phase 11 收尾(本地阶段):TradingView MCP
 
-## Rationale(理由)
+- 历史 OHLCV 数据源:通过 `data_get_ohlcv` MCP 工具拉 NQ / GC / ES 等合约
+- 实时 OHLCV 数据源:通过周期性调用 `data_get_ohlcv` 拉取最新 bar(轮询间隔:1m K 线 10-30 秒一次,由 Phase 1 Stage C 实时信号识别延迟预算决定)
+- 数据存储:Parquet 本地缓存(`data/historical/<symbol>/<tf>/YYYY-MM.parquet`)
+- 消费抽象:`DataSource` Protocol(`get_historical_ohlcv` + `subscribe_realtime`),`TVMCPDataSource` 为首个实现
 
-- **不让"选数据源"卡住 Phase 1 开工**:tvdatafeed 是最低摩擦选项,1 天内搞定
-- **避免过早承诺昂贵路径**:Phase 1-2 的数据量级还在"摸索"阶段,订阅 Databento 可能超出实际需要
-- **Phase 3 时机合适**:届时对"实际需要覆盖多长 / 什么品种 / 什么 TF"已有清晰需求,Databento 询价更准
-- **tvdatafeed 的已知风险**(依赖 TV 账号、非官方 scraper 可能失效)可以通过 **parquet 本地缓存**(已进 `data/historical/`)化解 —— 一次下来,后面即使源失效也有备份
+### 段 2 — Phase 11 收尾 / Phase 12 前:数据源迁移(硬门槛)
 
-## Alternatives Considered(备选方案)
+- **硬约束**:Phase 12 上云前必须完成迁移。VPS 无法稳定运行 TV Desktop(ADR-001 v2 / ADR-004 都已明确)
+- 候选:
+  - **Databento**:按量付费,交易所官方数据,行业标准。Phase 11 前做一次小规模对比(同日期 NQ 1m,TV MCP vs Databento 差异 < 0.1% 价格层面)
+  - **Tradovate 历史数据**:若 Phase 13 Tradovate adapter 同时覆盖历史 OHLCV 需求,合并采用以减一个外部依赖
+- 迁移前需新增 ADR-002-R1 正式定稿具体方案
 
-### 方案 A:Phase 1 就订阅 Databento,一步到位
-- 优点:数据质量最高,正式路径;省一次迁移
-- 缺点:前期成本 $100-300,此时还不确定具体要多少;配置 Databento 的 schema / 合约映射学习成本在最焦虑的 Phase 1 头上
-- 为什么没选:过早优化,不符合"依赖驱动、一次做一件事"
+### Rejected
 
-### 方案 B:只用 polygon.io(付费 tier)
-- 优点:单一源,REST API 规范
-- 缺点:期货数据要 Starter ($29/月) 以上,1m 历史深度不如 Databento,不是交易所官方
-- 为什么没选:既不最便宜也不最好,中间态
+- **tvdatafeed**:违反 TV ToS,非官方 scraper,不稳定。v1 选它是历史遗留判断,v2 明确拒绝
+- **polygon.io 付费 tier**:$29-99+ /月,Phase 1-11 阶段不必要(TV MCP 免费覆盖);Phase 12+ 若 Databento 成本过高再重新评估
+- **yfinance / IBKR TWS**:1m 数据稀疏、延迟、非官方,不适合 ICT 精度
 
-### 方案 C:混合 tvdatafeed + yfinance,完全零成本
-- 优点:白嫖
-- 缺点:yfinance 期货 1m 数据不全,时区 / 合约月份处理需自己拼,容易出错
-- 为什么没选:Phase 2 PILOT 对数据准确性敏感,不能在基础数据上带噪声
+---
 
-## Consequences(影响)
+## Rationale
+
+- **Phase 1 零成本启动**:TV MCP 复用已有基础设施,Patrick 无需在 Phase 0 结束后为数据源做任何采购决策
+- **历史 + 实时统一路径**:`DataSource` interface 一次定义,两条路径共享一个 MCPClient(见 ADR-004 §Implementation Notes 两条路径)
+- **PILOT 阶段数据一致性**:Phase 2 PILOT 的 "代码 vs Pine 指标对齐度" 校验(ADR-004 §Decision.4)要求代码侧用的 OHLCV 与 Pine 指标绘制用的 OHLCV 必须是同一份。只有 TV MCP 能保证这一点 — 外部数据源(如 Databento)在 PILOT 阶段就引入"数据源偏差"会毒化方法论验证
+- **Phase 12 上云硬门槛强制按时迁移**:不给"一直留在 TV"的拖延空间,VPS 约束保证正式数据源在 Phase 11 前就位
+
+---
+
+## Alternatives Considered
+
+### 方案 A:Phase 1 就订阅 Databento
+- 优点:数据质量最高,一步到位,省一次迁移
+- 缺点:前期成本 $100-300;PILOT 阶段代码 vs Pine 指标对齐度校验受数据源偏差干扰(Pine 拿 TV 数据、代码拿 Databento 数据)
+- 为什么没选:过早优化 + PILOT 方法论验证会被污染
+
+### 方案 B:保留 v1 的 tvdatafeed 路径(到 Phase 3)
+- 优点:延续 v1 路径,少做一次 ADR
+- 缺点:违反 TV ToS;稳定性差;和 ADR-004 的 TV MCP 使用边界冲突(两条"对 TV 的非官方访问"路径并存,增加维护成本)
+- 为什么没选:合规 + 稳定性 + 与 ADR-004 一致性都不如 v2
+
+### 方案 C:TV MCP 用到 Phase 15(Live 上线)
+- 优点:极简架构,一直不换
+- 缺点:VPS 无法运行 TV Desktop,Phase 12 硬死;ToS 风险随项目长期运行累积
+- 为什么没选:Phase 12 是硬约束,不能推
+
+### 方案 D:Phase 1 就做 "TV MCP 历史 + 未定实时源" 两路
+- 优点:实时部分提前试第三方
+- 缺点:Phase 1 还没 PILOT,不知道实时数据的精度和延迟需求;增加复杂度
+- 为什么没选:依赖驱动原则,实时也先统一在 TV MCP 下,Phase 1 Stage C 实测后再评估
+
+---
+
+## Consequences
 
 ### 积极
-- Phase 1 无数据成本阻塞
-- 数据源切换抽象化:`tools/backfill_historical.py --source ...`,Phase 3 只换 `--source databento`
-- 本地 parquet 缓存让"源失效"变成非阻塞事件
+
+- Phase 1 零数据成本,启动无摩擦
+- PILOT 阶段代码 vs Pine 指标对齐度校验数据源一致,方法论验证干净
+- `DataSource` interface 从 Phase 1 就是抽象的,段 2 迁移零业务改动
+- 本地 Parquet 缓存让"TV MCP 短暂失效"变成非阻塞事件
 
 ### 消极 / 风险
-- tvdatafeed 可能因 TV 改动而失效 → 缓解:**Phase 1 启动当周**就一次性下好 NQ + GC 3-6 月数据,存 parquet;即使源挂掉,PILOT 数据不受影响
-- 段 1 数据 vs 段 2 数据可能有微小差异 → 缓解:Phase 3 切换时做一次样本对比,若差异 > 0.1%(价格层面)记 ADR 决定如何处理
-- 双阶段意味着 Phase 3 前要再开一次 ADR(ADR-002-R1),增加流程开销 → 接受
+
+- **段 1 数据 vs 段 2 数据可能有微小差异** → 缓解:Phase 11 切换时做对比验证,差异 > 0.1%(价格)记 ADR 决定处理方式
+- **TV MCP 依赖 TV Desktop 在线** → 缓解:Phase 1 Stage C 设计重连 / fallback 逻辑;Phase 2 PILOT 不追求 24h 连续
+- **合规灰色** → 缓解:Phase 11 前切换到合规数据源;Phase 1-11 属 personal / research 用途(ADR-004 §Consequences §2)
+- **Databento / Tradovate 选型在 Phase 11 前必做**,增加阶段性决策开销 → 接受;ADR-002-R1 预定为 Phase 11 kickoff 前置任务
 
 ### 对现有代码 / 计划的影响
-- 无需修改 `IMPLEMENTATION_PLAN.md` baseline(原文没指定具体源)
-- Phase 1 新增工具:`tools/backfill_historical.py`(已在 Part 4.1 任务清单)
-- Phase 3 前置 task:"评估 Databento 并签 ADR-002-R1"
 
-## Implementation Notes(实施说明)
+- `docs/IMPLEMENTATION_PLAN.md` Part 4 Phase 1 已在 v1.1 中引入 "历史数据回填(via TV MCP `data_get_ohlcv`,见 ADR-002 v2)" 任务
+- Phase 1 Stage C 需要实现 `TVMCPDataSource.subscribe_realtime` 轮询逻辑
+- Phase 11 kickoff 前新增 task:"签 ADR-002-R1 定稿数据源迁移方案"
+- `pyproject.toml` 不需要新增数据源 SDK(TV MCP 走 stdio,非 Python 依赖)
 
-- 不在 `pyproject.toml` 主依赖中固化数据源 SDK(避免切换时动主依赖)
-- `tools/backfill_historical.py` 通过 **CLI 可选扩展** 方式装数据源 SDK(例:`pip install tvdatafeed` 单独装)
-- Parquet schema 固定:`symbol / timeframe / open / high / low / close / volume / ts_utc`,源无关
-- 下载时落盘 `data/historical/<symbol>_<tf>_<yyyyqq>.parquet`,带 source 元数据
+---
 
-## Revisit Trigger(重新评估条件)
+## Implementation Notes
 
-- **Phase 3 启动前必做**:ADR-002-R1 正式定稿 Databento 或替代源
-- tvdatafeed 在段 1 内失效 → 立即切 polygon.io 免费 tier,不等 Phase 3
-- 实际存储 / IO 成本高于预期(> $50/月),评估是否需要 Polygon 代替 Databento
-- Phase 12 上云后,如 VPS 在东京 / 新加坡,考虑数据 latency 对选源的影响
+- `DataSource` Protocol 见 Phase 1 Stage C 设计文档 `docs/design/data_pipeline_design.md`
+- `TVMCPDataSource` 复用 Stage B 建立的 `MCPClient` 实例(见 ADR-004 §Implementation Notes 两条路径共享一个 client)
+- Parquet schema 固定:`symbol / timeframe / open / high / low / close / volume / ts_utc`,带 `source` 元数据字段(值:`tv_mcp` / `databento` / `tradovate`),便于段 2 迁移后追溯
+- 目录约定:`data/historical/<symbol>/<timeframe>/YYYY-MM.parquet`
+- 实时轮询增量逻辑:
+  - 拉最新 N 根 bar,与本地已有对比,只写新 bar
+  - 最后一根 bar 可能未 close,标记 `is_closed=false`,下一轮拉到时更新
 
-## References(引用)
+---
 
-- `docs/IMPLEMENTATION_PLAN.md` Part 4.1 阶段 1 任务清单
-- `docs/IMPLEMENTATION_PLAN.md` Part 8 测试策略
+## Revisit Triggers
+
+| 触发条件 | 动作 |
+|---|---|
+| Phase 2 PILOT 完成 | 评估 TV MCP 数据可靠性、对齐度指标、实时延迟表现 |
+| Phase 7 前 | 评估是否需要更长历史数据做 Bias LLM prompt / context 训练 |
+| Phase 11 收尾 | **硬门槛**:签 ADR-002-R1,选定生产数据源(Databento 或 Tradovate)并完成迁移 |
+| Phase 12 上云前 | **硬门槛**:TV MCP 必须已退出生产数据源路径 |
+| TV MCP 在段 1 内长时间失效 | 立即评估切换到 polygon.io 免费 tier 作为临时 bridge,同步启动 ADR-002-R1 写作 |
+| TradingView ToS 发生重大变更 | 重新评估段 1 合规风险,必要时提前切换 |
+
+---
+
+## References
+
+- `docs/IMPLEMENTATION_PLAN.md` Part 4 Phase 1 / Phase 11 / Phase 12 任务清单(v1.1)
+- `docs/ADR/001-broker-adapter-choice.md`(v2,broker 侧同用 TV MCP)
+- `docs/ADR/004-tradingview-mcp-usage-boundary.md`(MCP 使用边界,Phase 12 硬门槛)
+- `docs/ADR/003-contract-rollover-strategy.md`(合约 rollover,与数据源独立)
 - `docs/phase0_delivery_report.md` Section 6 Phase 1 前置决策
-- tvdatafeed: https://github.com/StreamAlpha/tvdatafeed (非官方,风险提示)
-- Databento: https://databento.com/
-- Polygon.io Futures API: https://polygon.io/docs/futures
+
+---
+
+## Changelog
+
+- 2026-04-23 v1 — tvdatafeed/polygon 免费 tier(段 1)→ Databento 正式(段 2)
+- 2026-04-24 v2 — TradingView MCP(Phase 1-11)→ Databento/Tradovate 迁移(Phase 11 收尾前硬门槛)。v1 的 tvdatafeed 路径拒绝(ToS 违反 + 稳定性);引入实时数据源决策(v1 只谈历史)。v1 未保留归档文件 — ADR-002 v2 直接覆盖 v1 文件,v1 历史可通过 git history 查 commit `894cdf7` 之前的版本。
