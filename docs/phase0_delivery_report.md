@@ -1,8 +1,8 @@
 # Phase 0 Delivery Report
 
-**日期**:2026-04-23
+**日期**:2026-04-23(初始) / 2026-04-23(追加 Gemini smoke + 3 ADR)
 **执行人**:Agent (Claude Code, Opus 4.7 1M, session be418de4)
-**状态**:COMPLETED(两项 PENDING USER,均为预期内)
+**状态**:COMPLETED(一项 PENDING USER:gstack 手测;一项 PENDING - awaiting key:Anthropic smoke)
 
 ---
 
@@ -18,7 +18,8 @@
 - [x] `ruff check src/` 通过 — **All checks passed**
 - [x] Redis `PING` → `PONG`(apt `redis-server`,systemd active)
 - [x] SQLite 初始化(`data/trades.db`,含 `schema_version` 表,版本 `0.1.0`)
-- [ ] **SKIP** — Anthropic API smoke test(用户 decision:Phase 0 收尾时补,.env 填好真实 key 后运行 `python -m tools.smoke_test_llm`)
+- [ ] **PENDING - awaiting key** — Anthropic API smoke test(Key 预计 1-2 周后到位;到位后运行 `python -m tools.smoke_test_llm`)
+- [x] **Gemini API smoke test 通过** — `python -m tools.smoke_test_gemini` 返回 `ok` (`gemini-2.5-pro`,新版 `google-genai` SDK)
 - [x] 配置文件全部生成(`config/*.yaml` 9 个)
 - [x] 知识库完整整合(`knowledge/concepts/` 34 + `knowledge/sops/` 30 + `events.yaml`)
 - [x] Baseline 文档已在 `docs/`(`IMPLEMENTATION_PLAN.md` + `L2_TO_L3_METHODOLOGY.md`,两份均为 v1.0 原文)
@@ -87,10 +88,11 @@
 - `tests/fixtures/.gitkeep`
 - `tests/unit/test_sanity.py`(3 tests:version / config files / knowledge base counts)
 
-### 2.7 `tools/`(3)
+### 2.7 `tools/`(4)
 
 - `tools/__init__.py`
-- `tools/smoke_test_llm.py`(Anthropic API smoke test,Phase 0 SKIP 运行,Phase 0 收尾执行)
+- `tools/smoke_test_llm.py`(Anthropic API smoke test,PENDING - awaiting key)
+- `tools/smoke_test_gemini.py`(Gemini API smoke test,PASSED 2026-04-23,`gemini-2.5-pro` 新版 `google-genai` SDK)
 - `tools/.gitkeep`
 
 ### 2.8 `scripts/`(1)
@@ -105,14 +107,16 @@
 
 ## 3. 待用户完成的事项
 
-- [ ] 在 `.env` 中填入真实 API keys:
-  - `ANTHROPIC_API_KEY` = 你说有,Phase 0 收尾时填
-  - `GEMINI_API_KEY` = 你说有,Phase 0 收尾时填
-  - `ANTHROPIC_BACKUP_API_KEY` = 暂无,留空
-  - `FEISHU_BOT_WEBHOOK` = 需新建飞书机器人后填(PENDING)
-  - TV / Tradovate key:Phase 1 / Phase 13 才用,现在留空
+- [x] **GEMINI_API_KEY 已填,smoke test 通过** (完成于 2026-04-23)
+- [ ] `ANTHROPIC_API_KEY` 预计 1-2 周后到位,到位后:
+  - 填入 `.env`
+  - 跑 `python -m tools.smoke_test_llm` 验证连通
+  - 更新本报告 DoD 对应项
+- [ ] 跟进 Anthropic Key 获取进度(每周 check 一次)
+- [ ] `ANTHROPIC_BACKUP_API_KEY` — 暂无,留空(Provider fallback 链第一跳失效时会直接跳到 Gemini)
+- [ ] `FEISHU_BOT_WEBHOOK` — 需新建飞书机器人后填(PENDING)
+- [ ] TV / Tradovate key — Phase 1 / Phase 13 前各自补齐
 - [ ] 在 Claude Code 里执行 `/plan-eng-review` 确认 skill 可调用,反馈给我更新报告
-- [ ] 填完 `.env` 后,跑一次 `python -m tools.smoke_test_llm`,确认 Anthropic API 连通
 - [ ] Review 本报告并批准,确认进入 Phase 1
 
 ---
@@ -146,12 +150,19 @@
 - 本 Phase 0 无影响(我们没调 `/review`),Phase 2 PILOT 阶段第一次跑 `/review` 时注意选对
 - 如需恢复内置:删 `~/.claude/skills/review/` 即可
 
-### 5.4 `setup_local.sh` 在 venv 创建失败时会留 broken `.venv/`
+### 5.4 Gemini SDK 迁移 — `google-generativeai` → `google-genai`
+
+- 原 `pyproject.toml` 用 `google-generativeai>=0.8`,但该包已被 Google **官方标记为 deprecated**(import 即报 FutureWarning)
+- 更新为 `google-genai>=1.0`(`from google import genai` 新命名空间),smoke test 用新 SDK
+- 本变更**不影响** `IMPLEMENTATION_PLAN.md` 的 LLM Provider 双抽象架构(Provider 层仍是 Anthropic + Gemini),只是 Phase 0 依赖正规化
+- venv 内执行 `pip uninstall google-generativeai && pip install -e ".[dev]"` 切换完成
+
+### 5.5 `setup_local.sh` 在 venv 创建失败时会留 broken `.venv/`
 - 第一次跑 setup 在没装 `python3.12-venv` 时,残留空 `.venv/bin/`
 - 手动 `rm -rf .venv` 后重跑成功
 - **未修改 setup 脚本加自动清理逻辑** — 因为 prompt 要求"不生成没跑过的'看起来能跑'的代码";如后续频繁踩这个坑再加
 
-### 5.5 `tests/unit/test_sanity.py` 里的 knowledge base 计数硬断言
+### 5.6 `tests/unit/test_sanity.py` 里的 knowledge base 计数硬断言
 - 断言 `concepts == 34`、`sops == 30`
 - 如未来 knowledge 扩展(tier2 解锁)会让这些测试 fail,是预期行为 — 提醒我们同步 bump 数字
 - 替代方案(`>=`)放弃,因为这些 count 是 Phase 2 冲突裁决后的固定锚点
@@ -177,6 +188,18 @@
    - Phase 1 开始前要决是 "continuous futures adjusted" 还是 "front-month only"
 
 **Phase 1 启动建议**:解决上述 3 个问题后,再用类似 Phase 0 的 kickoff prompt 模式开启 Phase 1。
+
+### 2026-04-23 更新 — 3 个前置决策已落地为 ADR
+
+| 决策 | ADR | 要点 |
+|---|---|---|
+| Broker Adapter 选择 | `docs/ADR/001-broker-adapter-choice.md` | Phase 1-11 自建 **Paper Broker**;Phase 13 切 Tradovate;interface 一致,零迁移成本 |
+| 历史数据源 | `docs/ADR/002-historical-data-source.md` | 段 1(Phase 1-2 PILOT):tvdatafeed / polygon 免费;段 2(Phase 3+):Databento 正式,ADR-002-R1 届时签字 |
+| 合约 rollover 策略 | `docs/ADR/003-contract-rollover-strategy.md` | Phase 1-3 单合约;Phase 4+ 双源(HTF 连续 + LTF 当期);Phase 11+ 自动 rollover(到期 < 5 日 或 OI 转移双触发) |
+
+三份 ADR 均按 `docs/ADR/000-adr-template.md` 格式,含 Status / Context / Decision / Rationale / Alternatives / Consequences / Implementation Notes / **Revisit Trigger** / References。
+
+**注**:ADR-001 与 `IMPLEMENTATION_PLAN.md` 原 ADR-006 (TV Paper 先) 有冲突,本 ADR 取代之;baseline 的 bump 到 v1.1 + CHANGELOG 在 Phase 1 启动前批量做。
 
 ---
 
