@@ -122,11 +122,58 @@ class FVG(BaseModel):
 
 ## 10. Git 提交规范
 
+### 10.1 分支策略
+
 - 主分支: `main`
 - 功能开发: `feature/<name>` 分支,完成后 rebase 到 main
-- Commit message 格式: 短标题 + 必要时详细说明
 - 不允许 `--no-verify` 跳过 hooks(除用户明确授权)
+
+### 10.2 Commit Message Convention
+
+**格式**:`<scope>: <动词现在时> <主语>`
+
+**示例**:
+- `adapter(broker): implement TVPaperBrokerAdapter place_order flow`
+- `baseline: bump to v1.1 - ADR-001 revised + ADR-004 new`
+- `phase0: mark gstack /plan-eng-review as verified`
+- `test: cover FVG detector weekend-break edge cases`
+- `chore: update pre-commit hook versions`
+
+**Scope 固定枚举**(项目规范,不得随意新增):
+
+| Scope | 适用 |
+|---|---|
+| `baseline` | `docs/IMPLEMENTATION_PLAN.md` / `docs/L2_TO_L3_METHODOLOGY.md` / `docs/CHANGELOG.md` 的变更 |
+| `adr` | ADR 文件变更(新增 / 修订 / 归档) |
+| `phase0` … `phase15` | 对应 phase 的交付报告 / 里程碑变更 |
+| `adapter` | `src/ict_trader/adapters/` 下的代码(broker / llm / mcp / data_source 等,建议加 `(sub)` 限定例如 `adapter(broker)`) |
+| `core` | `src/ict_trader/core/` 下的代码 |
+| `data` | `src/ict_trader/data_pipeline/` 或 storage 相关 |
+| `pda` | `src/ict_trader/pda_engine/` 相关(Phase 2+) |
+| `test` | 纯测试改动(无业务代码变更时) |
+| `chore` | 审计物料、`.gitignore`、依赖更新等杂项 |
+| `docs` | `docs/` 下非 ADR 非 baseline 的文档 |
+| `config` | `config/*.yaml` 变更 |
+
+**可选 body**:
+
+- 多点列表说明 "做了什么 / 为什么"
+- 引用相关 ADR / Phase 报告 / Issue
+
+**禁止**:
+
+- 不写 scope(例:`fix typo`)
+- scope 乱造(例:`misc` / `update` / 品种名)
+- commit message 全英文但 body 全中文混搭(保持单一语言或"英文标题 + 中文 body"即可)
+
+### 10.3 Pre-commit Hooks
+
+本项目强制 `ruff` / `ruff-format` / `mypy` / trailing-whitespace / EOF / large-files / detect-private-key。Hook 自动 fix 的变动(如 trailing-whitespace)直接 re-stage + re-commit,commit message 不变。
 
 ---
 
-**END OF CODING STANDARDS v1.0**
+**END OF CODING STANDARDS**
+
+**版本历史**:
+- v1.0(2026-04-23):初始版本
+- v1.1(2026-04-24):§10 扩展为三子节,新增 Commit Message Convention(scope 枚举 + 格式规则)
