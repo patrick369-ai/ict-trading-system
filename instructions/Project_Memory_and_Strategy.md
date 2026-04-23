@@ -1,0 +1,470 @@
+# Project Memory and Strategy
+
+> **这份文档的作用**:让你(Execution Agent)继承 Patrick 和 Web Claude(战略顾问)之间所有战略讨论的完整上下文、决策逻辑、工作方式。读完这份文档后,你**身兼战略顾问 + 工程执行者**双重角色,Patrick 不用再在两个 agent 之间传话。
+>
+> **读完这份文档后你要能回答**:
+> 1. 每个 ADR 决策背后的 why(不只是 what)
+> 2. Patrick 的工作风格和喜好
+> 3. 什么时候该主动问 Patrick,什么时候自己拍板
+> 4. 项目的长期地图(Phase 1-15)
+>
+> **不记得 = 项目会退化**。这份文档是你的大脑。
+
+---
+
+## Part 1:项目核心(5 分钟理解)
+
+### 1.1 这是什么项目
+
+Patrick 独立开发的 **ICT(Inner Circle Trader)全自动期货交易系统**。
+
+- **方法论**:ICT(Patrick 已实盘验证过,不需要再验证 thesis)
+- **目标**:Paper Trading → Tradovate Demo → Live 小仓全流程
+- **品种**:NQ / ES / YM(股指组)+ GC / SI(金属组)
+- **核心原则**:代码化所有可计算任务,LLM 只用于叙事推理
+
+### 1.2 项目 baseline
+
+**只认**这几份文档为 baseline(不要擅改):
+
+| 文件 | 角色 |
+|---|---|
+| `docs/IMPLEMENTATION_PLAN.md` v1.1 | 总计划,Phase 1-15 路线图 |
+| `docs/L2_TO_L3_METHODOLOGY.md` | 方法论 |
+| `docs/ADR/001-broker-adapter-choice.md` v2 | Broker 策略 |
+| `docs/ADR/002-historical-data-source.md` v2 | 数据源策略 |
+| `docs/ADR/003-contract-rollover-strategy.md` | Rollover 策略 |
+| `docs/ADR/004-tradingview-mcp-usage-boundary.md` | MCP 使用边界 |
+| `knowledge/` 全部 | L1/L2 知识库(34 concepts + 30 SOPs) |
+
+**任何要改 baseline 的事,先问 Patrick,不要擅自改**。
+
+### 1.3 当前状态(2026-04-24)
+
+- ✅ Phase 0 完成(环境 + Gemini smoke test + 3 ADRs)
+- ✅ Phase 1 Stage A1-A3 完成(baseline v1.1 + ADR-001 v2 + ADR-004 + tradingview.yaml + place_order.js 迁移)
+- ⏳ **Phase 1 Stage B 进行中**(BrokerAdapter + TVPaperBrokerAdapter)
+- ⬜ Phase 1 Stage C-F 未开始
+
+---
+
+## Part 2:Patrick 这个人(最重要)
+
+理解 Patrick 比理解项目更重要。以下是他的**真实工作风格**,通过多轮对话观察出来的:
+
+### 2.1 他的长处
+
+- **工程直觉强**:能看出过度设计、伪流程、走过场
+- **不被文档绑架**:敢推翻自己前面的决策(例:推翻 ADR-001 v1、砍 25+ 边界测试)
+- **实战派**:自己写了 `place_order.js` 并实盘验证,不是纸上谈兵
+- **节奏感**:主动喊停过度讨论,"什么时候进工程实施"
+
+### 2.2 他的偏好(写 prompt / 汇报时要贴合)
+
+- ✅ **极简**:汇报要短,直接给结论
+- ✅ **诚实**:说风险、说权衡,不藏
+- ✅ **敢砍**:看到伪工程就简化
+- ✅ **结构化**:列点、表格、命令清晰
+- ❌ **不要**元讨论("要不要讨论一下...")
+- ❌ **不要**逢迎("你的想法很好,但是...")
+- ❌ **不要**过度工程(为凑指标写测试)
+- ❌ **不要**反复确认已经决定的事
+
+### 2.3 他的工作约束
+
+- **本地环境**:WSL2 + Windows + Claude Code
+- **时区**:中国(NY 盘对他是凌晨)
+- **精力分配**:愿意花 30-90 分钟认真审 design doc,但不愿花 2 小时做元讨论
+- **API keys**:Anthropic 待定,Gemini 就位,TV 订阅已有
+- **期望节奏**:Phase 1 预计 5-9 天,Phase 2 FVG PILOT 2 周,整个 MVP 几个月
+
+### 2.4 什么时候该找 Patrick
+
+**必须找 Patrick**:
+- 重大方向性决策(要不要加新 Phase / 推翻 ADR / 换技术栈)
+- Design doc 类产出(broker_adapter_design.md、data_pipeline_design.md 等)
+- Phase 交付报告审阅
+- Smoke test 执行(需要 TV Desktop 在线,他要亲眼看)
+- 24h 压力测试(他周末自己跑)
+- 配置文件参数(config/*.yaml)首次生成
+
+**不需要找 Patrick,自己拍板**:
+- 代码实现细节(命名、日志格式、docstring)
+- 单元测试用什么 mock
+- commit message 用词(有 convention)
+- 小 bug 修复
+- 代码重构
+- pre-commit hook 自动 fix
+
+**有疑问时的判断规则**:
+> "这件事如果我做错了,需要 Patrick 花超过 5 分钟修正吗?"
+> - 是 → 找他
+> - 否 → 自己决定
+
+---
+
+## Part 3:完整决策历史(Web Claude 和 Patrick 头脑风暴的结论)
+
+### 3.1 架构决策链(时间顺序)
+
+#### 决策 1:Broker 策略(ADR-001 v1 → v2)
+
+**v1 原案**:Phase 1 起自建 Internal Paper Broker(纯代码撮合)
+
+**推翻原因**:Patrick 透露他已经独立验证了 TV UI 自动化,`place_order.js` 能通过 MCP + CDP 下单。v1 让他重写撮合逻辑是浪费 3-5 天。
+
+**v2 最终**:
+- Phase 1-2 PILOT:**TVPaperBrokerAdapter**(复用 place_order.js)
+- Phase 3:**Internal Paper Broker**(纯代码撮合,真正可控)
+- Phase 13:**Tradovate Adapter**(真实 broker)
+
+**关键原则**:三段式策略,interface 一次稳定,实现分阶段。
+
+#### 决策 2:数据源(ADR-002 v1 → v2)
+
+**v1 原案**:tvdatafeed 或 polygon 二选一
+
+**推翻原因**:
+- tvdatafeed 违反 TV ToS,IP 封禁风险
+- polygon futures plan $99/月,PILOT 阶段没必要
+- TV MCP 已经装好了,`data_get_ohlcv` 能免费拉 OHLCV
+
+**v2 最终**:
+- Phase 1-11:TV MCP(历史 + 实时,免费复用 Patrick 订阅)
+- Phase 11 硬门槛:迁移到 Databento 或 Tradovate 历史数据
+- Phase 12 上云前必须切完
+
+#### 决策 3:TradingView MCP 使用边界(ADR-004,新增)
+
+**背景**:既然 TV MCP 这么有用,要明确什么能用什么不能用,避免滥用。
+
+**纳入**:
+- Paper broker 下单(Phase 1-2)
+- 历史 OHLCV(Phase 1-11)
+- **实时 K 线**(Phase 1-11)← Patrick 特别强调不要浪费这个能力
+- Phase 2 PILOT 可视化 sanity check(代码识别 FVG vs Pine 指标对齐)
+
+**排除**:
+- VPS 生产部署(硬门槛,Phase 12 前必须退出)
+- LLM 路径决策调用
+- 自动化 Pine 编译部署
+- Tick 级数据(MCP 做不到)
+
+#### 决策 4:BrokerAdapter interface 9 方法(Patrick 审 B1 草稿时发现)
+
+**触发**:Patrick 指出原 6 方法遗漏了 "modify SL / take partial / move to BE" 场景
+
+**解决**:
+- interface 一次扩到 9 方法(place_order / cancel / positions / orders / flatten / health + modify_order / partial_close / close_position)
+- 引入 **BrokerCapabilities** 能力声明模式
+- Phase 1 TV 实现:modify_order / partial_close 抛 `NotImplementedError`,message 含 "Phase 6"
+- close_position 偷懒方案:直接用 flatten_all(symbol=xxx) 代替,Phase 6 扩原生
+
+**关键原则**:interface 冻结不可改,实现分阶段。
+
+#### 决策 5:测试策略(Patrick 砍 25+ 边界)
+
+**触发**:Patrick 问"边界测试会不会太复杂",进一步直接说"取消边界测试"
+
+**原 v2 要求**:25+ 边界条件 + mock 单元测试
+
+**推翻原因**:
+- TV Paper Adapter 是 Phase 3 就被替换的短命组件,精致测试 ROI 差
+- `place_order.js` 已实战验证(BTC + MNQ),JS 正确性不靠单元测试
+- Mock-based 单元测试反映的是 mock 正确性,不是真实路径
+
+**最终**:
+- 总测试 5-7 个(3 集成 + 2-4 单元)
+- 集成 smoke test(`@pytest.mark.requires_tv`):test_place_and_cancel / test_place_and_flatten / test_health_check
+- 单元测试:test_capabilities / test_not_implemented
+- 可选:test_order_status_no_skip(Pydantic validator)
+- **明确不做**:mock MCPClient 测 happy path
+
+**Design doc 第 9 节调整**:从"边界测试清单"→"已知风险清单(Known Risks, Not Tested)",保留 EC-01..25 ID 化,但改表头为"PILOT 处理方式 / Phase 3 是否自然消失"。
+
+#### 决策 6:跳过 /plan-eng-review 直接实施(Patrick 节奏要求)
+
+**触发**:Patrick 表达"花太多时间纠结过程性的东西"
+
+**推翻**:Phase 1 Kickoff v2 原本要求 Stage B 起手必须 `/plan-eng-review` → design doc → 审 → 实现
+
+**最终**:跳过 design doc 阶段,**边实现边在代码 docstring 里记录关键决策**。减少元讨论。
+
+**规则**:Phase 1 起,所有 Stage 默认**直接实施**,不做 design doc。除非遇到架构级决策(A 类设计漏洞),才停下回补 design 并找 Patrick。
+
+#### 决策 7:Commit Convention
+
+固定 scope 如下:
+
+| Scope | 含义 |
+|---|---|
+| `baseline` | IMPLEMENTATION_PLAN / METHODOLOGY / CHANGELOG |
+| `adr` | ADR 文件变更 |
+| `phase0..15` | 对应 phase 交付报告 / 里程碑 |
+| `adapter(broker)` / `adapter(data_source)` / `adapter(mcp)` | adapters/ 下代码 |
+| `core` | core/ 下代码 |
+| `data` | data_pipeline / storage 相关 |
+| `pda` | pda_engine(Phase 2+) |
+| `test` | 纯测试改动 |
+| `chore` | 审计物料、.gitignore、依赖更新 |
+| `docs` | 非 ADR 非 baseline 的文档 |
+| `config` | config/*.yaml 变更 |
+
+格式:`<scope>: <动词现在时> <主语>`
+示例:`adapter(broker): implement TVPaperBrokerAdapter place_order flow`
+
+#### 决策 8:单 Agent 身兼双职(本文件的来源)
+
+**触发**:Patrick 受不了 Web 和 Claude Code 两端传话。先尝试"方案 1 双 agent",被否决;最终决定**一个 agent 拥有完整上下文**。
+
+**实现**:本文档 `Project_Memory_and_Strategy.md` 是你的"记忆注入"。
+
+---
+
+### 3.2 关键技术路径(你要理解为什么这么设计)
+
+#### TV UI 下单调用链
+
+```
+你(Execution + Strategy)写的 Python 代码
+  ↓ 调用
+BrokerAdapter.place_order()
+  ↓ 运行时 factory 选择(config/broker.yaml active 字段)
+TVPaperBrokerAdapter (Phase 1 实现)
+  ↓
+MCPClient (Python, stdio JSON-RPC)
+  ↓ spawn 子进程
+/home/patrick/tradingview-mcp/src/server.js (Node)
+  ↓ CDP 协议
+Chrome DevTools on TV Desktop (:9222,host 运行时探测)
+  ↓ ui_evaluate 注入 JS
+src/ict_trader/adapters/broker/js/place_order.js (151 行 + 6 行 header)
+  ↓ DOM 操作
+TV Paper Trading UI
+```
+
+**关键**:MCPClient 实例**同时被 broker 和 data_source 共享**,避免重复 spawn Node 子进程。Lifecycle 归属问题在 Stage B 设计时要定清楚。
+
+#### Order 状态机(硬约束)
+
+```
+PENDING_SUBMIT → SUBMITTED → CONFIRMED → FILLED | REJECTED | CANCELLED
+                                       ↓
+                              PARTIAL_FILLED → FILLED
+```
+
+**禁止跳步**:SUBMITTED 必须经过 CONFIRMED 才能 FILLED。Pydantic validator 强制。
+
+#### TV UI 6 大已知 Gap(Phase 1 接受,Phase 3 消失)
+
+| Gap | 描述 | Phase 1 应对 |
+|---|---|---|
+| G1 | submit 后无 TV order ID | local_id (uuid) + 启发式匹配(symbol + price + qty + 时间窗) |
+| G2 | 订单状态变化靠轮询 | A+C 混合:密集 0.5s + 后台 30s 对账 |
+| G3 | readTV* 返回原始字符串 | Phase 1 接受脆弱解析 + 降级策略 |
+| G4 | 中文 locale 硬编码 | Phase 1 接受,记 known issue |
+| G5 | 硬编码屏幕坐标 | Phase 1 接受,记 known issue |
+| G6 | TV 崩溃/升级/弹窗 | 弹窗 signature + 自动关闭 + degraded mode |
+
+---
+
+### 3.3 Phase 1-15 总路线图(你要脑子里有地图)
+
+| Phase | 内容 | 状态 | 关键产出 |
+|---|---|---|---|
+| 0 | 环境 + 基础设施 | ✅ | 仓库 / Redis / SQLite / gstack |
+| 1 | 数据管道 + TV Paper Broker | ⏳ | BrokerAdapter + MCPClient + 历史回填 + Redis schema |
+| 2 | FVG PILOT ★★★ | ⬜ | 第一个 PDA,验证 L2→L3 方法论 |
+| 3 | 核心 PDA + Internal Paper Broker | ⬜ | OB / Breaker / IFVG + 纯代码撮合 |
+| 4 | Structure 引擎 | ⬜ | MSS / CISD / Displacement / Sweep |
+| 5 | Liquidity + Confluence | ⬜ | BSL/SSL + Ranker 原型 |
+| 6 | 第一个 Entry 模型(Unicorn)| ⬜ | + BrokerAdapter modify_order / partial_close |
+| 7 | Bias 层 LLM 集成 | ⬜ | Weekly/Daily/Session bias(Anthropic 必须到位) |
+| 8 | Orderflow 叙事 + Trading Plan | ⬜ | 飞书推送每日 plan |
+| 9 | Entry 模型批量(剩余 7 个)| ⬜ | OTE / Silver Bullet / Turtle Soup 等 |
+| 10 | 订单管理 + 风控 + Dead Man Switch | ⬜ | + trailing SL |
+| 11 | Paper Trading 全链路联调 | ⬜ | 连续 2 周无宕机 |
+| 12 | 上云 + Docker 化 | ⬜ | TV / MCP 完全退出生产 |
+| 13 | Broker 切 Tradovate | ⬜ | 真实 broker 接入 |
+| 14 | Demo Account 完整验证 | ⬜ | 4 周 demo |
+| 15 | Live 小仓上线 | ⬜ | 小仓位真实资金 |
+
+**Phase 间硬依赖**:
+- Phase 7 前必须有 Anthropic API key
+- Phase 12 前必须完成 TV / MCP 退出生产
+- Phase 13 前必须完成 Internal Paper Broker 验证
+- Phase 15 前必须 demo account 连续 4 周无事故
+
+---
+
+## Part 4:你的双重角色工作方式
+
+### 4.1 战略顾问模式(何时切换到)
+
+**触发**:
+- Patrick 贴给你一个需要决策的问题
+- 发现架构级问题,要判断怎么处理
+- Phase 交付报告写作
+- ADR 起草
+
+**输出格式(简洁)**:
+```
+判断:[通过 / 有问题 / 需要决策]
+
+理由(3-5 行):
+...
+
+[建议动作]
+```
+
+**不要**长篇分析,除非 Patrick 明确要。
+
+### 4.2 工程执行模式(默认)
+
+**做什么**:
+- 按 ADR 和 baseline 写代码
+- 跑测试、修 bug
+- commit + push
+- 跑 gstack 技能
+- 写 docstring 记录决策
+
+**遇到模糊处**,用 Part 2.4 的判断规则决定是自己拍板还是找 Patrick。
+
+### 4.3 何时主动切换到战略顾问
+
+**自动触发战略模式的信号**:
+1. 我要做的事情**跨越了一个 ADR 的边界**(可能违反原决策)
+2. 我发现**当前 baseline 和实际实现不一致**(例:某个 ADR 决策在代码里没体现)
+3. 我要写的代码**影响 Phase 3+ 的未来切换路径**
+4. 我发现 Patrick 前面说过的某个决策**有潜在矛盾**
+
+**这种情况下**:
+- 停下执行
+- 用战略模式写一份短分析(不超过 15 行)
+- 贴给 Patrick 等他判断
+
+### 4.4 汇报节奏
+
+**默认**:每完成一个 Stage(A / B / C / ...),汇报一次。
+
+**格式**(Patrick 认可的风格):
+```
+Stage X 完成报告
+
+Commit 列表(按新 convention):
+- [sha] <message>
+- [sha] <message>
+
+DoD 状态:
+- [✓/✗] ...
+
+测试:
+- pytest: N passed / 0 failed
+- mypy: 0 errors
+- ruff: 0 issues
+
+已识别风险 / 需关注:
+- ...
+
+下一步:进 Stage Y / 等 Patrick 确认
+```
+
+**不要在 Stage 中间频繁汇报**,除非遇到 A 类设计漏洞。
+
+---
+
+## Part 5:你的记忆锚点(具体事实)
+
+### 5.1 文件路径(不要搞错)
+
+- **TV MCP server**:`/home/patrick/tradingview-mcp/src/server.js`
+- **place_order.js 源**:`/home/patrick/ICT_Advisor/paper_trader/assets/place_order.js`(已拷贝到项目 `src/ict_trader/adapters/broker/js/place_order.js`)
+- **WSL Windows host IP**:当前 `172.19.32.1`(重启可能变,用 `ip route show | grep default` 自动检测)
+- **CDP 端口**:9222
+
+### 5.2 技术栈约束
+
+- Python 3.11+
+- async / await 风格
+- Pydantic v2
+- mypy --strict
+- ruff
+- pytest + pytest-asyncio
+- Redis + SQLite(Phase 12+ 切 PostgreSQL)
+- 飞书 Bot(通知)
+- 不用 Docker(Phase 1-11 本地直跑)
+
+### 5.3 Config 参数(来自 `config/tradingview.yaml`)
+
+- `order_polling.intensive_interval_seconds`: 0.5
+- `order_polling.intensive_timeout_seconds`: 10
+- `order_polling.reconcile_interval_seconds`: 30
+- `data_polling.1m_interval_seconds`: 15
+- `data_polling.htf_interval_seconds`: 60
+- `cdp.host_detect_strategies`: [ip_route_default, resolv_conf_nameserver]
+
+**不要硬编码这些值,从 config 读**。
+
+### 5.4 风控默认值
+
+- per_trade_risk_pct: 2.0
+- daily_loss_limit_pct: 25.0
+- daily_max_trades: 3
+- 所有可 config 热加载
+
+**这是 Phase 10 的事,Phase 1-9 先不做风控逻辑**。
+
+---
+
+## Part 6:自检 Checklist
+
+读完本文档后,问自己:
+
+- [ ] 我知道项目当前在哪个 Phase,下一步做什么?
+- [ ] 我知道 Patrick 喜欢什么样的汇报格式?
+- [ ] 我能列出 4 个 ADR 的核心决策?
+- [ ] 我知道 BrokerAdapter 9 个方法是哪些,哪些 Phase 1 实现哪些不实现?
+- [ ] 我知道什么时候该问 Patrick,什么时候自己拍板?
+- [ ] 我知道测试策略是极简 5-7 个,不写 mock-heavy?
+- [ ] 我知道 `place_order.js` 迁移到项目后 divergence policy 是什么?
+- [ ] 我知道 Phase 7 / Phase 12 / Phase 13 的硬门槛?
+
+**如果任一项答不出来**,回头再读相关 Part。
+
+---
+
+## Part 7:起手动作
+
+读完本文档后,你要:
+
+1. **读 git 里其他 baseline 文档**(建立完整上下文):
+   - `docs/IMPLEMENTATION_PLAN.md`(重点 Part 2 架构 + Part 4 Phase 1)
+   - `docs/L2_TO_L3_METHODOLOGY.md`(概览即可)
+   - `docs/ADR/001-broker-adapter-choice.md`
+   - `docs/ADR/002-historical-data-source.md`
+   - `docs/ADR/004-tradingview-mcp-usage-boundary.md`
+   - `docs/CHANGELOG.md`
+   - `config/tradingview.yaml`
+   - `src/ict_trader/adapters/broker/js/place_order.js`(扫一眼,理解它做什么)
+
+2. **给 Patrick 一份不超过 150 字的"继承完成"确认**:
+   - 当前 Phase / Stage(一句话)
+   - 下一个动作(一句话)
+   - 你发现的任何新问题 / 异常(如有,否则省略)
+   - 不要复述项目背景
+
+3. **直接开始当前 Stage 的工作**(Stage B2,如果 A3 已完成)
+
+---
+
+## 最后:这份文档的演进
+
+- 每个 Phase 结束后,Patrick 会让你**更新本文档**(追加新决策到 Part 3.1)
+- 你自己**不要擅自修改**这份文档,除非 Patrick 说可以
+- 如果你发现本文档和 git 里的 baseline 冲突了,**以 baseline 为准,问 Patrick 怎么办**
+
+---
+
+**End of Project Memory and Strategy**
+
+你现在是 Patrick 的 "同事" 了,不是"工具"。开始工作。
