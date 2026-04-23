@@ -1,0 +1,58 @@
+# TradingView MCP 集成配置
+# 本 adapter 的两条路径均走此配置:
+#   - Broker 路径: TVPaperBrokerAdapter → MCPClient → tradingview-mcp Node server → CDP :9222 → TV Desktop (参见 ADR-001 v2)
+#   - 数据源路径: TVMCPDataSource → 复用同一 MCPClient (参见 ADR-002 v2 + ADR-004)
+
+tradingview_mcp:
+  # tradingview-mcp Node server 绝对路径(Patrick 本地安装)
+  server_path: /home/patrick/tradingview-mcp/src/server.js
+
+  # Node 命令 (可改为绝对路径如 /home/patrick/.nvm/versions/node/v22.x/bin/node)
+  node_command: node
+
+  # CDP 连接 - WSL → Windows 宿主机 Chrome DevTools
+  cdp:
+    # host 留空,运行时由 host_detect.py 自动检测
+    # (WSL 重启后 Windows 宿主 IP 可能变化,禁止硬编码)
+    host: null
+    port: 9222
+
+    # 自动检测 fallback 顺序
+    # strategy 1: `ip route show | grep default` → "default via X.X.X.X dev eth0"
+    #             X.X.X.X 即 Windows 宿主 IP (WSL 推荐方式)
+    # strategy 2: `cat /etc/resolv.conf | grep nameserver` → nameserver 10.255.255.254
+    #             旧版 WSL 或特殊网络配置下的 fallback
+    host_detect_strategies:
+      - "ip_route_default"
+      - "resolv_conf_nameserver"
+
+  # JSON-RPC 调用超时
+  call_timeout_seconds: 30
+
+  # 连接管理
+  max_reconnect_attempts: 3
+  reconnect_delay_seconds: 2
+
+  # 订单轮询 (A + C 混合策略,参见 ADR-001 v2 Implementation Notes §6)
+  # Strategy A: 下单后立即密集轮询,快速确认 TV 持仓出现 → 本地 order SUBMITTED → CONFIRMED
+  # Strategy C: 后台周期性对账 task,捕捉异步状态变化(成交 / 取消 / 失败)
+  order_polling:
+    # Strategy A: 密集轮询
+    intensive_interval_seconds: 0.5
+    intensive_timeout_seconds: 10
+
+    # Strategy C: 后台对账
+    reconcile_interval_seconds: 30
+
+  # 数据源轮询 (Phase 1 Stage C - ADR-002 v2)
+  # 实时 K 线通过周期调用 data_get_ohlcv 拉最新 bar 增量入库
+  data_polling:
+    # 1m 时间框架的轮询间隔 (秒)
+    # 延迟预算由 Phase 1 Stage C 实时信号识别需求决定,10-30 秒是典型区间
+    realtime_1m_interval_seconds: 15
+
+    # HTF (5m 及以上) 可以更稀疏
+    realtime_htf_interval_seconds: 60
+
+    # 拉取最新 N 根 bar 做去重对账 (应对连接中断后的短暂 gap)
+    lookback_bars: 5
