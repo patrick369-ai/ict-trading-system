@@ -629,18 +629,20 @@ Step 8: DoD 通过,进入下一个
 
 **任务清单**(v1.1 修订 — 详见 `docs/ADR/001-broker-adapter-choice.md` v2 + `docs/ADR/004-tradingview-mcp-usage-boundary.md`):
 
-- [ ] 设计 `MarketData` / `Candle` / `Timeframe` 核心数据结构(Pydantic)
-- [ ] `adapters/broker/base.py` — BrokerAdapter 抽象接口(Protocol + Pydantic models + 异常类型)
-- [ ] `adapters/mcp/client.py` — Python ↔ MCP JSON-RPC client(stdio spawn Node tradingview-mcp)
-- [ ] `adapters/mcp/host_detect.py` — CDP host IP 自动检测(WSL 重启后不 break)
-- [ ] `adapters/broker/tv_paper.py` — **TV UI Paper Broker Adapter**(via MCP + CDP + place_order.js)
-- [ ] `adapters/broker/js/place_order.js` 迁移 + 版本控制(项目内 copy,不与上游同步)
-- [ ] `adapters/broker/factory.py` — 根据 config 选择 adapter(预留 internal / tradovate 实现位)
-- [ ] `config/tradingview.yaml` — MCP server 路径、CDP host、轮询与超时参数
-- [ ] `data_pipeline/aggregator.py` — 多时间框架聚合(1m → 5m / 15m / 1H / 4H / 1D,含实时增量)
-- [ ] `data_pipeline/storage.py` — Parquet 持久化 + 实时增量
-- [ ] 历史数据回填工具(via TV MCP `data_get_ohlcv`,见 ADR-002 v2)
-- [ ] Redis 状态 schema 设计(`candle:NQ:1m:latest` 等)+ `redis_keys.py` 常量函数
+- [x] 设计 `MarketData` / `Candle` / `Timeframe` 核心数据结构(Pydantic)
+- [x] `adapters/broker/base.py` — BrokerAdapter 抽象接口(Protocol + Pydantic models + 异常类型)
+- [x] `adapters/mcp/client.py` — Python ↔ MCP JSON-RPC client(stdio spawn Node tradingview-mcp)
+- [x] `adapters/mcp/host_detect.py` — CDP host IP 自动检测(WSL 重启后不 break)
+- [x] `adapters/broker/tv_paper.py` — **TV UI Paper Broker Adapter**(via MCP + CDP + place_order.js)
+- [x] `adapters/broker/js/place_order.js` 迁移 + 版本控制(项目内 copy,不与上游同步)
+- [x] `adapters/broker/factory.py` — 根据 config 选择 adapter(预留 internal / tradovate 实现位)
+- [x] `config/tradingview.yaml` — MCP server 路径、CDP host、轮询与超时参数
+- [x] `data_pipeline/source/tv_mcp.py` — 历史 OHLCV(`get_historical_ohlcv`,Stage C-hist,500 bar MVP)
+- [x] `data_pipeline/storage/parquet.py` — Parquet 持久化(monthly sharding,幂等写入)
+- [ ] `data_pipeline/source/tv_mcp.py` — 实时 OHLCV(`subscribe_realtime` 轮询,Stage C-rt,进行中)
+- [ ] `data_pipeline/aggregator.py` — 多时间框架聚合(1m → 5m / 15m / 1H / 4H / 1D,含实时增量,Stage C-agg)
+- [ ] 历史数据回填工具(via TV MCP `data_get_ohlcv` + `chart_scroll_to_date` 分页,Stage D)
+- [ ] Redis 状态 schema 设计(`candle:NQ:1m:latest` 等)+ `redis_keys.py` 常量函数(Stage E)
 - [ ] 数据一致性校验(时间戳对齐、volume 非空等)
 
 **gstack 工作流**:

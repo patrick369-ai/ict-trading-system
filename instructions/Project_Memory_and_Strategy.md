@@ -43,8 +43,11 @@ Patrick 独立开发的 **ICT(Inner Circle Trader)全自动期货交易系统**�
 
 - ✅ Phase 0 完成(环境 + Gemini smoke test + 3 ADRs)
 - ✅ Phase 1 Stage A1-A3 完成(baseline v1.1 + ADR-001 v2 + ADR-004 + tradingview.yaml + place_order.js 迁移)
-- ⏳ **Phase 1 Stage B 进行中**(BrokerAdapter + TVPaperBrokerAdapter)
-- ⬜ Phase 1 Stage C-F 未开始
+- ✅ Phase 1 Stage B 完成(BrokerAdapter + MCPClient + TVPaperBrokerAdapter,B4 smoke 活线过,commit `5c81fe8`)
+- ✅ Baseline bump v1.1 → v1.2(Part 2.3.2 对齐 ADR-001 v2,commit `7e148ee`)
+- ✅ Phase 1 Stage C-hist 完成(DataSource Protocol + TVMCPDataSource + ParquetStore,MNQ1! 1m×100 活线过,commit `5244913`)
+- ⏳ **Phase 1 Stage C-rt 进行中**(subscribe_realtime 轮询 + 增量去重)
+- ⬜ Phase 1 Stage C-agg(多时间框架聚合)/ D(Parquet backfill CLI)/ E(Redis schema)/ F(24h 压测)未开始
 
 ---
 
@@ -218,6 +221,52 @@ Patrick 独立开发的 **ICT(Inner Circle Trader)全自动期货交易系统**�
 **触发**:Patrick 受不了 Web 和 Claude Code 两端传话。先尝试"方案 1 双 agent",被否决;最终决定**一个 agent 拥有完整上下文**。
 
 **实现**:本文档 `Project_Memory_and_Strategy.md` 是你的"记忆注入"。
+
+#### 决策 9:飞书双发通道(2026-04-24)
+
+**触发**:Patrick 要每个 Stage 完成报告同步到他手机飞书,不用每次来电脑看。
+
+**方案**:不走 `claude-to-im` bridge 的响应式流(那个是"Patrick 主动发消息 → 独立 Claude 会话响应"架构,不是当前会话延伸),而是**直接调飞书 Open API**。
+
+**实现**:
+- `scripts/notify_feishu.py`:复用 `~/.claude-to-im/config.env` 里已有的 `CTI_FEISHU_APP_ID` / `CTI_FEISHU_APP_SECRET`,无须新凭证
+- `--to` 参数按前缀自动路由:`oc_*` → chat_id / `ou_*` → open_id / `on_*` → union_id
+- 每次 Stage 完成:当前窗口汇报 + `python scripts/notify_feishu.py --to ou_feaaa9b321e6d2df8f9d82f80d52694d --text "..."`
+
+**关键事实**:
+- Patrick 的个人飞书 open_id:`ou_feaaa9b321e6d2df8f9d82f80d52694d`
+- Lark 对**多段文本**偶有 ~15s 慢响应,默认 timeout 已提到 30s
+- 短消息(一段)通常 <1s 返回
+
+#### 决策 10:ParquetStore schema 定稿(2026-04-24,C-hist)
+
+**触发**:Stage C-hist 要把 OHLCV 写 Parquet,需要 schema。
+
+**决策**:
+```
+ts_utc      Datetime[us, UTC]   bar 开盘时间,primary key
+open/high/low/close/volume  Float64
+source      Utf8                "tv_mcp" / "databento" / "tradovate"(Phase 11 迁移追溯用)
+is_closed   Boolean             C-rt 实时轮询时 last bar 可能未闭合
+```
+目录:`<root>/<symbol>/<timeframe>/YYYY-MM.parquet`(monthly sharding)
+
+**幂等规则**:`write_bars(candles)` 合并老文件 + dedupe on `ts_utc`,**keep=last**(新的覆盖旧的)。这是 C-rt 实时"last bar 更新"语义的基础 — 最后一根未闭合 bar 可以被反复覆盖到 is_closed=True。
+
+**不做的事**:不引入 Decimal 精度(Float64 对 futures 已足够),不做行级加密,不做跨月合并(backfill CLI 自己处理)。
+
+#### 决策 11:Stage C-hist 不做 5 日完整回填(2026-04-24)
+
+**触发**:Phase 1 kickoff Stage C DoD 要"拉 MNQ 最近 5 交易日 1m"。TV MCP `data_get_ohlcv` 硬限 **500 bars / call**(~8 小时 1m),不支持 start/end 参数。
+
+**决策**:Stage C-hist MVP 只实现"最近 N ≤ 500 bars",5 日完整回填延到 **Stage D**。
+
+**理由**:
+- 真正的 backfill 需要 `chart_scroll_to_date` + 分页循环 + rate limit,是个 CLI 工具而不是 adapter 方法
+- Stage D(Parquet 持久化 + 历史回填 CLI)本来就是这事的归属
+- Phase 2 FVG PILOT 初期 sanity check 不强依赖 5 日连续,几小时高分辨率 + 几个抽样日就够
+
+**DoD 移位**:原 Stage C DoD "能拉 MNQ 最近 5 交易日 1m 历史" 改归属 Stage D。Stage C 的"DataSource interface + TV MCP 实现"保持不变。
 
 ---
 
