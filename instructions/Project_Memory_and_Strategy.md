@@ -322,6 +322,33 @@ is_closed   Boolean             C-rt 实时轮询时 last bar 可能未闭合
 
 **作用域**:Phase 2 之后,Phase 3+ 的每个 PDA / Structure / Entry 模块都走 design doc 流程。Phase 1 仍按决策 6 跳(已完成,不倒流)。
 
+#### 决策 15:Phase 2 scope 扩到 FVG + IFVG 完整(2026-04-24,baseline v1.3)
+
+**触发**:Phase 2 kickoff 前战略顾问 review 提出"Phase 2 只做基础 FVG 还是完整状态机 + IFVG",Patrick 明确表态 **"FVG 在 Phase 2 完整实现,这种事情最好聚焦解决,pda sop 也都是聚焦解决不能分散"**。
+
+**决策**:
+- Phase 2 scope 从"基础 FVG 识别 + 简化状态机"**扩到** FVG + IFVG 完整(含完整状态机 + IFVG 子图)
+- Phase 3 原任务表里的 `Inversion FVG(ifvg.py)` **移除**(已并入 Phase 2)
+- Phase 3 DoD 从 "6 个核心 PDA" 改为 "5 个"(OB / Breaker / Propulsion / Unicorn / OTE)
+
+**原则**:**每个概念聚焦解决,一次做完**。PDA 内部逻辑(FVG → IFVG 状态转换)拆到两个 Phase 会导致:
+- Phase 2 验证"半个"方法论,不完整
+- Phase 3 回来补 IFVG 时,FVG 完整状态机已固化,动 IFVG 等于动 FVG,返工风险大
+- 单元测试矩阵拆两波,边界覆盖容易漏缝
+
+**作用域扩展**:这个原则适用于**所有概念内部关联强的子项**,不只 FVG/IFVG。比如:
+- MSS(Phase 4):5 步状态机一次做完,不分 "基础 + 进阶"
+- Dealing Range(Phase 4):premium / discount / equilibrium 区分一次做完
+- Structure 的 displacement / sweep / CISD 是**独立**模块,可以分开
+- **判断规则**:如果子项之间有**状态机依赖** / **互相触发** / **共用数据结构**,打包一次做;如果子项只是"同类并列",可以分开
+
+**工期影响**:Phase 2 原估 1-2 周,现在预计 2-3 周(IFVG + 完整状态机额外 ~1 周)。值,因为方法论 PILOT 本来就不该省。
+
+**baseline 落地**:
+- `docs/IMPLEMENTATION_PLAN.md` v1.3(Phase 2 任务表扩 IFVG,Phase 3 移除 IFVG,DoD 同步)
+- `docs/CHANGELOG.md` v1.3 entry
+- FVG + IFVG 的 design doc 一份写(不分两份),状态机一份画
+
 ---
 
 ### 3.2 关键技术路径(你要理解为什么这么设计)

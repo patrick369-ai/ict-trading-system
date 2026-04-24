@@ -5,6 +5,18 @@
 
 ---
 
+## [v1.3] - 2026-04-24
+
+### Changed
+- **Phase 2 scope 扩展到 FVG + IFVG 完整实现**。原 v1.0-v1.2 `docs/IMPLEMENTATION_PLAN.md` Part 4.3 把 Inversion FVG 归到 Phase 3;本版本移到 Phase 2,和 FVG 一起聚焦完整实现(含完整状态机)。Phase 3 任务表同步移除 "Inversion FVG" 项,DoD 从 6 个 PDA 改为 5 个。
+- **Phase 2 sanity check 数据窗口口径放宽**:从 "NQ 过去 1 个月 5m" 改为 "Stage C 能拉到的短窗口高分辨率 + 人眼审视",不足再回补 Stage D。对应 memory 决策 13 Phase 1 最小交付收口。
+- **Phase 2 任务表前置两个步骤**:(1) FVG + IFVG YAML 可翻译性诊断(kickoff 第一动作);(2) Pine indicator benchmark 选定(ADR-004 §Decision.4 对齐度参照物)。
+
+### Rationale
+Patrick 节奏偏好 "每个概念一次做完,不拆散" — PILOT 里 FVG / IFVG 分开会导致 Phase 2 验证 "半个" 方法论,Phase 3 再回来补 IFVG 会打断 FVG 的完整状态机 review。一次做完 scope 更清晰。
+
+---
+
 ## [Unreleased] - ADR-001 v2.1 - 2026-04-24
 
 ### Changed

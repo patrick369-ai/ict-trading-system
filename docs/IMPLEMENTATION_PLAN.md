@@ -1,9 +1,9 @@
-# ICT Trading System 实施计划书 v1.2
+# ICT Trading System 实施计划书 v1.3
 
 > **本文档作为项目 baseline,后续所有开发工作以此为准。**
 > **如有需求变更,先改本文档,再改代码。**
 
-**版本**:v1.2
+**版本**:v1.3
 **创建日期**:2026-04-23
 **最后更新**:2026-04-24
 **状态**:ACTIVE BASELINE
@@ -662,34 +662,38 @@ Step 8: DoD 通过,进入下一个
 
 #### 阶段 2: PILOT — FVG 检测器 ★★★ 关键节点
 
-**前置条件**:阶段 1 通过
-**特殊地位**:**这是整个项目的方法论验证阶段**。本阶段的目标不是"做完 FVG",是"证明 L2→L3 翻译方法论 work"。
+**前置条件**:阶段 1 按决策 13 最小交付收口
+**特殊地位**:**这是整个项目的方法论验证阶段**。目标不是"做完 FVG",是"证明 L2→L3 翻译方法论 work"。
+**v1.3 scope 调整**(决策 15):FVG + IFVG 一次做完,完整状态机。不拆散到 Phase 3。
 
 **任务清单**:
 
-- [ ] 阅读 `concepts/pda/fair_value_gap.yaml` 全文
-- [ ] 跑 `/plan-eng-review`,产出 `docs/design/fvg_detector.md`:
-  - FVG 的代码表达(数据结构)
+- [ ] **可翻译性诊断**(kickoff 第一动作,决策 14):读 `concepts/pda/fair_value_gap.yaml` + `concepts/pda/inversion_fvg.yaml` + 交叉 `knowledge/GLOSSARY.md` / `conflicts.md`,产出诊断清单(术语缺失 / 参数未锁 / 状态转换歧义等),Patrick 定调后才进 design doc
+- [ ] Pine indicator benchmark 选定:扫 TV 社区 3 个热门 FVG 指标,Patrick 选一个作 ADR-004 §Decision.4 的对齐参照物
+- [ ] 跑 `/plan-eng-review`,产出 `docs/design/fvg_detector.md`(**包含 IFVG**):
+  - FVG + IFVG 代码表达(数据结构 + 两者关系)
   - 检测算法伪代码(逐根 K 线 or 窗口扫描?)
-  - 状态机(active → tested → mitigated → inverted)
+  - 完整状态机(active → tested → mitigated → inverted;inverted 后进入 IFVG 状态子图)
   - 边界条件清单:
     - 三根 K 线中间那根是 doji?
     - FVG 在周末断裂处?
     - 实时增量更新 vs 批量扫描?
     - 不同时间框架的 FVG 如何区分?
     - Micro vs Standard 合约的 tick size 差异?
-  - 单元测试矩阵(至少 20 个 case)
+    - FVG → IFVG 的触发判定(什么算 "inverted")?
+  - 单元测试矩阵(至少 20 case,覆盖 FVG + IFVG)
 - [ ] 实现 `pda_engine/base.py`(PDA 基类,定义通用 interface)
 - [ ] 实现 `pda_engine/fvg.py`(FVG Detector + 状态机)
-- [ ] 实现 `pda_engine/fvg_state_machine.py`
-- [ ] 单元测试(`tests/unit/pda/test_fvg.py`)覆盖所有边界
-- [ ] 实现 `tools/visualize_pda.py`:读取历史数据 + 跑 detector + Plotly 图叠加标注
-- [ ] **Sanity Check**:在 NQ 过去 1 个月 5m 数据上跑 FVG detector,你亲自逐个看标注,核查:
-  - 漏识别率
-  - 误识别率
-  - 状态转换的时机是否符合 ICT 逻辑
+- [ ] 实现 `pda_engine/ifvg.py`(IFVG Detector + 状态机;可能和 fvg.py 共享基础设施)
+- [ ] 实现 `pda_engine/fvg_state_machine.py`(FVG + IFVG 统一状态机,或分两份按 design doc 裁决)
+- [ ] 单元测试(`tests/unit/pda/test_fvg.py` + `test_ifvg.py`)覆盖所有边界
+- [ ] 实现 `tools/visualize_pda.py`:读取历史数据 + 跑 detector + Plotly 图叠加 FVG + IFVG 标注
+- [ ] **Sanity Check**:在 NQ 短窗口高分辨率数据上跑(v1.3 调整:不硬性要 1 个月 5m,先用 Stage C 能拉到的量 + 人眼审视。若不够再回补 Stage D),核查:
+  - 漏识别率 / 误识别率
+  - 状态转换时机符合 ICT 逻辑
+  - IFVG 触发条件符合 `inversion_fvg.yaml` 定义
 - [ ] 跑 `/review`,修复 critical issues
-- [ ] 如有偏差:回改 YAML 或改代码,**迭代直到你满意**
+- [ ] 如有偏差:回改 YAML 或改代码,**迭代直到满意**
 
 **gstack 工作流**:
 - `/plan-eng-review` 在实现前
@@ -726,12 +730,13 @@ Step 8: DoD 通过,进入下一个
   - 需补写 ADR-005 记录撮合算法决策
 - [ ] Order Block(`order_block.yaml` → `order_block.py`)
 - [ ] Breaker Block(`breaker_block.yaml` → `breaker.py`)
-- [ ] Inversion FVG(`inversion_fvg.yaml` → `ifvg.py`)
 - [ ] Propulsion Block(`propulsion_block.yaml` → `propulsion_block.py`)
   - 注意:mean_threshold = 0.5(YAML 已锁定)
 - [ ] Unicorn Model(`unicorn_model.yaml` → `unicorn.py`)
   - 复合概念,依赖 Breaker + FVG
 - [ ] OTE Zone(`ote_zone.yaml` → `ote_zone.py`)
+
+> **v1.3 调整**:Inversion FVG(`inversion_fvg.yaml` → `ifvg.py`)**已移至 Phase 2**,和 FVG 一起聚焦完整实现(Patrick 节奏偏好:每个概念一次做完,不拆散)。见 memory 决策 15 / CHANGELOG v1.3。
 
 **每个 PDA 必须**:
 - `/plan-eng-review` → design doc
@@ -741,7 +746,7 @@ Step 8: DoD 通过,进入下一个
 - 性能 < 10ms 单次检测
 
 **DoD**:
-- 6 个核心 PDA 全部实现
+- 5 个核心 PDA 全部实现(OB / Breaker / Propulsion / Unicorn / OTE;IFVG 在 Phase 2 已完成)
 - 所有 sanity check 一致率 ≥ 85%
 - `/review` 全部通过
 - 整体性能:6 个 PDA 并行检测 < 50ms
@@ -1432,6 +1437,7 @@ ict-trader pause
 - v1.0(2026-04-23):初始版本
 - v1.1(2026-04-24):ADR-001 升级到 v2(TV UI Paper → Internal Paper → Tradovate 三段式),新增 ADR-004(TradingView MCP 使用边界)。Part 4 Phase 1/3 任务表相应调整,Part 5 ADR-006 标记为 SUPERSEDED。
 - v1.2(2026-04-24):Part 2.3.2 Broker Abstraction code block 改为精简说明 + 指向 ADR-001 v2 / `adapters/broker/base.py` 权威源,对齐 9 方法 contract + `BrokerCapabilities` + 状态机。原 6 方法 code block(含 `connect` / `get_market_data`)移除,市场数据脱钩到 `DataSource`(ADR-002 v2)。遵循 Part 5 ADR-006 的 supersede 处理 pattern,避免 baseline 与实现双份维护。
+- v1.3(2026-04-24):Phase 2 scope 扩展到 **FVG + IFVG 完整实现**(原 v1.0-v1.2 把 IFVG 归到 Phase 3),Phase 3 任务表移除 "Inversion FVG" 项并把 DoD 从 6 个 PDA 改为 5 个。触发自 Patrick 节奏偏好 "每个概念聚焦解决,不拆散"。Phase 2 任务表同步增加:可翻译性诊断前置步骤、Pine benchmark 指标选定流程、IFVG detector 实现 + 测试 + 可视化。Sanity check 数据窗口口径从 "NQ 过去 1 个月 5m" 放宽为 "Stage C 能拉到的短窗口高分辨率 + 人眼审视,不足再回补 Stage D"。配套 memory 决策 13-15 + CHANGELOG v1.3。
 
 ---
 
