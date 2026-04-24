@@ -682,12 +682,14 @@ Step 8: DoD 通过,进入下一个
     - Micro vs Standard 合约的 tick size 差异?
     - FVG → IFVG 的触发判定(什么算 "inverted")?
   - 单元测试矩阵(至少 20 case,覆盖 FVG + IFVG)
-- [ ] 实现 `pda_engine/base.py`(PDA 基类,定义通用 interface)
-- [ ] 实现 `pda_engine/fvg.py`(FVG Detector + 状态机)
-- [ ] 实现 `pda_engine/ifvg.py`(IFVG Detector + 状态机;可能和 fvg.py 共享基础设施)
-- [ ] 实现 `pda_engine/fvg_state_machine.py`(FVG + IFVG 统一状态机,或分两份按 design doc 裁决)
-- [ ] 单元测试(`tests/unit/pda/test_fvg.py` + `test_ifvg.py`)覆盖所有边界
-- [ ] 实现 `tools/visualize_pda.py`:读取历史数据 + 跑 detector + Plotly 图叠加 FVG + IFVG 标注
+- [x] 实现 `pda_engine/base.py`(PDA 基类,定义通用 interface)(commit `38cfce6`)
+- [x] 实现 `pda_engine/fvg.py`(FVG Detector + 状态机)(commit `38cfce6`)
+- [x] 实现 `pda_engine/ifvg.py`(IFVG Detector + 状态机;可能和 fvg.py 共享基础设施)(commit `38cfce6`)
+- [x] 实现 `pda_engine/fvg_state_machine.py`(FVG + IFVG 统一状态机) — 合并进 `pda_engine/models.py` 的 `_FVG_TRANSITIONS` / `_IFVG_TRANSITIONS` 表 + `check_transition` static。见 decision 16 (合并工程洁癖)
+- [x] 单元测试(`tests/unit/pda/test_fvg.py` + `test_ifvg.py`)30 case 覆盖(commit `38cfce6`)
+- [x] 实现 `tools/visualize_pda.py`:读取历史数据 + 跑 detector + Plotly 图叠加 FVG + IFVG 标注 + FVG size distribution(Observer O-1.4 软门槛)(commit `de0b69c`)
+- [x] 实现 `tools/fvg_l4_demo.py`:L4 最小闭环(FVG → pseudo entry/SL/TP)(design doc v3 §12.3)(commit `de0b69c`)
+- [x] 实现 `tools/pine_benchmark_compare.py`:自动对齐度检查 vs twingall 指标(ADR-004 §Decision.4 硬闸 ≥ 70%)(commit `de0b69c`)
 - [ ] **Sanity Check**:在 NQ 短窗口高分辨率数据上跑(v1.3 调整:不硬性要 1 个月 5m,先用 Stage C 能拉到的量 + 人眼审视。若不够再回补 Stage D),核查:
   - 漏识别率 / 误识别率
   - 状态转换时机符合 ICT 逻辑

@@ -558,3 +558,62 @@
 - **Phase 3 规模策略**：全量 60 个 SOP YAML，还是先做 Tier 1 核心 25 个
 
 **确认后再进入 Phase 2 开始填充 YAML。**
+
+---
+
+## 冲突 #029：FVG close-through 语义(A 类,2026-04-25)
+
+**来源 / 时间**:Patrick 2026-04-24 Q4 澄清 + 2026-04-25 live smoke 发现。
+
+**冲突内容**:
+- `concepts/pda/fair_value_gap.yaml` state_transitions 写 "实体收盘反向穿越整个 FVG (body close through)" — 对"穿越" 的几何定义不明确
+- `concepts/pda/inversion_fvg.yaml` formation_sequence step 3 critical:"candle body close 反向穿过 FVG 边界" 也不精确
+- 两种可能解释:
+  - (A) **严格 body fully past**:bar 的 `max(open, close) < FVG.bottom`(bullish 场景),整个实体在 FVG 下方
+  - (B) **close 突破 reverse edge**:`bar.close < FVG.bottom`,只要收盘在 FVG 下方,实体可以跨越 gap
+  - (C) **close 突破 + displacement AND**:close 穿 + inverting bar 本身是 displacement(`range >= 1.5 × ATR14`)
+
+**Patrick Q4 权威澄清(2026-04-24)**:"**实体填补并 displacement(close 突破)这是填补和 inverted 等同**"
+
+**Phase 2 实现初版(2026-04-25 commit `38cfce6`)**:采纳 (B),简单 close 突破。符合 Patrick Q4 字面。
+
+**live smoke 发现(2026-04-25)**:
+- MNQ1! 1m × 300 bars → 81% FVG 反转率
+- MNQ1! 5m × 300 bars → 83% FVG 反转率
+- TF 无差 → 规则偏松,不是 TF 噪声问题
+
+**建议决策方向**:采纳 **(C) close 突破 + displacement AND**,更贴合 Patrick Q4 "**并** displacement" 的 AND 语义。实施:`fvg.py::_body_closes_through` 加条件 `inverting_bar.range >= 1.5 × ATR14`。
+
+**修复代码改动**:~10 行。Phase 2 PILOT 继续,视 Pine benchmark 对齐度决定最终口径:
+- 对齐 ≥ 70% → 采纳 (C),更新 design doc v4 + 本 conflict 的"建议决策"作为 locked 项
+- 对齐 < 70% → revisit,可能需要再加 "2 consecutive closes past" 或回到 (A) "body fully past"
+
+**Lock 状态**:未 lock(待 Patrick 次日拍板 + Pine benchmark 验证后 lock)
+
+**相关文档**:
+- `docs/design/fvg_detector.md` v3 §3.4
+- `ict-trading-system/HANDOFF.md` "Phase 2 calibration finding" 节
+- `instructions/Project_Memory_and_Strategy.md` 决策 18
+
+---
+
+## 冲突 #030:FVG formation 的 displacement 地位(B 类,已由 Patrick 2026-04-24 override,2026-04-25 补记)
+
+**来源 / 时间**:发现于 2026-04-24 Phase 2 kickoff;Patrick Q1 明确裁决。
+
+**冲突内容**:
+- `concepts/pda/fair_value_gap.yaml` `formation_conditions.required` 列 "必须由真正的 displacement (位移) 产生,不是缓慢爬行"
+- Patrick 2026-04-24 Q1:"FVG 本质 = 三K 形成的空缺。Displacement 是 FVG 的高质量现象表达,**不是 formation 前提**"
+
+**Patrick 权威裁决**:displacement 是 quality modifier,**不是** formation 必要条件。三 K 几何成立 → FVG 成立。
+
+**Phase 2 落地**:
+- `docs/design/fvg_detector.md` v3 §1 明文 override:displacement 从 required 移到 quality flag(`has_displacement: bool | None`)
+- `pda_engine/fvg.py` 实现按 override 写,emit 所有几何 FVG,displacement 只记 flag 不拒
+- YAML 本身**待 Phase 2 PILOT 通过后回修**(`fair_value_gap.yaml` 把 displacement 从 required 移走;见 design doc v3 §10 TODO)
+
+**Lock 状态**:**locked**(Patrick 2026-04-24 Q1 权威澄清)
+
+**相关文档**:
+- `docs/design/fvg_detector.md` v3 §1.1 / §1.2
+- `instructions/Project_Memory_and_Strategy.md` 决策 14 / 15

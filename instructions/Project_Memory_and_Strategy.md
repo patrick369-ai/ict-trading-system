@@ -403,6 +403,52 @@ is_closed   Boolean             C-rt 实时轮询时 last bar 可能未闭合
 - Prompt: 读 `/mnt/c/Users/Patrick/Desktop/ICT_Observe/Observe.log` 最新批次 → 在未 comment 批次追加 `【实施者批注】` → 发飞书 brief
 - Durable: true(跨 session 存活)
 
+#### 决策 18:FVG close-through 语义 override + Phase 2 PILOT 首个校准发现(2026-04-25)
+
+**触发**:Patrick Q4 2026-04-24 说 "实体填补并 displacement(close 突破)这是填补和 inverted 等同"。我在 fvg_detector.md v3 §3.4 实现时按 "bar.close 穿过 reverse edge(bullish: `close < bottom`)" 写。
+
+**第一批 live smoke 发现**:`tools/fvg_l4_demo.py --live-only` 跑 MNQ1!:
+- 1m × 300 bars → 37 FVG / 30 IFVG / **81% 反转率**
+- 5m × 300 bars → 58 FVG / 48 IFVG / **83% 反转率**
+
+**诊断**:TF 不是主因(1m 和 5m 同等异常)。**close-through 规则过宽** — 单根 bar 突破就触发,没要求该 bar 本身有 displacement。符合 Patrick Q4 字面但违反其"实体填补 **并** displacement"的 AND 语义。
+
+**建议修复(待 Patrick 次日拍板)**:
+- 在 `pda_engine/fvg.py::_body_closes_through` 加 AND 条件:inverting bar 的 `(high-low) >= 1.5 × ATR14`
+- 或等效:inverting bar 的 `has_displacement` flag 为 True
+- 代码改动 ~10 行,重跑单测不破,live smoke 应见反转率落到 20-30%(Pine benchmark 对比确认)
+
+**为什么记决策**:
+- 这是 Phase 2 PILOT **第一个真实校准发现**,不是纸面风险
+- 方法论 PILOT 的意义就在这里:用真实数据 expose 定义边界,及早修
+- 后续 PDA(OB / Breaker / Propulsion)如果用到类似"穿过"判据,应该继承同样的 displacement AND close 语义模板
+- Patrick 次日决策后,需要:(1) 代码 patch (2) 更新 `docs/design/fvg_detector.md` v4 §3.4 (3) 加一条到 `knowledge/conflicts.md` 记方法论澄清
+
+**相关文件**:
+- live finding: `ict-trading-system/HANDOFF.md` "⚠ Phase 2 calibration finding" 节
+- 代码位置: `src/ict_trader/pda_engine/fvg.py::_body_closes_through` / `ifvg.py::_body_closes_against`
+- 影响 design doc 的章节: v3 §3.2 (mitigated→inverted)、§3.4 (body close through)
+
+#### 决策 19:跨项目容灾机制(2026-04-25)
+
+**触发**:Patrick 要求 "mem / session / handoff 合理运作 + 断电机器坏死都能原地拉起 + 目录下所有项目统一"。
+
+**落地**:
+- `/home/patrick/InnerCircleTrader/HANDOFF/` 跨项目索引 + 脚本
+- `HANDOFF.md` per-project(ict-trading-system、ict_system_knowledge、docs 各一份)
+- `snapshot.sh <project>` — dump git + HANDOFF.md 到 `HANDOFF/<project>/snapshot_<ts>.md`
+- `nightly_backup.sh` — 三个项目 + `~/.claude-to-im` → `/mnt/c/Users/Patrick/Desktop/ICT_Backup/` tarball,retain 最近 10
+- OS crontab:`17 3 * * * nightly_backup.sh`(不依赖 Claude session,不会忘)
+- Claude session cron 22c59b18:每小时 :07 observer check + brief(session-local,重启时按 HANDOFF.md 重建)
+
+**恢复级别**:
+- L1 Claude session 挂:重读 CLAUDE.md → SOUL → Memory → HANDOFF.md,`git status` 接续
+- L2 WSL 重启:同 L1,WSL 文件系统存活
+- L3 主机宕机:Windows NTFS `ICT_Backup/` 里最近 10 份 tarball 可还原
+- L4 硬盘死:Patrick 责任(远程 git / 外置盘;项目范围外)
+
+**作用域**:这个模式适用所有 `~/InnerCircleTrader/` 下的项目。新项目加入时走 `snapshot.sh --init` 流程生成模板 HANDOFF.md(工具待建)。
+
 ---
 
 ### 3.2 关键技术路径(你要理解为什么这么设计)

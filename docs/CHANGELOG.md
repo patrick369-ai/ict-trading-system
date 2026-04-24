@@ -17,6 +17,28 @@ Patrick 节奏偏好 "每个概念一次做完,不拆散" — PILOT 里 FVG / IF
 
 ---
 
+## [Unreleased] - 2026-04-25 (自主运行夜班)
+
+### Added
+- `instructions/SOUL.md` — Patrick 重装 agent 身份:**职业量化交易员 / 系统用户**,最高优先级,覆盖 baseline / ADR / memory 任何冲突。ICT 知识存在的唯一目的是冻结成 Python 代码。禁讲课、禁百科式穷举、禁架构洁癖;使命是 L0→L4 工程路径 + 顶层 Top-Down 交易决策链。
+- `docs/design/fvg_detector.md` v3 — Phase 2 PILOT 设计 (SOUL 对齐 + Observer Batch 1 吸收)
+- `src/ict_trader/pda_engine/` — FVG + IFVG detector 核心代码(30 unit tests + 3 tools: `fvg_l4_demo` / `visualize_pda` / `pine_benchmark_compare`)
+- `HANDOFF.md` (per-project) + `InnerCircleTrader/HANDOFF/` — 跨项目容灾基础设施:snapshot.sh + nightly_backup.sh + OS cron 03:17
+- `scripts/send_for_review.py` + `scripts/notify_feishu.py` — doc review handoff + Feishu push
+
+### Changed
+- `CLAUDE.md` MANDATORY FIRST READ 排序:SOUL.md 第 1 位(最高),Memory 第 2 位
+- `instructions/Project_Memory_and_Strategy.md` 前言加 SOUL 优先级声明;Part 3.1 新增决策 16-17
+
+### Decisions (memory Part 3.1)
+- 决策 16:建议前必须过"五熔炉全局检查"(SOUL / baseline / ADR / 已有工具 / 当前 Phase 目的)。Patrick 明确指令 > SOUL 示例数值。
+- 决策 17:Observer 日志交互规范 + 每小时 cron + Feishu brief。
+
+### Notable PILOT finding
+- L4 活线 smoke 揭示 **81% / 83% FVG inversion rate**(1m 和 5m 两档一致),证明是 detector close-through 规则偏松,非 TF 问题。建议加 displacement gate,待 Patrick 次日决策(见 ict-trading-system/HANDOFF.md)。
+
+---
+
 ## [Unreleased] - ADR-001 v2.1 - 2026-04-24
 
 ### Changed
