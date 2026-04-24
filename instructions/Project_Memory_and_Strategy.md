@@ -322,6 +322,12 @@ is_closed   Boolean             C-rt 实时轮询时 last bar 可能未闭合
 
 **作用域**:Phase 2 之后,Phase 3+ 的每个 PDA / Structure / Entry 模块都走 design doc 流程。Phase 1 仍按决策 6 跳(已完成,不倒流)。
 
+**Doc review 交付流程**(2026-04-24 补充):
+- 每份需要 Patrick 审的 doc,**除了 commit 到 repo,必须复制到他 Windows 桌面的 `C:\Users\Patrick\Desktop\ICT_Reviews\` 文件夹**(WSL 内路径 `/mnt/c/Users/Patrick/Desktop/ICT_Reviews/`),方便他在 Windows 侧直接打开审阅
+- 自动化:`python scripts/send_for_review.py docs/design/<doc>.md --notify` 一键复制 + 飞书通知
+- Patrick 审完,在当前 session 回 comments,我根据 comments 修文档 → 再推一次到同路径(覆盖)→ 直到 "审过"
+- Phase 3+ 所有 design doc / ADR revision / baseline 大改,都走这个流程
+
 #### 决策 15:Phase 2 scope 扩到 FVG + IFVG 完整(2026-04-24,baseline v1.3)
 
 **触发**:Phase 2 kickoff 前战略顾问 review 提出"Phase 2 只做基础 FVG 还是完整状态机 + IFVG",Patrick 明确表态 **"FVG 在 Phase 2 完整实现,这种事情最好聚焦解决,pda sop 也都是聚焦解决不能分散"**。
