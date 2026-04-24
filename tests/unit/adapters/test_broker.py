@@ -12,6 +12,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+
 from ict_trader.adapters.broker import (
     BrokerCapabilityError,
     IllegalStatusTransitionError,

@@ -20,6 +20,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+
 from ict_trader.adapters.broker import (
     Order,
     OrderSide,
