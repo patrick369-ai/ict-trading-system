@@ -1,9 +1,9 @@
-# ICT Trading System 实施计划书 v1.1
+# ICT Trading System 实施计划书 v1.2
 
 > **本文档作为项目 baseline,后续所有开发工作以此为准。**
 > **如有需求变更,先改本文档,再改代码。**
 
-**版本**:v1.1
+**版本**:v1.2
 **创建日期**:2026-04-23
 **最后更新**:2026-04-24
 **状态**:ACTIVE BASELINE
@@ -251,32 +251,26 @@ caching:
 
 #### 2.3.2 Broker Abstraction
 
-```python
-class BrokerAdapter(Protocol):
-    async def connect(self) -> None: ...
-    async def get_market_data(self, symbol: str) -> MarketDataStream: ...
-    async def place_order(self, order: Order) -> OrderResponse: ...
-    async def cancel_order(self, order_id: str) -> None: ...
-    async def get_positions(self) -> list[Position]: ...
-    async def flatten_all(self) -> None: ...
+**BrokerAdapter** 定义 **9 方法契约**(place_order / cancel_order / get_positions
+/ get_orders / flatten_all / health_check + modify_order / partial_close /
+close_position)+ `BrokerCapabilities` 能力声明。Phase 1-2 PILOT 由 **TVPaperBrokerAdapter** 实现,
+Phase 3 切 **InternalPaperBroker**,Phase 13 切 **TradovateBrokerAdapter**;
+interface 一次冻结,实现分阶段。
 
-class TradingViewPaperTraderAdapter(BrokerAdapter): ...
-class TradovateAdapter(BrokerAdapter): ...
-```
+> 市场数据(OHLCV)已**脱钩**,走独立的 `DataSource` 抽象(见 ADR-002 v2),
+> 不再挂在 BrokerAdapter 上。
+
+**权威源**:
+- `docs/ADR/001-broker-adapter-choice.md`(决策理由 + 三段式策略)
+- `src/ict_trader/adapters/broker/base.py`(Protocol 签名、异常层次)
+- `src/ict_trader/adapters/broker/models.py`(Order / OrderStatus 状态机 / BrokerCapabilities)
 
 **Config 切换**(`config/broker.yaml`):
 ```yaml
 broker:
-  active: tradingview_paper  # 一期
-  # active: tradovate  # 二期
-
-  tradingview_paper:
-    api_endpoint: ...
-    account_id: ...
-
-  tradovate:
-    api_key: !env TRADOVATE_API_KEY
-    environment: demo  # / live
+  active: tv_paper         # Phase 1-2
+  # active: internal       # Phase 3+
+  # active: tradovate      # Phase 13+
 ```
 
 #### 2.3.3 Notification Abstraction
@@ -1435,6 +1429,7 @@ ict-trader pause
 **版本历史**:
 - v1.0(2026-04-23):初始版本
 - v1.1(2026-04-24):ADR-001 升级到 v2(TV UI Paper → Internal Paper → Tradovate 三段式),新增 ADR-004(TradingView MCP 使用边界)。Part 4 Phase 1/3 任务表相应调整,Part 5 ADR-006 标记为 SUPERSEDED。
+- v1.2(2026-04-24):Part 2.3.2 Broker Abstraction code block 改为精简说明 + 指向 ADR-001 v2 / `adapters/broker/base.py` 权威源,对齐 9 方法 contract + `BrokerCapabilities` + 状态机。原 6 方法 code block(含 `connect` / `get_market_data`)移除,市场数据脱钩到 `DataSource`(ADR-002 v2)。遵循 Part 5 ADR-006 的 supersede 处理 pattern,避免 baseline 与实现双份维护。
 
 ---
 

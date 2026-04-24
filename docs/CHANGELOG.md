@@ -5,6 +5,16 @@
 
 ---
 
+## [v1.2] - 2026-04-24
+
+### Changed
+- `docs/IMPLEMENTATION_PLAN.md` Part 2.3.2 Broker Abstraction:原 6 方法 code block(含 `connect` / `get_market_data`)被替换为精简说明 + 指向 ADR-001 v2 + `src/ict_trader/adapters/broker/base.py` 权威源。实际 contract 为 9 方法(place_order / cancel_order / get_positions / get_orders / flatten_all / health_check + modify_order / partial_close / close_position)+ `BrokerCapabilities`。市场数据已脱钩到独立 `DataSource` 抽象(见 ADR-002 v2)。
+
+### Rationale
+Phase 1 Stage B 实现完成后发现 baseline 与 ADR-001 v2 / 代码的接口表述不一致。采用 Part 5 ADR-006 的 supersede pattern(精简说明 + 指针),避免 baseline 绑死 interface 细节后在 Phase 6 等扩展时出现双份漂移。
+
+---
+
 ## [v1.1] - 2026-04-24
 
 ### Changed
