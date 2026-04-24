@@ -73,6 +73,19 @@ Patrick needs to decide next-day:
 Pine diverges a lot on 5m too, tighten rule. If 5m is close, the issue
 was just 1m noise and we document "PILOT is 5m+ timeframe scope".
 
+**UPDATE 2026-04-25 02:40 — ran 5m × 500 live**: 58 FVG, 48 inverted = 83%.
+Essentially same rate as 1m (81%). **Confirms the issue is detector rule,
+not timeframe**. Recommended fix (awaiting Patrick's call):
+
+- Tighten INVERTED trigger to require BOTH `close < bottom` AND inverting
+  bar displacement (high-low ≥ 1.5 × ATR14). This matches Patrick's Q4
+  phrasing "实体填补并 displacement(close 突破)" more literally —
+  displacement *and* close through, not just close through.
+- Code diff size: ~10 lines in `pda_engine/fvg.py::_body_closes_through`.
+- Re-test gate: inversion rate should drop to ~20-30% on 5m if the rule
+  is right. If still > 50% → revisit (maybe require 2 consecutive closes,
+  or the classic "body fully past the edge").
+
 ## Last known-good environment
 
 - Python 3.12 in `.venv/`
