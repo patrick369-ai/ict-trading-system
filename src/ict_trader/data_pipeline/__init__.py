@@ -7,7 +7,7 @@ from .source.base import (
     DataSourceDataError,
     DataSourceError,
 )
-from .source.tv_mcp import TVMCPDataSource
+from .source.tv_mcp import RealtimePollConfig, TVMCPDataSource
 from .storage.parquet import ParquetStore
 
 __all__ = [
@@ -18,6 +18,7 @@ __all__ = [
     "DataSourceError",
     "OHLCVQuery",
     "ParquetStore",
+    "RealtimePollConfig",
     "TVMCPDataSource",
     "Timeframe",
 ]

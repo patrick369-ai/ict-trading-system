@@ -7,6 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from ict_trader.data_pipeline import Candle, ParquetStore, Timeframe
+from ict_trader.data_pipeline.source.tv_mcp import _mark_closedness
 
 
 def _candle(ts: datetime, close: str = "19850.25") -> Candle:
@@ -53,3 +54,25 @@ def test_parquet_write_is_idempotent(tmp_path: Path) -> None:
     assert df.height == 5
     row = df.filter(df["ts_utc"] == t0 + timedelta(minutes=2))
     assert row["close"].item() == 19999.99
+
+
+def test_mark_closedness_flips_unclosed_last_bar() -> None:
+    """Last bar within its window is is_closed=False; earlier bars stay True."""
+    now = datetime.now(tz=UTC)
+    # Bar that opened 30s ago — a 1m bar's window is still open.
+    still_forming = now.replace(microsecond=0) - timedelta(seconds=30)
+    # Bar one minute earlier — window has closed.
+    closed = still_forming - timedelta(minutes=1)
+    bars = [_candle(closed), _candle(still_forming)]
+    out = _mark_closedness(bars, Timeframe.M1)
+    assert out[0].is_closed is True
+    assert out[1].is_closed is False
+
+
+def test_mark_closedness_closed_last_bar_stays_closed() -> None:
+    """A bar whose window has elapsed must remain is_closed=True."""
+    now = datetime.now(tz=UTC)
+    long_ago = now.replace(microsecond=0) - timedelta(minutes=10)
+    bars = [_candle(long_ago - timedelta(minutes=1)), _candle(long_ago)]
+    out = _mark_closedness(bars, Timeframe.M1)
+    assert all(c.is_closed for c in out)
