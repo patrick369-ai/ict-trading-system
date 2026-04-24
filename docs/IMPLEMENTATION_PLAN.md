@@ -640,7 +640,7 @@ Step 8: DoD 通过,进入下一个
 - [x] `data_pipeline/source/tv_mcp.py` — 历史 OHLCV(`get_historical_ohlcv`,Stage C-hist,500 bar MVP)
 - [x] `data_pipeline/storage/parquet.py` — Parquet 持久化(monthly sharding,幂等写入)
 - [ ] `data_pipeline/source/tv_mcp.py` — 实时 OHLCV(`subscribe_realtime` 轮询,Stage C-rt,进行中)
-- [ ] `data_pipeline/aggregator.py` — 多时间框架聚合(1m → 5m / 15m / 1H / 4H / 1D,含实时增量,Stage C-agg)
+- [x] `data_pipeline/aggregator.py` — 多时间框架聚合(**1m → 5m / 15m / 1H** Stage C-agg-min 已完成;4H / 1D + ICT session 对齐延到 C-agg-full,Phase 2 期间回补)
 - [ ] 历史数据回填工具(via TV MCP `data_get_ohlcv` + `chart_scroll_to_date` 分页,Stage D)
 - [ ] Redis 状态 schema 设计(`candle:NQ:1m:latest` 等)+ `redis_keys.py` 常量函数(Stage E)
 - [ ] 数据一致性校验(时间戳对齐、volume 非空等)

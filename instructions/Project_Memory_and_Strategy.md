@@ -46,8 +46,11 @@ Patrick 独立开发的 **ICT(Inner Circle Trader)全自动期货交易系统**�
 - ✅ Phase 1 Stage B 完成(BrokerAdapter + MCPClient + TVPaperBrokerAdapter,B4 smoke 活线过,commit `5c81fe8`)
 - ✅ Baseline bump v1.1 → v1.2(Part 2.3.2 对齐 ADR-001 v2,commit `7e148ee`)
 - ✅ Phase 1 Stage C-hist 完成(DataSource Protocol + TVMCPDataSource + ParquetStore,MNQ1! 1m×100 活线过,commit `5244913`)
-- ⏳ **Phase 1 Stage C-rt 进行中**(subscribe_realtime 轮询 + 增量去重)
-- ⬜ Phase 1 Stage C-agg(多时间框架聚合)/ D(Parquet backfill CLI)/ E(Redis schema)/ F(24h 压测)未开始
+- ✅ Phase 1 Stage C-rt 完成(subscribe_realtime 轮询 + 增量去重 + is_closed 推断,commit `e0d0e49`)
+- ✅ ADR-001 v2.1 Shared-Account Safety Policy 留痕(commit `4fe3136`)
+- ✅ Phase 1 Stage C-agg-min 完成(Aggregator 1m→5m/15m/1h + 活线 vs TV 5m cross-check 100% OHLC 匹配,commit `4c3a564`)
+- ⏳ **按决策 13 Phase 1 按最小交付收口**,下一步直接进 Phase 2 FVG PILOT
+- ⬜ 推后:C-agg-full(4h/1d + ICT session boundary)/ Stage D(backfill CLI)/ E(Redis schema)/ F(24h 压测)— 在 Phase 2 期间按需回补或 Phase 2 完成后顺延补
 
 ---
 
@@ -284,6 +287,40 @@ is_closed   Boolean             C-rt 实时轮询时 last bar 可能未闭合
 **ADR 落地**:ADR-001 v2 已追加"Shared-Account Safety Policy"一节作为 implementation-level 约束。
 
 **Stage F 压测观察项**(不阻塞推进):TV MCP 轮询频率(15s × 多 symbol × 24h)可能触发 TV/Lark 限流,当前无数据,24h 压测时观察 `data_get_ohlcv` 响应时间和错误率。
+
+#### 决策 13:Phase 1 按最小交付收口 + C-agg 拆分 + 提前进 Phase 2(2026-04-24)
+
+**触发**:C-agg-min 完成后,Patrick 问是否能调整顺序把 ICT 方法论验证前移。战略顾问 review 结论:Phase 2 FVG PILOT 是 ★★★ 关键节点,方法论风险前置越早越好;Stage D/E/F 是系统稳定性/运维层,不阻塞 PILOT 验证 FVG 识别逻辑。
+
+**决策**:
+- **Phase 1 按最小交付收口**:Stage B + C-hist + C-rt + C-agg-min 已交付。Stage C-agg-full(4h/1d + ICT session)、Stage D(backfill CLI)、Stage E(Redis schema)、Stage F(24h 压测)**不阻塞 Phase 2 kickoff**
+- **Phase 2 kickoff 后按需回补**:
+  - Phase 2 sanity check 如发现需要 > 500 bar 连续历史 → 立即回来做 Stage D
+  - Phase 2 detector 需要状态 persist → 就地做 Redis 最小 schema(不等完整 Stage E)
+  - 其他推后项等 Phase 2 完成后顺序补
+- **C-agg 拆分**:C-agg-min = {5m / 15m / 1h + 批量 + 实时增量,UTC bucket 对齐};C-agg-full = {4h / 1d + ICT session boundary (NY Open / London Open) + DST + 周末断裂处理}。Session 逻辑在 FVG PILOT 不紧急(FVG 主要在 M15 / H1 出),但 Phase 2 涉及 Bias 层时必须回补
+
+**风险**:Phase 1 原 DoD 8 条不会齐整完成。接受这个 trade-off,换**方法论风险前置暴露**。
+
+**回顾触发点**:Phase 2 PILOT 收尾时评估:Stage D/E/F 哪些已借机就地做了、哪些还要补、补的优先级。
+
+#### 决策 14:Phase 2 FVG PILOT 重启 design doc 流程(决策 6 的例外)
+
+**触发**:Patrick 问 "FVG 翻译成代码,中间 design doc 我们有了么?" 没有。
+
+**决策**:**Phase 2 PILOT 不跳 design doc,必走 L2→L3 方法论完整流程**:
+1. 读 `knowledge/concepts/pda/fair_value_gap.yaml`(176 行)全文
+2. 跑 `/plan-eng-review`(或等价流程),产出 `docs/design/fvg_detector.md`
+3. **Patrick 必审** — 这是 PILOT 方法论验证本身,design doc 质量决定 Phase 2 成败
+4. 审通过才写代码
+5. 实现 + sanity check + 对齐度验证
+
+**为什么是决策 6 的例外**:
+- 决策 6 跳 design doc 的理由是 Phase 1 adapter 架构已在 ADR 里明确,design doc 重复
+- Phase 2 PILOT 专门验证的就是 "L2 YAML → design doc → code" 这条翻译链本身。跳了等于没做实验
+- Phase 3-9(批量 PDA / Structure / Entry)都继承同一方法论,Phase 2 PILOT 的 design doc 是后续所有模块的模板
+
+**作用域**:Phase 2 之后,Phase 3+ 的每个 PDA / Structure / Entry 模块都走 design doc 流程。Phase 1 仍按决策 6 跳(已完成,不倒流)。
 
 ---
 
