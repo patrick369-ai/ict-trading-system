@@ -33,11 +33,45 @@
 ## Open loop items
 
 1. Patrick review FVG design doc v3 + decide D1-D8 (design doc §11)
-2. Patrick review Observer Batch 1 5 items, give next-day decisions
+2. Patrick review Observer Batch 1 5 items (Observe.log lines 52-320), give next-day decisions
 3. Based on decisions, potentially open ADR-011 + ADR-012, update baseline v1.3 → v1.4
-4. Implement `tools/visualize_pda.py` (Plotly overlay) + `tools/pine_benchmark_compare.py` + `tools/fvg_l4_demo.py` — all listed in design doc §13 steps 7-9
-5. Run the 3-gate validation: 30 unit (done), Pine benchmark ≥ 70%, L4 demo runs
-6. Patrick sanity check → PILOT ships
+4. ~~tools/fvg_l4_demo.py, tools/visualize_pda.py, tools/pine_benchmark_compare.py~~ **DONE** (commit `de0b69c`)
+5. Run Pine benchmark (requires Patrick loading twingall indicator on TV chart):
+   `python tools/pine_benchmark_compare.py --symbol MNQ1! --tf 5m --count 500`
+6. Patrick open Plotly HTML (most recent in `data/viz/`) for visual sanity check
+7. Discuss the 81%-inversion finding below — likely needs detector rule tightening
+8. PILOT passes → commit + §10 YAML reconcile + baseline bump
+
+## ⚠ Phase 2 calibration finding (2026-04-25 02:30, flagged for Patrick decision)
+
+Ran `tools/fvg_l4_demo.py --live-only --count 500` on MNQ1! 1m (really 300
+bars ≈ 5 hours delivered by TV). Output:
+
+- **37 FVG** detected / **30 IFVG** spawned / **81% inversion rate**
+
+This is almost certainly too loose. Root cause hypotheses:
+
+1. **Timeframe too low** — 1m has noise; Patrick typically reads 5m / 15m FVGs.
+   ICT trader intuition says inversion should be rare high-quality signal,
+   not majority behavior.
+2. **close-through rule too permissive** — `bar.close < fvg.bottom` triggers
+   even on a single-bar spike that doesn't represent "change of state of
+   delivery". Alternative: require (a) body_top fully below, OR (b) also
+   flag `had_displacement_on_invert=True` as hard filter, OR (c) require
+   2 consecutive closes past.
+3. **MNQ futures noise** — continuous contract rollover / off-hours thin
+   volume producing false inversions.
+
+Patrick needs to decide next-day:
+- Raise TF to 5m as Phase 2 minimum? (Aligns with baseline task table
+  "NQ 过去 1 个月 5m 数据 sanity check" original intent.)
+- Tighten inversion rule with body-or-displacement gate?
+- Or keep loose and let Pine benchmark + visual sanity check tell us how off
+  we are from twingall's indicator?
+
+**Recommendation**: Run Pine benchmark first on 5m (not 1m). If code vs
+Pine diverges a lot on 5m too, tighten rule. If 5m is close, the issue
+was just 1m noise and we document "PILOT is 5m+ timeframe scope".
 
 ## Last known-good environment
 
