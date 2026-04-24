@@ -358,6 +358,51 @@ is_closed   Boolean             C-rt 实时轮询时 last bar 可能未闭合
 - `docs/CHANGELOG.md` v1.3 entry
 - FVG + IFVG 的 design doc 一份写(不分两份),状态机一份画
 
+#### 决策 16:建议前必须过五熔炉全局检查(2026-04-25,Patrick 教训)
+
+**触发**:我提"每个 detector 附一份 Pine 投影"和"风控参数改 1%/3%/1:2"两条建议,Patrick 批评"没在全局信息理解下推荐,浪费时间"。
+
+**规则**:**任何给 Patrick 的建议在说出口之前,必须在下列 5 个维度全部过一遍,不通过的不提**:
+
+1. **SOUL**(`instructions/SOUL.md`):做这件事让下单更机械 / 更可复现 / 更接近实盘吗?
+2. **baseline**(`docs/IMPLEMENTATION_PLAN.md` + `docs/CHANGELOG.md`):和现有 Phase 计划 / 任务表 / DoD 冲突吗?
+3. **ADR**(`docs/ADR/*.md` 特别是 v2/v3 活跃版):越了已有决策边界吗?
+4. **已有工具 / 现成资产**:我在自造轮子吗?TV 社区指标、MCP tools、已实现的 adapter 已经能解决吗?
+5. **当前 Phase 目的**:做这件事服务当前 Phase 的 PILOT / forward test / 交付目标吗?还是为未来 Phase 过早优化?
+
+**重要的区分**:
+- **Patrick 明确指令 > SOUL 文字**。SOUL 里的具体数值(如 1%/3%/1:2)是示例示意,具体参数以 Patrick 明确指令为准。SOUL 给的是精神,数值 Patrick 定。
+- SOUL 和 baseline 冲突 → 先按 SOUL 精神改 baseline,除非 Patrick 在冲突当下明确倾向 baseline(如决策 16 触发事件里的风控参数)。
+
+**违规自检清单**(给 Patrick 建议前自己过):
+- □ 我有没有在把 SOUL 的文字当 Bible 推?
+- □ 我的建议会和 baseline / ADR 的哪个条款冲突?冲突我有没有 flag 出来?
+- □ 这件事现有工具 / 社区资源能不能复用?我有没有在自造工作量?
+- □ 这件事和当前 Phase 的 DoD 有直接关系吗?没关系就不是现在的事。
+- □ Patrick 今天 / 这周已经明确倾向哪一侧吗?没对齐就不要提反向建议。
+
+**作用域**:所有"我推荐 X"类输出。包括但不限于:架构调整建议、scope 变更建议、工具引入建议、流程变更建议。
+
+#### 决策 17:Observer 日志交互规范(2026-04-25)
+
+**背景**:Patrick 引入外部观察师(资深 ICT 交易员 + 机构量化背景),每小时生成观察报告,产出 `/mnt/c/Users/Patrick/Desktop/ICT_Observe/Observe.log`。只读身份,不改项目。
+
+**规范**:
+- 文件 **append-only**,我只在对应观察点的 `【实施者批注】` 区追加评论,**绝不修改或删除历史内容**。
+- 每条批注分类三选一:**已决策**(给文档/ADR 引用) / **待讨论**(标次日 review) / **不是问题**(给理由)。
+- 我以 `instructions/SOUL.md` 定义的交易员身份回复,不是资料员;每条批注力求给可落地的下一步,不仅回答"是/否"。
+- 编号规则沿用 Observer 的 `O-<批次号>.<条目号>`。
+
+**节奏**:
+- 每小时 cron-scheduled 一次 check(`CronCreate` scheduled,见决策 17.a)
+- 每批次 comment 完成后,飞书 brief 一次:哪些如计划 / 哪些调整 / 哪些偏离需决策 / Observer 新增点在日志哪个行号
+- 批注即完成任务,不 force 立即改代码或计划(Patrick 次日 review 拍板)
+
+**17.a CronCreate 调度**:
+- Cron: `7 * * * *`(每小时 :07 分,避开 :00 集中触发)
+- Prompt: 读 `/mnt/c/Users/Patrick/Desktop/ICT_Observe/Observe.log` 最新批次 → 在未 comment 批次追加 `【实施者批注】` → 发飞书 brief
+- Durable: true(跨 session 存活)
+
 ---
 
 ### 3.2 关键技术路径(你要理解为什么这么设计)

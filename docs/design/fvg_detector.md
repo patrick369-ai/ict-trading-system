@@ -1,15 +1,18 @@
 # Design: FVG + IFVG Detector (Phase 2 PILOT)
 
-**Status**: Draft v2 — SOUL-aligned
+**Status**: Draft v3 — post-global-sanity + Observer Batch 1 吸收
 **Date**: 2026-04-25
-**Scope**: Phase 2 PILOT (ADR-001 v2 / IMPLEMENTATION_PLAN v1.3 / Memory Decisions #14/#15)
+**Scope**: Phase 2 PILOT (ADR-001 v2 / IMPLEMENTATION_PLAN v1.3 / Memory Decisions #14/#15/#16/#17)
 **L2 source**: `knowledge/concepts/pda/fair_value_gap.yaml` + `knowledge/concepts/pda/inversion_fvg.yaml` + `knowledge/GLOSSARY.md` + `knowledge/conflicts.md`
 
-**v2 changes vs v1**(SOUL 对齐):
-- §5 合并 `quality.py` 到 `fvg.py`,少一层抽象
-- §6.2 Pine benchmark 从"截图 + 人工"改为**自动化对比脚本**,输出 pass/fail 报告
-- §11 从"请你审"顾问口吻改为**决策点清单**(二值化)
-- 新增 §12 **L4 接入视角**(detector 输出给谁消费 + Top-Down 链条位置)
+**v3 changes vs v2**(决策 16 全局熔炉后回修):
+- §8 Killzone / session 时间引擎 **Phase 5**(非 Phase 4),IFVG Entry model Phase 9 明文 out-of-bounds
+- §12 Event 化明确为 **Phase 2 detector 纯函数,Event 由 Phase 5 `HTF_PDA_DETECTION_SOP` 包装**(对齐 `events.yaml` 分层)
+- 撤回 v2 草拟的 Pine Script 投影产出路径 — 决策 16 全局熔炉后发现浪费工作量,复用 twingall 社区指标足矣(对齐 ADR-004 "TV 非生产路径")
+- 撤回 v2 草拟的风控参数改动(保 baseline 2%/25%/3 次,Patrick 明确指令覆盖 SOUL 示例)
+- 新增 §14 **Observer Batch 1 吸收清单**:O-1.4 推动 Phase 2 加"FVG size distribution 快分析"软门槛
+
+**v2 → v3 不变部分**:§1 YAML override / §2 数据结构 / §3 算法 / §4 edge cases / §6 test matrix / §7 性能 / §9 DoD / §10 TODO / §12 L4 接入视角 / §13 实施 gate(全部保留)
 
 ---
 
@@ -362,9 +365,12 @@ Phase 2 DoD: 单 bar 检测 < 10 ms。
 - **Unicorn**(FVG ∩ Breaker)→ Phase 6
 - **OTE Zone** / **Order Block** / **Breaker** / **Propulsion** → Phase 3
 - **1st Presented FVG** → Phase 5+
+- **IFVG Entry Model**(`sops/entry/ifvg.yaml` 四步模型 + 入场 signal)→ **Phase 9**(和其他 7 个 Entry 模型批量实现。Phase 2 只做 IFVG **Detector**,不做 Entry)
 - **Displacement 独立 detector** → Phase 4(Phase 2 inline 代理)
-- **Killzone / session 时间引擎** → Phase 4
-- **Bias LLM** → Phase 7
+- **Liquidity Sweep 独立 detector** → Phase 4(Phase 2 `had_stop_hunt_before` 用简化代理)
+- **Killzone / Macro Window / session 时间引擎** → **Phase 5**(和 Liquidity / Confluence 一起;不是 Phase 4)
+- **Bias LLM 级联(Weekly / Daily / Session / Intraday)**  → Phase 7
+- **Confluence Ranker 打分** → Phase 5
 - **实时流检测接入** → Phase 2 仅处理已闭合 bar。实时路径 `Stage C-rt → Aggregator.update_realtime` 已通,但 Phase 5 才接入 FVG pipeline
 
 ---
@@ -460,6 +466,14 @@ Entry / SL / TP(布尔输出)
 - 跑通 = PILOT 有交付价值的证据
 - 跑不通 = detector schema 设计有洞,回补
 
+### 12.4 Event 化分层(纠偏 v2)
+
+- Phase 2 Detector 是**纯函数**:`scan_closed_bars(bars) -> list[FVG|IFVG]`。**不 emit event**。
+- Event 化是 **Phase 5 `HTF_PDA_DETECTION_SOP`** 的责任(见 `knowledge/events.yaml` `IFVG_FORMED.emitted_by: HTF_PDA_DETECTION_SOP`)。
+- 好处:detector 确定性 / 可测 / 可回放,不耦合 Redis pub/sub。
+- Phase 5 SOP 架子:每个 `NEW_BAR_CLOSED` 事件触发 SOP → SOP 调 detector → SOP 对比旧状态 → SOP emit `IFVG_FORMED` 等事件到 Redis。
+- Phase 2 **不实现** Phase 5 SOP,只把 detector 的 interface 设计成易被 SOP 消费(return 稳定 schema list)。
+
 ---
 
 ## 13. 动手前的 gate
@@ -468,13 +482,32 @@ D1-D8 定调后,我按顺序实施:
 
 1. `pda_engine/models.py`(§2)
 2. `pda_engine/base.py`(Protocol)
-3. `pda_engine/fvg.py`(§3.1-3.3 formation + state + quality)
+3. `pda_engine/fvg.py`(§3.1-3.3 formation + state + quality,含原 quality.py 合并)
 4. `pda_engine/ifvg.py`(§3.4-3.6)
 5. `pda_engine/state_machine.py`(shared)
-6. `tests/unit/pda/test_fvg.py` + `test_ifvg.py`(§6.1)
-7. `tools/pine_benchmark_compare.py`(§6.2)
-8. `tools/visualize_pda.py`(§6.3)
+6. `tests/unit/pda/test_fvg.py` + `test_ifvg.py`(§6.1,27 cases)
+7. `tools/pine_benchmark_compare.py`(§6.2 自动化脚本)
+8. `tools/visualize_pda.py`(§6.3 视觉 sanity)
 9. `tools/fvg_l4_demo.py`(§12.3 最小闭环)
 10. 跑 3 个 gate: 单测绿 / Pine ≥ 70% / L4 demo 跑通
 11. Patrick 视觉 sanity check
 12. PILOT 通过 → commit + §10 TODO 落地(修 YAML + conflicts.md)
+
+---
+
+## 14. Observer Batch 1 吸收(2026-04-25 Observer 反馈)
+
+Observer 对 PILOT / DoD / Phase 顺序 / ADR-004 提了 5 条尖锐观察(O-1.1 到 O-1.5,见 `/mnt/c/Users/Patrick/Desktop/ICT_Observe/Observe.log`)。**本 design doc 直接受影响的部分**:
+
+- **O-1.4 "RR 兼容性回看 gap"** → Phase 2 PILOT 加一条软门槛:`tools/visualize_pda.py` 在视觉 sanity check 时同时产出 **FVG size distribution 直方图**(tick 单位),让 Patrick 提前看到"大多数 FVG 超出风控容量"风险。工程成本 < 0.5 天,价值高。
+
+- **O-1.1 "只验识别不验 reaction" + O-1.5 "go/no-go 判据"** → 不改 Phase 2 scope,但待 Patrick 次日 review 决策:
+  - 是否给 Phase 6 DoD 加 "Unicorn 后续 10 根 bar reaction 抽样"
+  - 是否开 ADR-011 + ADR-012 锚定 forward test go/no-go + 回退路径
+  - 决策出来后 baseline v1.3 → v1.4,本 design doc 不需要改
+
+- **O-1.2 "bias 错误率吃 edge"** → 不影响 Phase 2 detector 代码(htf_aligned 字段保持 `None` 不变),但会影响 Phase 2 的 PILOT 结论"可迁移性"。后续通过 Phase 7 DoD + 新 ADR 处理,本 design doc 不需改。
+
+- **O-1.3 "手动 edge → 代码化迁移"** → 同上,不影响 detector 本身,是 Phase 11 之前的准备工作(Patrick 补录手动样本 + 开 ADR-011)。
+
+**v3 落地变动只有 O-1.4 一条**(加 FVG size distribution 软门槛)。其他 4 条 Observer 观察待 Patrick 次日 review 后统一处理。
