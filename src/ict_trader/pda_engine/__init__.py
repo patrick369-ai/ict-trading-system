@@ -1,0 +1,37 @@
+"""PDA Engine — pattern detectors for ICT PD Arrays.
+
+Phase 2 PILOT implements FVG + IFVG. Phase 3 batch adds OB, Breaker,
+Propulsion, Unicorn, OTE using the same PDADetector Protocol.
+"""
+
+from .base import PDADetector, PDAError, PDAInputError
+from .fvg import FVGConfig, FVGDetector
+from .ifvg import IFVGConfig, IFVGDetector
+from .models import (
+    FVG,
+    IFVG,
+    FVGDirection,
+    FVGState,
+    FVGStrength,
+    IFVGState,
+    IllegalFVGTransitionError,
+    IllegalIFVGTransitionError,
+)
+
+__all__ = [
+    "FVG",
+    "IFVG",
+    "FVGConfig",
+    "FVGDetector",
+    "FVGDirection",
+    "FVGState",
+    "FVGStrength",
+    "IFVGConfig",
+    "IFVGDetector",
+    "IFVGState",
+    "IllegalFVGTransitionError",
+    "IllegalIFVGTransitionError",
+    "PDADetector",
+    "PDAError",
+    "PDAInputError",
+]
