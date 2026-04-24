@@ -37,3 +37,7 @@ data/logs/*
 .ict_trader_state/
 *.db
 *.db-journal
+
+# generated viz / reports (do not commit)
+data/viz/
+data/reports/
