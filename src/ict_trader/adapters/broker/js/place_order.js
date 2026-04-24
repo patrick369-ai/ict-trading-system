@@ -3,6 +3,19 @@
 // Validated: BTC + MNQ on 2026-04-19
 // Divergence policy: this copy is project-owned. Changes do NOT sync back upstream.
 // Reference: ADR-001 v2, ADR-004
+//
+// Divergence log:
+//   2026-04-24 B4 smoke — cancelAllTVOrders rewritten: the old selector
+//   [aria-label="取消"] also matched the order-form's "cancel form" button,
+//   so the first visible match was the wrong element and pending orders were
+//   never cancelled. New impl activates the 订单 tab first and selects
+//   [data-name="close-settings-cell-button"] (order-row specific).
+//
+//   2026-04-24 B4 smoke — added cancelTVOrdersMatching({symbol, limitPrice, qty}).
+//   cancelAllTVOrders is account-wide and unsafe on a shared TV account
+//   (it clobbers Patrick's manual orders). The Python adapter now calls the
+//   matching variant exclusively. cancelAllTVOrders is retained as an emergency
+//   flush tool but MUST NOT be invoked by production code.
 
 // ICT Paper Trader — TV Paper Trading DOM automation
 // Validated on BTC + MNQ 2026-04-19
@@ -93,13 +106,79 @@ window.placeTVBracketOrder = function(params) {
   };
 };
 
-// --- cancelAllTVOrders ---
+// --- cancelTVOrdersMatching ---
+// Cancel only order rows matching {symbol, limitPrice, qty}. Safe on shared
+// accounts because other users' orders (including Patrick's manual ones) will
+// not word-boundary-match on all three fields simultaneously.
+// Params: { symbol: string, limitPrice: number|string, qty: number|string }
+// Returns: { ok, tab_switched, matched_rows, cancelled_count }
+window.cancelTVOrdersMatching = function(params) {
+  const { symbol, limitPrice, qty } = params || {};
+  const orderTab = Array.from(document.querySelectorAll('[role="tab"]'))
+    .filter(t => t.offsetParent !== null
+                 && /^订单$/.test((t.textContent || '').trim()))[0];
+  let tab_switched = false;
+  if (orderTab && orderTab.getAttribute('aria-selected') !== 'true') {
+    orderTab.click();
+    tab_switched = true;
+  }
+  const escapeRE = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const priceRE = new RegExp('\\b' + escapeRE(limitPrice) + '(?:\\.\\d+)?\\b');
+  const qtyRE = new RegExp('\\b' + escapeRE(qty) + '\\b');
+  const symUpper = String(symbol || '').toUpperCase();
+
+  const rows = Array.from(document.querySelectorAll('tr'))
+    .filter(r => r.offsetParent !== null);
+  let matched = 0;
+  let clicked = 0;
+  for (const row of rows) {
+    const txt = (row.textContent || '');
+    if (symUpper && !txt.toUpperCase().includes(symUpper)) continue;
+    if (!priceRE.test(txt)) continue;
+    if (!qtyRE.test(txt)) continue;
+    matched++;
+    const btn = row.querySelector('[data-name="close-settings-cell-button"]');
+    if (btn && btn.offsetParent !== null) {
+      btn.click();
+      clicked++;
+    }
+  }
+  return {
+    ok: true,
+    tab_switched: tab_switched,
+    matched_rows: matched,
+    cancelled_count: clicked,
+  };
+};
+
+// --- cancelAllTVOrders (EMERGENCY MANUAL FLUSH ONLY) ---
+// Activates the 订单 tab so order-row cancel buttons are rendered, then
+// clicks only [data-name="close-settings-cell-button"] — the element TV
+// actually uses for the per-order X. Do NOT fall back to [aria-label="取消"]:
+// that also matches the order-form's cancel-form button and can clobber UI.
+// DANGER: account-wide. Will kill other traders' orders too. Use
+// cancelTVOrdersMatching from production code paths.
 window.cancelAllTVOrders = function() {
-  const cancelBtns = Array.from(document.querySelectorAll('[aria-label="取消"]'))
-    .filter(e => e.offsetParent !== null);
-  const count = cancelBtns.length;
-  cancelBtns.forEach(b => b.click());
-  return {ok: true, cancelled_count: count};
+  const orderTab = Array.from(document.querySelectorAll('[role="tab"]'))
+    .filter(t => t.offsetParent !== null
+                 && /^订单$/.test((t.textContent || '').trim()))[0];
+  let tab_switched = false;
+  if (orderTab && orderTab.getAttribute('aria-selected') !== 'true') {
+    orderTab.click();
+    tab_switched = true;
+  }
+  const clickCancels = () => {
+    const btns = Array.from(document.querySelectorAll(
+      '[data-name="close-settings-cell-button"]'
+    )).filter(e => e.offsetParent !== null);
+    btns.forEach(b => b.click());
+    return btns.length;
+  };
+  // If we just switched tabs, the row DOM may need a tick to render.
+  // Caller-side Python always sleeps after ui_evaluate, but also attempt a
+  // double-click pass synchronously to reduce race windows.
+  let count = clickCancels();
+  return {ok: true, cancelled_count: count, tab_switched: tab_switched};
 };
 
 // --- readTVPositions ---

@@ -9,7 +9,7 @@ repos:
     rev: v1.8.0
     hooks:
       - id: mypy
-        additional_dependencies: [pydantic, types-pyyaml, types-redis]
+        additional_dependencies: [pydantic, types-pyyaml, types-redis, pytest]
         args: [--strict, --ignore-missing-imports]
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
