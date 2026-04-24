@@ -268,6 +268,23 @@ is_closed   Boolean             C-rt 实时轮询时 last bar 可能未闭合
 
 **DoD 移位**:原 Stage C DoD "能拉 MNQ 最近 5 交易日 1m 历史" 改归属 Stage D。Stage C 的"DataSource interface + TV MCP 实现"保持不变。
 
+#### 决策 12:共享账户安全约束 + 图表状态不可独占(2026-04-24,B4 + C-rt 回顾暴露)
+
+**触发**:B4 smoke 发现 `cancelAllTVOrders()` 误取消了 Patrick 的手动挂单(共享 TV 账户);C-rt review 发现 `subscribe_realtime` 每次会把 TV 图表 symbol/timeframe 切回订阅标的,会干扰 Patrick 手动切图表。
+
+**核心原则**:**只要 adapter 和 Patrick 共享同一个外部资源(账户、图表、UI),adapter 的任何"全量"操作都必须 scope 到"adapter 拥有的状态"**,不允许无差别清空。
+
+**Phase 1 TV 具体约束**:
+- `flatten_all()` / `cancel_order(local_id)` 必须按 (symbol + limit_price + qty) word-boundary 匹配只点 adapter 自己下的单。`cancelAllTVOrders()` 保留为 emergency manual 工具,生产路径禁用
+- `subscribe_realtime` 开启时会改 TV 图表 symbol/timeframe — **Patrick 启用订阅后不要手动切图表**,否则订阅循环会把它切回来。未来改进方向:用 TV MCP 的 `tab_new` 开独立 tab 专供数据路径,避免图表抢占(Stage C-agg / Stage D 评估)
+- 任何 adapter 写 TV UI 的动作前,先验"目标窗口是否被手动占用"(chart 状态、订单表 tab 状态),不 match 就 no-op + 记 warning,不强拉
+
+**Phase 13 继承**:Tradovate demo/sub 账户如果被 Patrick 手动交易 + 系统同时用,同样约束 — `flatten_all` 不能变成"清全账户"。**需要在 Phase 13 ADR 写 broker adapter 的时候明文继承这条**,否则实现者容易按 "interface 语义 = 清全账户" 直接实现,复发 B4 事故的真钱版本。
+
+**ADR 落地**:ADR-001 v2 已追加"Shared-Account Safety Policy"一节作为 implementation-level 约束。
+
+**Stage F 压测观察项**(不阻塞推进):TV MCP 轮询频率(15s × 多 symbol × 24h)可能触发 TV/Lark 限流,当前无数据,24h 压测时观察 `data_get_ohlcv` 响应时间和错误率。
+
 ---
 
 ### 3.2 关键技术路径(你要理解为什么这么设计)

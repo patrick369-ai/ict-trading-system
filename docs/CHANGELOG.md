@@ -5,6 +5,13 @@
 
 ---
 
+## [Unreleased] - ADR-001 v2.1 - 2026-04-24
+
+### Changed
+- `docs/ADR/001-broker-adapter-choice.md` v2.1:追加 **Shared-Account Safety Policy** Implementation Note。由 Phase 1 Stage B4 smoke 暴露的 `cancelAllTVOrders()` 误伤 Patrick 手动挂单事故驱动,明文要求所有 BrokerAdapter 实现的 `cancel_order` / `flatten_all` / `close_position` 必须 scope 到 adapter 自身登记的订单,不允许扫全账户。Phase 13 Tradovate ADR 继承。非接口变更,不升 IMPLEMENTATION_PLAN 主版本。
+
+---
+
 ## [v1.2] - 2026-04-24
 
 ### Changed

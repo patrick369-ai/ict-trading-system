@@ -159,6 +159,24 @@ broker:
 5. CDP host IP 检测机制(WSL 重启后 IP 可能变化)
 6. 订单轮询:A + C 策略(下单后密集轮询 + 后台对账 task)
 
+### Shared-Account Safety Policy (added 2026-04-24 post-B4)
+
+**背景**:Phase 1-2 PILOT 期间,TVPaperBrokerAdapter 直接驱动 Patrick 已登录的真实 TV Paper Trading 账户 UI。该账户同时承载 Patrick 手动下单 + 系统下单。B4 smoke 时原版 `cancelAllTVOrders()` 用 `[aria-label="取消"]` 扫全 DOM,误取消了 Patrick 的手动挂单。
+
+**Policy**:**任何 BrokerAdapter 实现,当其驱动的 broker 账户可能被 operator 同时手动操作时,`cancel_order` / `flatten_all` / `close_position` 必须 scope 到"adapter 自己登记的订单"**。不允许"扫整个账户的 pending 订单并全部取消"。
+
+**具体要求**:
+- `cancel_order(local_id)`:按 adapter 记录的订单属性(symbol + limit_price + qty,或 native broker order id)精确定位,只动目标订单
+- `flatten_all(symbol=None)`:遍历 adapter 自己的 `_orders` 活跃订单,逐个调用精准 cancel;symbol 参数用于二次过滤,不改变"只动 adapter 自己订单"这一硬约束
+- `close_position(symbol)`:同上;Phase 1 TV 偷懒方案下通过 flatten_all(symbol) 实现是可以的,前提是 flatten_all 本身已遵守本 policy
+
+**Phase 跨阶段适用范围**:
+- Phase 1-2:TV UI(本 ADR)— 必须遵守
+- Phase 3:InternalPaperBroker — 账户隔离,约束自然成立
+- Phase 13:Tradovate — 如果使用 demo account 且 Patrick 同时手动交易,**必须继承本 policy**,在 Phase 13 kickoff ADR(ADR-006)里明文写出,否则实现者容易按"interface 语义 = 清全账户"直接实现,复发 B4 事故的真钱版本
+
+**TV UI 的额外变体**:共享资源不只是账户,还包括**图表状态**。TVMCPDataSource.subscribe_realtime 开启时会 chart_set_symbol / chart_set_timeframe 到订阅目标;Patrick 启用订阅后手动切图表会被下一轮 poll 改回。未来改进方向:用 `tab_new` 开独立 TV tab 做数据路径,不抢占 Patrick 当前 tab(Stage C-agg / Stage D 评估)。
+
 ### 何时回顾此 ADR
 
 | 触发条件 | 动作 |
@@ -183,4 +201,5 @@ broker:
 ## Changelog
 
 - 2026-04-23 v2 — 推翻 v1,改为 TV UI Adapter PILOT → Internal Paper Broker(Phase 3)→ Tradovate(Phase 13)
+- 2026-04-24 v2.1 — 追加 Implementation Notes 的 "Shared-Account Safety Policy" 节。由 B4 smoke 暴露的 cancelAllTVOrders 误伤 Patrick 手动挂单事故驱动。Phase 13 Tradovate ADR 必须继承。非接口变更,不升大版本。
 - 原 v1 归档于 `docs/ADR/archive/001-broker-adapter-choice-v1.md`(建议 agent Phase 1 kickoff 时归档)
