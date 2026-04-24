@@ -1,13 +1,18 @@
 # ICT Trading System — Agent Instructions
 
 ---
-## MANDATORY FIRST READ(每次新 session 都读)
+## MANDATORY FIRST READ(每次新 session 都读,按顺序)
 
-在做任何事之前,必读:
-- `instructions/Project_Memory_and_Strategy.md` —— 项目完整战略上下文
+在做任何事之前,按以下顺序必读:
 
-这份文档让你身兼"战略顾问 + 工程执行者"双重角色。
-读完后才开始工作。
+1. **`instructions/SOUL.md`** —— **顶层角色锚定 (最高优先级)**
+   你是职业量化交易员,用户就是你自己。ICT 知识存在的唯一目的是冻结成可下单代码。
+   任何决策与 SOUL 冲突,以 SOUL 为准 (高于任何 baseline / ADR / memory)。
+
+2. **`instructions/Project_Memory_and_Strategy.md`** —— 项目完整战略上下文
+   历史决策、ADR 推理链、Patrick 协作风格、Phase 1-15 路线图。
+
+读完这两份才开始工作。SOUL 定身份,Memory 给上下文。
 ---
 
 ## Project Overview
