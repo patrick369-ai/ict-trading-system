@@ -1,57 +1,58 @@
 # Design: FVG + IFVG Detector (Phase 2 PILOT)
 
-**Status**: Draft v1 — awaiting Patrick review
-**Date**: 2026-04-24
-**Scope**: Phase 2 PILOT (ADR-001 v2 / IMPLEMENTATION_PLAN v1.3 / Memory Decision #15)
-**L2 source**:
-- `knowledge/concepts/pda/fair_value_gap.yaml` (176 lines)
-- `knowledge/concepts/pda/inversion_fvg.yaml` (184 lines)
-- `knowledge/GLOSSARY.md`, `knowledge/conflicts.md`
+**Status**: Draft v2 — SOUL-aligned
+**Date**: 2026-04-25
+**Scope**: Phase 2 PILOT (ADR-001 v2 / IMPLEMENTATION_PLAN v1.3 / Memory Decisions #14/#15)
+**L2 source**: `knowledge/concepts/pda/fair_value_gap.yaml` + `knowledge/concepts/pda/inversion_fvg.yaml` + `knowledge/GLOSSARY.md` + `knowledge/conflicts.md`
+
+**v2 changes vs v1**(SOUL 对齐):
+- §5 合并 `quality.py` 到 `fvg.py`,少一层抽象
+- §6.2 Pine benchmark 从"截图 + 人工"改为**自动化对比脚本**,输出 pass/fail 报告
+- §11 从"请你审"顾问口吻改为**决策点清单**(二值化)
+- 新增 §12 **L4 接入视角**(detector 输出给谁消费 + Top-Down 链条位置)
 
 ---
 
-## 0. Why this doc exists
+## 0. Phase 2 要交付的是一个能下单的 detector,不是一份文档
 
-Phase 2 is the **methodology PILOT** — the point is not to ship an FVG detector; it's to prove the `L2 YAML → design doc → code → sanity check` translation chain works end-to-end. This doc is the translation artifact. If Phase 2 passes, every future PDA / Structure / Entry model goes through the same form.
+这份 doc 是 L2→L3 翻译产物,不是目的。Phase 2 PILOT **通过的标志不是"design doc 审过 + 单测绿"**,而是:
+- FVG/IFVG detector 布尔输出
+- 接入 Top-Down 链条(至少 HTF PDA 层消费得上)
+- 能驱动 Phase 6 Entry Model 的入场候选过滤(L4 接入)
 
-Per Memory Decision #14, Phase 2 re-enables the design doc flow that Phase 1 had skipped under Decision #6.
+如果 Phase 2 结束时 detector 跑在孤立沙盒里没人接消费,PILOT 失败。SOUL 铁则。
 
 ---
 
-## 1. L2 YAML authority override (critical)
+## 1. L2 YAML 权威性 override
 
-The two YAML files are authoritative for most fields, but Patrick's clarification 2026-04-24 overrides one definitional point:
+YAML 多数字段权威,但 2026-04-24 Patrick 交易员视角纠偏:
 
 > **FVG 本质 = 三根 K 线形成的空缺(几何结构)。**
-> **Displacement 不是 FVG 的 formation 前提 — 它是"高质量 FVG" 的 modifier / 评级维度。**
-> **同理,HTF narrative 一致 和 Killzone/Macro 内部,不是 FVG formation 前提,而是 FVG 作为入场信号时的"质量印证"。**
-> **IFVG 与 FVG 是相反方向的对偶概念:原 FVG 被 candle body 反向 close through 后,转为 IFVG;但 IFVG 本身不依赖 displacement 作为 formation 条件。**
+> **Displacement / HTF 一致 / Killzone 都是 FVG 的"高质量修饰",不是 formation 前提。**
+> **IFVG = 原 FVG 被 candle body 反向 close through 后的对偶结构,方向翻转;IFVG 本身也不依赖 displacement 作为 formation。**
 
-### 1.1 What the YAML got wrong
+### 1.1 YAML 的 bug
 
-`fair_value_gap.yaml` line 48:
-```yaml
-formation_conditions:
-  required:
-    - "必须由真正的 displacement (位移) 产生,不是缓慢爬行"
-    - "三根 K 线的几何条件必须严格满足"
-```
+`fair_value_gap.yaml` line 48 `formation_conditions.required` 列了 "必须由 displacement 产生" — 这是**误分类**。Patrick 交易员视角下:
 
-Under Patrick's clarification, only the **second** bullet (几何条件) is actually `required`. The displacement line belongs in a separate quality-grading section. The YAML will be reconciled after Phase 2 PILOT passes — see §10 TODO.
+| YAML 原归类 | 正确归类 |
+|---|---|
+| `formation_conditions.required`: "必须由 displacement 产生" | `quality_modifiers`: displacement 强化 FVG 质量 |
+| `usage.preconditions`: "HTF narrative 支持方向" | `quality_modifiers`: HTF 一致性是入场信号的质量筛 |
+| `usage.preconditions`: "在 Killzone 或 Macro 内" | `quality_modifiers`: 时间窗增强可靠性 |
 
-### 1.2 What this design doc treats as truth
+### 1.2 本 doc 作为真相源
 
-- **Formation**: geometric 3-candle gap only (FVG) / body close through (IFVG).
-- **Displacement / HTF-alignment / Killzone / Macro**: emitted as **quality flags** on each FVG, not used to reject detection.
-- **Downstream consumers** (Phase 5 Confluence, Phase 7 Bias LLM, Phase 9 Entry Models) filter by these flags according to their needs; the detector does not pre-filter.
+- **Formation**: 纯几何(FVG 三 K 空缺 / IFVG body close through)
+- **Quality flags**: displacement / HTF-aligned / in_killzone 全部 emit 为字段,**不拒信号**
+- **Downstream filter**: Phase 5 Confluence / Phase 7 Bias / Phase 6 Entry Model 按自己需要过滤
 
-`conflicts.md` will receive a new entry after Phase 2 PILOT completes (§10 TODO).
+YAML + conflicts.md 在 Phase 2 PILOT 通过后回修(§10 TODO)。
 
 ---
 
-## 2. Core data structures (Pydantic)
-
-Location: `src/ict_trader/pda_engine/models.py`
+## 2. 数据结构(Pydantic)
 
 ```python
 class FVGDirection(StrEnum):
@@ -63,7 +64,7 @@ class FVGState(StrEnum):
     ACTIVE    = "active"
     TESTED    = "tested"
     MITIGATED = "mitigated"
-    INVERTED  = "inverted"   # transitions the FVG entity into IFVG companion
+    INVERTED  = "inverted"   # 终态:触发 IFVG 伴生
 
 
 class IFVGState(StrEnum):
@@ -81,26 +82,28 @@ class FVGStrength(StrEnum):
 
 
 class FVG(BaseModel):
-    """Fair Value Gap — 3-candle geometric imbalance.
-
-    Authoritative structural identity. Downstream concepts (IFVG, Unicorn,
-    IRL…) may hold a ref to an FVG rather than re-deriving it.
-    """
-    model_config = ConfigDict(frozen=False)   # state mutates
-
-    id: UUID                            # stable
+    id: UUID
     symbol: str
     timeframe: Timeframe
     direction: FVGDirection
 
-    # The three anchor candles (timestamps only; detector does not copy OHLCV)
     left_ts:  datetime   # K[i-1]
     mid_ts:   datetime   # K[i]
     right_ts: datetime   # K[i+1]
 
-    # Geometric bounds (always top > bottom regardless of direction)
-    top:      Decimal
-    bottom:   Decimal
+    top:      Decimal    # 上沿
+    bottom:   Decimal    # 下沿
+
+    state: FVGState = FVGState.ACTIVE
+    state_history: list[tuple[FVGState, datetime]] = []
+
+    # Quality flags — never reject formation
+    strength: FVGStrength
+    has_displacement: bool | None    # None = 前 14 根无 ATR,不可判定
+    htf_aligned: bool | None = None  # Phase 7 Bias 引擎填充
+    in_killzone: bool | None = None  # Phase 4 时间引擎填充
+
+    inverted_into_id: UUID | None = None  # 若 INVERTED,指向伴生 IFVG
 
     @computed_field
     @property
@@ -112,39 +115,23 @@ class FVG(BaseModel):
     def size(self) -> Decimal:
         return self.top - self.bottom
 
-    # State machine
-    state: FVGState = FVGState.ACTIVE
-    state_history: list[tuple[FVGState, datetime]] = Field(default_factory=list)
-
-    # Quality modifiers (not formation conditions — §1)
-    strength: FVGStrength                 # weak | quietly_strong | exceptional
-    has_displacement: bool                # per DISPLACEMENT criteria (§4.3)
-    htf_aligned: bool | None = None       # populated by upstream bias engine, nullable in PILOT
-    in_killzone: bool | None = None       # populated by Phase 4 time engine, nullable in PILOT
-
-    # If inverted, points to the IFVG entity derived from this FVG
-    inverted_into_id: UUID | None = None
-
 
 class IFVG(BaseModel):
-    """Inversion FVG — formed when a parent FVG is body-closed-through in the
-    opposing direction. Direction is the OPPOSITE of the parent FVG.
-    """
     id: UUID
     parent_fvg_id: UUID
     symbol: str
     timeframe: Timeframe
-    direction: FVGDirection               # opposite of parent
+    direction: FVGDirection    # 与父 FVG 相反
 
-    top: Decimal                          # inherited from parent FVG
-    bottom: Decimal                       # inherited from parent FVG
-    formed_ts: datetime                   # close timestamp of the candle that inverted
+    top: Decimal               # 继承父 FVG
+    bottom: Decimal
+    formed_ts: datetime        # 触发 inversion 的 bar close 时间戳
 
     state: IFVGState = IFVGState.FORMED
-    state_history: list[tuple[IFVGState, datetime]] = Field(default_factory=list)
+    state_history: list[tuple[IFVGState, datetime]] = []
 
-    # Quality modifiers (per inversion_fvg.yaml high_probability_prerequisites)
-    had_stop_hunt_before: bool | None = None
+    # Quality flags
+    had_stop_hunt_before: bool | None = None   # Phase 4 前:用简化代理
     had_displacement_on_invert: bool = False
     in_killzone: bool | None = None
     htf_aligned: bool | None = None
@@ -155,180 +142,170 @@ class IFVG(BaseModel):
         return (self.top + self.bottom) / Decimal(2)
 ```
 
-**Design call** — FVG and IFVG are **separate entities linked by id**. When an FVG inverts, it stays in `FVGState.INVERTED` (terminal from the FVG side) and a new IFVG entity is created in `IFVGState.FORMED`. Rationale:
-
-- Audit / replay: "when did FVG X become IFVG?" answerable without losing history
-- Downstream analytics treat FVG-count and IFVG-count as distinct time series
-- Decision #15's "聚焦解决" is honored: both entities are emitted by the same detector module, same test suite
+**设计决定**: FVG 和 IFVG 分两个 entity, `parent_fvg_id` 关联。FVG 进 `INVERTED` 终态,同时创建新 IFVG(`FORMED`)。审计 / 回放友好,下游分析 FVG-count / IFVG-count 不混。
 
 ---
 
-## 3. Detection algorithm
+## 3. 检测算法
 
-Single-pass over a closed-bar stream. `Timeframe` is the target TF (usually 5m / 15m per FVG YAML `parameters.lookback_bars` budget).
+### 3.1 FVG formation (纯几何)
 
-### 3.1 FVG formation — pure geometry
-
-For each closed bar `K[i]` (i ≥ 2) in the stream:
+对每根已闭合 bar `K[i]`(i ≥ 2):
 
 ```
 if K[i-1].high < K[i+1].low:
-    # Bullish FVG (BISI)
-    top    = K[i+1].low
-    bottom = K[i-1].high
     direction = BULLISH
+    top       = K[i+1].low
+    bottom    = K[i-1].high
 elif K[i-1].low > K[i+1].high:
-    # Bearish FVG (SIBI)
-    top    = K[i-1].low
-    bottom = K[i+1].high
     direction = BEARISH
+    top       = K[i-1].low
+    bottom    = K[i+1].high
 else:
-    continue  # no gap
+    continue  # 无空缺
 ```
 
-Then apply filters:
+过滤:
 
 ```
-gap_size = top - bottom
-if gap_size < min_size_ticks * tick_size(symbol):
-    skip   # YAML parameter default min_size_ticks=1
+# 1. 最小空缺(YAML min_size_ticks=1,tick_size 从 config/instruments.yaml)
+if (top - bottom) < min_size_ticks * tick_size(symbol):
+    skip
 
+# 2. Doji 过滤(YAML min_body_ratio=0.5)
 mid_body  = abs(K[i].close - K[i].open)
 mid_range = K[i].high - K[i].low
 if mid_range == 0 or mid_body / mid_range < min_body_ratio:
-    skip   # YAML parameter default 0.5 — doji filter
+    skip
 
-# Weekend / NWOG / NDOG exclusion (§4.5):
+# 3. 跨 session break(周末 gap / NWOG / NDOG)不是 FVG
 if crosses_session_break(K[i-1].close_ts, K[i+1].open_ts):
-    skip   # not an FVG, belongs to NWOG/NDOG concepts (future PDA)
+    skip
 ```
 
-Emit the FVG with the quality modifiers from §3.3.
+通过 → emit,附 quality flags(§3.3)。
 
-### 3.2 FVG state transitions
+### 3.2 FVG 状态机
 
-Driven by each subsequent bar `K[j]` (j > i+1):
+每根后续 bar `K[j]`(j > i+1):
 
-| From | To | Condition |
+| From | To | 条件 |
 |---|---|---|
-| ACTIVE | TESTED | `K[j]` touches (high ≥ bottom AND low ≤ top) but does **not** wick past the opposite edge with respect to direction |
-| TESTED | MITIGATED | `K[j].low ≤ bottom` (bullish) / `K[j].high ≥ top` (bearish) — full fill touch, any part of bar |
-| ACTIVE | INVERTED | `K[j]` **body** closes through the full gap (see §3.4); triggers IFVG creation |
-| TESTED | INVERTED | same as above; triggers IFVG creation |
-| MITIGATED | INVERTED | (addition beyond YAML, per Patrick Q4) `K[j]` body closes past the opposite edge with the move qualifying as Displacement; triggers IFVG creation |
+| ACTIVE | TESTED | `K[j]` 触及 `[bottom, top]` 但未穿过反向边界 |
+| ACTIVE | MITIGATED | `K[j]` 直接穿到反向边界(跳过 TESTED) |
+| TESTED | MITIGATED | `K[j].low ≤ bottom`(bullish)/ `K[j].high ≥ top`(bearish) |
+| ACTIVE | INVERTED | `K[j]` **body** 完全穿过整个 FVG(§3.4) |
+| TESTED | INVERTED | 同上 |
+| MITIGATED | INVERTED | 同上 + 满足 displacement(Patrick Q4 补充) |
 
-Terminal from the FVG perspective: `MITIGATED` (if no later inversion) or `INVERTED` (after IFVG creation).
+终态: `MITIGATED`(无后续 inversion)或 `INVERTED`(触发 IFVG)。
 
-### 3.3 Quality modifiers (non-rejecting)
+### 3.3 Quality flags 计算
 
-Each FVG gets these flags on emit:
+- **`strength`**(YAML `strength_grades`):比较中间 K 和两侧
+  - `weak`: mid body 完全在 `K[i-1]` 范围内
+  - `quietly_strong`: mid 突破 `K[i-1]` 但 `K[i+1]` 内包 mid
+  - `exceptional`: mid 突破 `K[i-1]` 且 `K[i+1]` 继续延展
+- **`has_displacement`**: 中间 bar 的 `(high-low)` ≥ 1.5 × ATR14(conflicts #022 锁定)
+  - 前 14 根无 ATR → `None`
+  - Phase 2 inline 计算;Phase 4 `DisplacementDetector` 替换
+- **`htf_aligned` / `in_killzone`**: Phase 2 PILOT 填 `None`,Phase 4/7 后端回填
 
-- **`strength`**: per YAML `strength_grades` — compare the middle candle's body vs the outer candles:
-  - `weak`: mid body fully within prior candle range
-  - `quietly_strong`: mid body breaks prior range but K[i+1] is inside mid
-  - `exceptional`: mid breaks prior AND K[i+1] extends beyond mid
-- **`has_displacement`**: middle candle's (high-low) ≥ 1.5 × ATR14 on the same TF (conflicts #022 locked). This is a **local inline computation** for Phase 2; Phase 4 `DisplacementDetector` will expose a richer API that we'll switch to.
-- **`htf_aligned`**: `None` in PILOT (populated from Phase 7 bias engine when available)
-- **`in_killzone`**: `None` in PILOT (populated from Phase 4 time engine)
+### 3.4 IFVG formation (body close through)
 
-### 3.4 IFVG formation — body close through
-
-Trigger condition on each subsequent closed bar `K[j]`:
+严格 ICT 铁律: **"Price Must Close THROUGH the Gap. Not wick. Not partial touch."**
 
 ```
-# Bullish parent FVG (BISI): opposite = down
+# 父 FVG 方向为 bullish(BISI),反向 = 向下
 if parent.direction == BULLISH:
     body_top    = max(K[j].open, K[j].close)
     body_bottom = min(K[j].open, K[j].close)
-    if body_top < parent.bottom:           # body fully BELOW the FVG
-        trigger_inversion()                # body has closed through
+    if body_top < parent.bottom:       # body 完全在 FVG 下方
+        invert()                       # 触发
 
-# Bearish parent FVG (SIBI): opposite = up
+# 父 FVG 方向为 bearish(SIBI),反向 = 向上
 else:
     body_top    = max(K[j].open, K[j].close)
     body_bottom = min(K[j].open, K[j].close)
-    if body_bottom > parent.top:           # body fully ABOVE the FVG
-        trigger_inversion()
+    if body_bottom > parent.top:       # body 完全在 FVG 上方
+        invert()
 ```
 
-Key ICT rule (Ch 5 quote captured in YAML): **"Price Must Close THROUGH the Gap. Not wick. Not partial touch."** A wick that pokes through is not a trigger.
+Wick 探穿不触发。Body 部分穿也不触发。
 
-On trigger:
+触发后:
+1. 父 FVG `state = INVERTED`, `inverted_into_id = <新 IFVG.id>`
+2. 新 IFVG(反方向,继承 top/bottom,`state = FORMED`)
+3. 填 IFVG quality flags(§3.5)
 
-1. Set parent FVG `state = INVERTED`, `inverted_into_id = <new IFVG.id>`
-2. Create an IFVG with opposite direction, inheriting top/bottom
-3. Populate IFVG quality modifiers per §3.5
+### 3.5 IFVG quality flags
 
-### 3.5 IFVG quality modifiers (non-rejecting)
+- **`had_displacement_on_invert`**: 触发 bar 移动 ≥ 1.5 × ATR14
+- **`had_stop_hunt_before`**: 前 50 根内是否扫过 swing H/L
+  - Phase 2 代理: 扫描"被突破后被拒绝的 bar 极值";若代理不足 → `None`
+  - Phase 4 `LiquiditySweepDetector` 替换
+- **`in_killzone` / `htf_aligned`**: Phase 2 填 `None`
 
-Per `inversion_fvg.yaml` `high_probability_prerequisites`, all flags are advisory:
+### 3.6 IFVG 状态机
 
-- **`had_displacement_on_invert`**: the inverting bar's move is ≥ 1.5× ATR14 (same inline rule as §3.3)
-- **`had_stop_hunt_before`**: within `stop_hunt_lookback_bars` (default 50) prior bars, was a PDH/PDL/session H/L swept? **Phase 2 scope note**: swing detection is Phase 4 (`LIQUIDITY_SWEEP`). In Phase 2 PILOT we compute a simplified proxy — any bar high/low within the lookback window that was later breached and rejected — and flag `None` if the proxy is insufficient. We document this explicitly so Phase 4 comes back and swaps in the real primitive.
-- **`in_killzone`** / **`htf_aligned`**: `None` in PILOT
-
-### 3.6 IFVG state transitions
-
-| From | To | Condition |
+| From | To | 条件 |
 |---|---|---|
-| FORMED | ACTIVE | one or more subsequent bars elapse without price re-entering the IFVG zone |
-| ACTIVE | TESTED | price re-enters [bottom, top] |
-| TESTED | VALIDATED | price leaves the zone in the IFVG's direction with a displacement bar |
-| TESTED | FAILED | body closes back through the zone in the parent FVG's original direction |
+| FORMED | ACTIVE | 后续 bar 未回测区间 |
+| ACTIVE | TESTED | 价格回到 `[bottom, top]` |
+| TESTED | VALIDATED | 从区间按 IFVG 方向离开 + displacement |
+| TESTED | FAILED | body 反向 close through 区间(回到原 FVG 方向) |
 
 ---
 
-## 4. Edge cases (design-time catalog)
+## 4. Edge cases 清单(27 条,驱动单测)
 
-Driving 20+ unit tests. Each is either caught by filters in §3 or explicitly tested.
-
-1. **Doji middle candle** → filtered by `min_body_ratio` (§3.1)
-2. **Weekend gap (Friday close → Sunday open)** → filtered by session-break check (§3.1); belongs to NWOG / NDOG
-3. **NDOG (overnight gap Monday-Thursday)** → same as #2, filtered
-4. **Micro-FVG below `min_size_ticks`** → filtered by size (§3.1)
-5. **FVG at exact 0-tick boundary** (`K[i-1].high == K[i+1].low`) → **not** an FVG (strict `<`, per YAML)
-6. **Consecutive FVGs from 4-candle structure** → detector runs per-bar; both get emitted if both geometric conditions hold
-7. **FVG immediately filled next bar (K[i+2])** → ACTIVE → MITIGATED on K[i+2]; no TESTED intermediate
-8. **Price wicks through FVG without body close** → remains TESTED (no inversion)
-9. **Body closes through FVG but only partially** → **not** INVERTED (strict rule: body must be fully past the opposite edge)
-10. **FVG inverted then re-inverted** → IFVG → FAILED; original FVG stays INVERTED (terminal); new FVG may form later independently
-11. **Stacked FVGs (one is nested inside another)** → both tracked independently; inner may hit MITIGATED while outer stays ACTIVE
-12. **Exceptionally large FVG (> 1% of price)** → no special handling; `size` field surfaces it for downstream
-13. **FVG formed on the last bar of the data window** → emitted; state stays ACTIVE; future bars may transition it
-14. **Gap on TF boundary** (e.g. new trading day on 1h TF) → check `is_closed` + session-break logic; treated same as weekend
-15. **Price enters FVG but parent bar is unclosed (realtime is_closed=False)** → **defer state transitions** until bar closes; realtime consumers must not act on unclosed bars
-16. **Multiple IFVGs from one chart** → each independent, linked by `parent_fvg_id`
-17. **FVG on Micro contract (MNQ tick=0.25) vs Standard (NQ tick=0.25)** → tick size from `config/instruments.yaml`; filters scale automatically
-18. **ATR computation edge cases** — first 14 bars lack ATR → `has_displacement = None` (not False); consumers know to treat as "unknown"
-19. **mitigated → inverted (Patrick Q4 addition)** → see §3.2 row 5
-20. **IFVG tested → failed** → parent direction is body-closed again → emitted as failed, IFVG terminal
-21. **Bar timestamps with sub-minute precision** — aggregator outputs minute-aligned; detector trusts that
-22. **Mixed timezone input** — all inputs must be UTC-aware (data_pipeline guarantees); detector asserts
-23. **DST boundary** — UTC input is immune; inherit the guarantee from upstream
-24. **Tick size change (contract roll)** → ADR-003 handles; detector uses the config value valid at `K[i].ts_utc`
-25. **Extremely low-volume bar in middle** → no effect; volume not part of FVG detection (ICT FVG is pure price geometry)
+1. Doji 中间 K → 过滤(`min_body_ratio`)
+2. 周末 gap(Fri close → Sun open)→ 过滤(session break)
+3. NDOG(工作日隔夜 gap)→ 过滤(session break)
+4. 微型 FVG 不足 `min_size_ticks` → 过滤
+5. 0-tick 边界(`K[i-1].high == K[i+1].low`)→ **不是** FVG(严格 `<`)
+6. 连续 FVGs(4 根 K 形成两个相邻几何结构)→ 各自独立 emit
+7. 形成当根直接 MITIGATED(K[i+2] 就填完)→ ACTIVE → MITIGATED 跳 TESTED
+8. Wick 探穿但 body 未穿 → 保持 TESTED 不 INVERTED
+9. Body 部分穿(未完全)→ **不** INVERTED
+10. Stacked FVGs(嵌套)→ 独立跟踪,内 MITIGATED 外 ACTIVE
+11. 超大 FVG(> 1% price)→ 无特殊处理,`size` 字段暴露给下游
+12. 数据窗末尾形成的 FVG → emit,state = ACTIVE,等未来 bar
+13. 跨 TF 边界(如 1H 换日)→ 按 session break 判
+14. 价格 enter FVG 时父 bar 未闭合(`is_closed=False`)→ **推迟** state 转移到 bar close
+15. 同一图表多个 IFVG → 独立,按 `parent_fvg_id` 溯源
+16. Micro vs Standard tick size → 从 `config/instruments.yaml` 读,滤波自动 scale
+17. ATR 前 14 根 → `has_displacement = None`(不是 False)
+18. MITIGATED → INVERTED(Q4 补充)→ §3.2 第 6 行
+19. IFVG TESTED → FAILED → 终态
+20. Bar timestamps 亚分钟精度 → aggregator 保证分钟对齐,detector 信任
+21. 输入混时区 → 输入必须 UTC-aware(data_pipeline 保证),detector assert
+22. DST 边界 → UTC 输入免疫
+23. Tick size 切换(合约 rollover,ADR-003)→ 用 `K[i].ts_utc` 时刻的 config
+24. 中间 bar 超低成交量 → 不影响(FVG 是纯价格几何)
+25. FVG INVERTED 后再形成新 FVG(同方向)→ 新 FVG 独立,与旧 FVG 无状态关联
+26. IFVG VALIDATED 后价格继续走 → 不再回 FAILED(终态)
+27. 极端 spike 单根 bar(高/低远离 body)→ body 过滤规则先把它判 doji-like
 
 ---
 
-## 5. Module layout
+## 5. 模块布局(合并 v1 的 quality.py)
 
 ```
 src/ict_trader/pda_engine/
-  __init__.py           # re-exports public types
-  base.py               # PDA base Protocol (for Phase 3 batch rollout)
-  models.py             # FVG / IFVG Pydantic (§2)
-  fvg.py                # FVGDetector  (§3.1-§3.3 formation + state)
-  ifvg.py               # IFVGDetector (§3.4-§3.6 inversion)
-  state_machine.py      # Shared state-machine helper (FVG + IFVG)
-  quality.py            # Non-rejecting quality flag computation (strength,
-                        # has_displacement, placeholder stop_hunt proxy)
+  __init__.py           # 公共类型 re-export
+  base.py               # PDA Protocol(Phase 3 批量 PDA 继承同形状)
+  models.py             # FVG / IFVG Pydantic(§2)
+  fvg.py                # FVGDetector + 质量标记函数(原 quality.py 合并进来)
+  ifvg.py               # IFVGDetector
+  state_machine.py      # FVG + IFVG 共用状态转移辅助
 
 tools/
-  visualize_pda.py      # Plotly overlay: read Parquet → run detectors →
-                        # annotate FVG rectangles + IFVG inversions + CE lines
+  visualize_pda.py      # Plotly overlay:Parquet → detector → 标注 + CE 线
+  pine_benchmark_compare.py   # Pine 对齐度自动化对比脚本(§6.2)
 ```
 
-`pda_engine/base.py` defines the PDA Protocol so Phase 3's OB / Breaker / Propulsion / Unicorn / OTE modules follow the same shape. Exact signatures decided in this doc:
+PDA Protocol:
 
 ```python
 class PDADetector(Protocol):
@@ -338,121 +315,166 @@ class PDADetector(Protocol):
 
 ---
 
-## 6. Test matrix
+## 6. 测试矩阵
 
-### 6.1 Unit tests (target: 25+ cases)
+### 6.1 Unit(27 case,映射 §4)
 
-Grouped by concept. File: `tests/unit/pda/test_fvg.py` and `tests/unit/pda/test_ifvg.py`.
+文件: `tests/unit/pda/test_fvg.py` + `test_ifvg.py`
 
-**Formation (FVG)** — 7 cases:
-- T1 Bullish FVG from 3 clean candles → correct top/bottom/ce/direction
-- T2 Bearish FVG from 3 clean candles
-- T3 No-FVG case (overlapping wicks)
-- T4 Doji middle → filtered
-- T5 Below min_size_ticks → filtered
-- T6 Weekend gap → filtered (with synthetic session-break marker)
-- T7 Exact-boundary (high == low) → filtered (strict `<`)
+分组:
+- Formation(FVG)× 7: T1-T7 覆盖 edge case 1-6
+- State transitions(FVG)× 8: T8-T15 覆盖 edge case 7-10, 18
+- Quality modifiers × 5: T16-T20 覆盖 edge case 17
+- IFVG formation + state × 7: T21-T27 覆盖 edge case 19, 26
 
-**State transitions (FVG)** — 8 cases:
-- T8 ACTIVE → TESTED (wick enters)
-- T9 ACTIVE → MITIGATED (direct fill next bar, skips TESTED)
-- T10 TESTED → MITIGATED (wick deep, then full fill bar)
-- T11 ACTIVE → INVERTED (body close through)
-- T12 TESTED → INVERTED
-- T13 MITIGATED → INVERTED (Patrick Q4 addition)
-- T14 Wick-only through (no body) → stays TESTED (not INVERTED)
-- T15 Stacked FVGs independent state tracking
+### 6.2 Pine benchmark(自动化,二值化输出)
 
-**Quality modifiers** — 5 cases:
-- T16 strength=weak (mid body inside prior range)
-- T17 strength=quietly_strong
-- T18 strength=exceptional
-- T19 has_displacement True (large mid bar)
-- T20 has_displacement None (first 14 bars)
+- Benchmark: **"FVGs & CEs + Alerts" by twingall**(https://www.tradingview.com/v/5MXFwNal/)
+- 对比方法(SOUL 要求二值化、可复现):
+  1. `tools/pine_benchmark_compare.py` CLI 接受:
+     - `--symbol MNQ1! --tf 5m --window 40h`
+     - 代码 detector 输出 list[FVG]
+     - 经 TV MCP `data_get_pine_labels` + `data_get_pine_boxes` 读 twingall 指标画的 FVG 框
+  2. 脚本按 `ts_utc` 配对两侧 FVG,做 diff:
+     - 几何匹配:top/bottom 差 ≤ 1 tick
+     - mitigation 状态匹配:代码 MITIGATED ↔ twingall 指标停止绘制
+  3. 输出 JSON 报告:`{matched: N, missed: M, false_positive: F, alignment_pct: X}`
+  4. CI hard gate: **`alignment_pct ≥ 70%`**(ADR-004 §Decision.4 硬闸),低于 70 → 停 PILOT
+- 人工只看最终报告是否过 70,不参与对比判定
 
-**IFVG formation + state** — 7 cases:
-- T21 Bullish FVG body-closed-below → Bearish IFVG formed
-- T22 Bearish FVG body-closed-above → Bullish IFVG formed
-- T23 FORMED → ACTIVE (gap bars)
-- T24 ACTIVE → TESTED (retest)
-- T25 TESTED → VALIDATED (displacement continuation)
-- T26 TESTED → FAILED (body close back)
-- T27 Wick-only test through → remains TESTED (not failed)
+### 6.3 Sanity check(视觉)
 
-### 6.2 Integration: Pine benchmark alignment (ADR-004 §Decision.4)
-
-- Benchmark: **"FVGs & CEs + Alerts" by twingall** (https://www.tradingview.com/v/5MXFwNal/)
-- Method: for MNQ1! M5 over the largest window we can pull without Stage D (~40 hours), code emits FVGs; we screenshot TV with the Pine indicator active; a manual cross-check records:
-  - Pine FVG count vs code FVG count (exact match target ≥ 90%)
-  - Each overlapping FVG: top / bottom / CE within 1 tick
-  - State divergence (Pine mitigation vs code MITIGATED state)
-- **Hard gate**: ≥ 70% match on FVG count AND ≥ 70% overlap on detected entities. Below → stop PILOT, revisit YAML / design / code.
-- Script: `tools/pine_benchmark_compare.py` — takes a screenshot + CSV export of twingall's FVG levels and compares to code output; produces a diff report.
-
-### 6.3 Sanity check (visual)
-
-`tools/visualize_pda.py` renders Plotly chart with FVG overlays. Patrick eyeballs ~20-50 FVGs on recent MNQ M5 and grades each (pass/fail). Rate ≥ 85% required per Phase 2 DoD.
+`tools/visualize_pda.py` Plotly 标注 FVG + IFVG + CE 线。Patrick 盯 ~20-50 FVG,逐个 pass/fail。一致率 ≥ 85% 通过。
 
 ---
 
-## 7. Performance budget
+## 7. 性能预算
 
-Per IMPLEMENTATION_PLAN Phase 2 DoD: single-bar detection < 10 ms.
-
-- Per-bar work is O(1) for formation (fixed-size window) + O(active_FVGs) for state transitions
-- With `lookback_bars=500` and typical active-FVG count ≤ 50, worst case is well under 1 ms in pure Python
-- ATR-14 maintained incrementally; no scan-back per bar
-
----
-
-## 8. Phase 2 scope out-of-bounds (explicit)
-
-Not in Phase 2:
-- **Unicorn** (FVG ∩ Breaker overlap) — Phase 6
-- **OTE Zone** — Phase 3
-- **1st Presented FVG** (Ch 21 construct) — Phase 5+
-- **Displacement detector module** — Phase 4; replace Phase 2 inline proxy then
-- **Killzone / session time engine** — Phase 4
-- **Bias LLM integration** — Phase 7
-- **Real-time streaming detection** — Phase 2 works on closed bars only. Realtime update path from Stage C-rt + Aggregator.update_realtime exists but is not wired into FVG yet; Phase 5 wires the full pipeline.
+Phase 2 DoD: 单 bar 检测 < 10 ms。
+- Formation O(1)(固定窗口),state transition O(active_FVGs)
+- 典型 active ≤ 50,纯 Python << 1 ms
+- ATR-14 增量维护,无回扫
 
 ---
 
-## 9. Acceptance criteria (Phase 2 DoD mapping)
+## 8. Out-of-bounds(明确不做)
 
-| DoD item (from IMPLEMENTATION_PLAN Phase 2) | This doc covers |
+- **Unicorn**(FVG ∩ Breaker)→ Phase 6
+- **OTE Zone** / **Order Block** / **Breaker** / **Propulsion** → Phase 3
+- **1st Presented FVG** → Phase 5+
+- **Displacement 独立 detector** → Phase 4(Phase 2 inline 代理)
+- **Killzone / session 时间引擎** → Phase 4
+- **Bias LLM** → Phase 7
+- **实时流检测接入** → Phase 2 仅处理已闭合 bar。实时路径 `Stage C-rt → Aggregator.update_realtime` 已通,但 Phase 5 才接入 FVG pipeline
+
+---
+
+## 9. Acceptance(Phase 2 DoD)
+
+| DoD | 本 doc 覆盖 |
 |---|---|
-| Unit tests ≥ 20 cases | §6.1 lists 27 cases |
-| Sanity-check agreement ≥ 85% | §6.3 visual review |
-| Pine benchmark ≥ 70% | §6.2 methodology |
-| Performance < 10 ms/bar | §7 budget |
-| Determinism (same input → same output 100 runs) | implementation tests no RNG, covered in §6.1 |
-| `/review` no CRITICAL | gstack pass after code complete |
-| Patrick's subjective "对 FVG 检测心里有底了" | subjective, PILOT-level |
+| Unit tests ≥ 20 | §6.1 列 27 |
+| Sanity check ≥ 85% | §6.3 视觉 |
+| Pine benchmark ≥ 70% | §6.2 **自动化脚本硬闸** |
+| 性能 < 10 ms/bar | §7 |
+| 确定性(100 次同结果) | 代码无 RNG,§6.1 覆盖 |
+| `/review` 无 CRITICAL | gstack 实施后跑 |
+| **L4 接入**(SOUL 加) | **§12** |
+| Patrick 主观"心里有底了" | PILOT-level 主观 |
 
 ---
 
-## 10. TODO after Phase 2 PILOT passes
+## 10. Phase 2 PILOT 通过后的 TODO
 
-Recorded so we do not forget:
-
-1. **Reconcile `fair_value_gap.yaml`**: move `"必须由真正的 displacement (位移) 产生"` from `formation_conditions.required` into a new `quality_modifiers` / `strength_grades` context. Patrick approves change.
-2. **Add entry to `knowledge/conflicts.md`**: document "FVG formation — displacement is modifier not prerequisite" with Patrick 2026-04-24 ruling as authoritative.
-3. **Replace Phase 2 inline displacement / stop-hunt proxies** with Phase 4 `DisplacementDetector` / `LiquiditySweepDetector` modules; adjust `has_displacement` / `had_stop_hunt_before` callers.
-4. **Backfill HTF-alignment and Killzone flags** once Phase 4 (time) and Phase 7 (bias LLM) ship; `None` → proper `bool`.
+1. **修 `fair_value_gap.yaml`**: `formation_conditions.required` 里的 displacement 移到新 `quality_modifiers` 节(或 `strength_grades` 上下文)。
+2. **加 `knowledge/conflicts.md` 条目**:"FVG formation — displacement is modifier not prerequisite, ruled 2026-04-24"。
+3. **替换 Phase 2 inline 代理**: `DisplacementDetector`(Phase 4) / `LiquiditySweepDetector`(Phase 4)就位后,`has_displacement` / `had_stop_hunt_before` 切换过去。
+4. **回填 HTF/Killzone flags**: Phase 4 / Phase 7 上线后,`None` → `bool`。
 
 ---
 
-## 11. Review questions for Patrick
+## 11. 决策点清单(二值化,给定调)
 
-Before implementation starts:
+每条一行回答,我按你定的干:
 
-- [ ] §1 YAML override approved?
-- [ ] §2 data structure shape OK? (especially: `state_history` kept as list on the model vs separate audit log)
-- [ ] §3.2 row 5 MITIGATED → INVERTED transition wording OK?
-- [ ] §3.4 strict "body fully through" rule matches your interpretation?
-- [ ] §5 module layout OK?
-- [ ] §6.2 Pine benchmark methodology OK? (screenshot + manual cross-check + script; or should we go more automated)
-- [ ] §10 post-PILOT TODO list complete?
+| # | 决策点 | 我的推荐 | 等你定 |
+|---|---|---|---|
+| D1 | YAML override(§1)生效 | **是** | □ 是 / □ 否 |
+| D2 | FVG/IFVG 分两 entity,`parent_fvg_id` 关联(§2) | **是** | □ 是 / □ 否 |
+| D3 | MITIGATED → INVERTED 转移(§3.2 Q4 补充) | **加** | □ 加 / □ 不加 |
+| D4 | "body 完全穿过" 严格定义(§3.4 body_top/bottom 判) | **严格** | □ 严格 / □ 放宽 |
+| D5 | 模块布局(§5,合并 quality.py) | **合并** | □ 合并 / □ 分拆 |
+| D6 | Pine benchmark 走自动化脚本(§6.2) | **自动化** | □ 自动化 / □ 手工 |
+| D7 | Phase 2 inline `has_displacement` + `had_stop_hunt_before` 代理(§3.3/3.5)用到 Phase 4 | **接受** | □ 接受 / □ 提前 Phase 4 相关模块 |
+| D8 | §4 edge case 27 条全做单测 | **全做** | □ 全做 / □ 选 ≥ 20 |
 
-Once you green-light, I start implementation from `pda_engine/models.py` outward.
+---
+
+## 12. L4 接入视角(SOUL 加)
+
+### 12.1 FVG 在 Top-Down 链条里的位置
+
+SOUL 的交易决策链:
+
+```
+HTF Bias (Monthly/Weekly/Daily)
+    ↓
+Daily Profile (Weekly Profile 12 分支)
+    ↓
+Session Bias (London / NY AM / NY PM)
+    ↓
+Killzone / Macro 时间窗
+    ↓
+HTF PD Array  ← FVG/IFVG 在这里(主要 M15/H1)
+    ↓
+LTF CISD / MSS 确认  ← FVG/IFVG 也可在这里(M5/M1 作为 entry refinement)
+    ↓
+Entry / SL / TP(布尔输出)
+```
+
+**FVG 是这条链的中间关节**。Phase 2 detector 的输出就是:这条链 "HTF PDA" 和 "LTF 确认" 两节的原料。
+
+### 12.2 输出给谁消费
+
+即使 Phase 2 不实现下游,detector 的 interface 必须对齐下游需求:
+
+| 下游消费者 | 来自 FVG detector 的字段 | 用途 |
+|---|---|---|
+| Phase 5 Confluence Ranker | `strength`, `size`, `has_displacement`, `direction`, `ce` | 打分 |
+| Phase 6 Entry Model(Unicorn / IFVG Entry) | `top`, `bottom`, `ce`, `state`, `parent_fvg_id` | 入场位 + SL anchor + IFVG 触发 |
+| Phase 7 Bias LLM | `symbol`, `timeframe`, `direction`, `state`, `strength`, `ts_utc` range | 叙事生成原料(例: "M15 bullish FVG active at 19850 since 13:00") |
+| Phase 8 Trading Plan | active FVG 列表(过滤 `state in {ACTIVE, TESTED}`)| 当日候选 PDA |
+| Phase 10 Order Manager | `mitigated` event / `inverted` event | SL 动态移动 / position 管理触发 |
+
+**所以 detector 必须保证**:
+- 所有上面字段的 Pydantic schema 稳定(Phase 2 冻结,Phase 3+ 不改)
+- `state_history` 留完整轨迹(Phase 10 position 管理需要 "什么时候被 mitigated")
+- Event 化输出可选:detector 除了返回 list[FVG],还可在每次 state 转移时 emit event (未来接 Redis pub/sub)
+
+### 12.3 Phase 2 PILOT 的 L4 最小闭环
+
+即使 Phase 6 Entry Model 不在 Phase 2 scope,Phase 2 必须证明 L4 通:
+
+- **最小 demo 脚本** `tools/fvg_l4_demo.py`: 拉 MNQ 历史 → 跑 FVG detector → 模拟 "FVG.state 进入 TESTED 时假装下一笔 paper 单" → 打印 pseudo-entry 清单 + 对应 SL(FVG 反向边界)+ TP(ICT 默认 1:2 RR)
+- 这**不是**真实下单,是一个 dry-run 验证 "detector 输出**可以驱动**下单逻辑"
+- 跑通 = PILOT 有交付价值的证据
+- 跑不通 = detector schema 设计有洞,回补
+
+---
+
+## 13. 动手前的 gate
+
+D1-D8 定调后,我按顺序实施:
+
+1. `pda_engine/models.py`(§2)
+2. `pda_engine/base.py`(Protocol)
+3. `pda_engine/fvg.py`(§3.1-3.3 formation + state + quality)
+4. `pda_engine/ifvg.py`(§3.4-3.6)
+5. `pda_engine/state_machine.py`(shared)
+6. `tests/unit/pda/test_fvg.py` + `test_ifvg.py`(§6.1)
+7. `tools/pine_benchmark_compare.py`(§6.2)
+8. `tools/visualize_pda.py`(§6.3)
+9. `tools/fvg_l4_demo.py`(§12.3 最小闭环)
+10. 跑 3 个 gate: 单测绿 / Pine ≥ 70% / L4 demo 跑通
+11. Patrick 视觉 sanity check
+12. PILOT 通过 → commit + §10 TODO 落地(修 YAML + conflicts.md)
