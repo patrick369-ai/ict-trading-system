@@ -1,0 +1,656 @@
+id: WEEKLY_PROFILE_BIAS
+name_cn: 周内 Profile (Bias 引擎消费视图)
+name_en: Weekly Profile (Bias Engine Consumption View)
+aliases: [Weekly Profile 12 Branches, Weekly Bias Profile, ICT Weekly Profile (Bias)]
+category: bias
+subcategory: weekly_profile
+complexity: composite
+status: draft_phase6_to_phase7_knowledge_base
+notes_top: |
+  本 YAML 是 Phase 7 Daily Bias 引擎(`bias_engine/daily.py`)和
+  Weekly Bias Engine 的"消费视图":把 `concepts/structure/weekly_range_profile.yaml`
+  里 12 个 variants 的"识别 / pivot / 路径"信息按 **Bias 引擎所需的字段格式**
+  重新组织,**不复述定义**(定义以 structure/weekly_range_profile.yaml v1.0 为准)。
+
+  ★★★ 与 Decision #21 (FVG 识别铁则) 一致的"识别 vs 质量"分离:
+    - trigger_conditions:**纯结构 / 时间 / 几何**(周一开盘相对前周收盘 +
+      HTF 位置 + 周内 day-of-week 表现)。**不**包含"在 Killzone 内"
+      "ATR 充足""displacement 强""HTF aligned"等 quality 判定。
+    - quality_modifiers:Killzone / NWOG-NDOG 位置 / DXY 配合 / SMT /
+      经济日历环境,**只调 confidence,不影响 profile 是否被识别**。
+    - Bias 引擎按 quality flag 给 confidence 打分,>=0.8 才进 80% 硬闸的样本池。
+
+source_refs:
+  - file: knowledge/concepts/structure/weekly_range_profile.yaml
+    section: "v1.0 12 variants 全展开 (上游真值源)"
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m06-m07.md
+    section: "Lec 6_01 Market Profile 3 态 + Lec 7_02 12 种 Weekly Range Profile"
+  - file: docs/reading-reports/mastering-weekly-profiles.md
+    section: "Classic Expansion / Mid-Week Reversal / Consolidation Reversal (3 个高概率子集)"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 1 Weekly Engineering 全书开篇 + Ch 33 Weekday Profile (正交维度)"
+  - file: docs_extraction/ict_core_framework.md
+    section: "Weekly Profiles (12种) 清单"
+  - inventory_ref: "concepts_inventory.md › profiles › WEEKLY_RANGE_PROFILE (冲突 #012 裁决: 12 种全展开)"
+  - decision_ref: "Project_Memory_and_Strategy.md 决策 20 #5 (80% 硬闸驱动) + 决策 21 (识别/质量分离铁则)"
+
+# ========== 定义层(指针,不复述) ==========
+definition:
+  short: "周线 candle 的 12 种 OHLC/OLHC 形态;周内每日 bias 推演的母模板。"
+  detailed: >
+    Weekly Profile (周内剧本) 是 ICT 对"一周 5 天价格如何交付"的 12 种模板。
+    Bias 引擎在 Sun 18:00 ET 周 open 后开始尝试匹配,周二之前主要是"候选",
+    周三 / 周四确认 pivot day, 周五观察是否 close-near-extreme 完成 profile。
+
+    本 YAML 中 12 个 variant_ref 指向 structure/weekly_range_profile.yaml
+    的 12 个 ID(I..XII), **不重复定义**。本 YAML 只补充 Bias 引擎消费所需的:
+    - 识别条件(纯结构,符合 Decision #21)
+    - 周内每日 ETH/RTH 路径(描述性)
+    - 关键时间锚点(Sun open / Mon NY AM KZ / Wed mid / Fri close)
+    - 与 NWOG / NDOG 的交互关系(消费,不是 detection)
+    - 历史 base rate 占位字段
+
+# ========== Profile 与 NWOG / NDOG 的交互(概念分层,锁 Decision #21) ==========
+gap_consumption_layer: |
+  本 Bias 引擎"消费"NWOG / NDOG 的位置,**不识别**它们(NWOG/NDOG detector 是 Phase 5 责任)。
+
+  关系:
+  - **NWOG (周末 gap, Fri 16:59 → Sun 18:00 ET, 5 周生命周期)**
+    - 周一开盘价 vs **当周 NWOG** 决定起始 quality 修饰:
+      - Mon 开在 NWOG 内部 → 周内首日"pickback to CE"概率高 → Profile I/II/V/VI 加权
+      - Mon 开在 NWOG 上下沿 → 偏向 single-direction expansion → Profile VII/VIII 加权
+      - Mon 显著跳过 NWOG → 大概率"先回填 NWOG 的 CE"再启动 → Profile XI/XII 反转 setup 加权
+    - **历史 NWOG (上周 / 上 2 周等) 仍处 active 状态(<5 周)** → 作为 weekly DOL 候选;
+      若 primary_dol 命中 historical NWOG CE → 增加 Profile I/II 在前两日打 weekly extreme 的可能
+  - **NDOG (日开 gap, 17:00 → 18:00 ET, 5 天生命周期)**
+    - 每日 NDOG 在 daily candle 内的 fill 节奏由 **Daily Candle Theory** 引擎处理;
+      Weekly Profile 引擎只用其周累计行为做反向校验:
+      - Mon-Wed 三天连续被同侧 NDOG fill → 强 Classic Expansion (I/II/VII/VIII)
+      - 任一日 NDOG 反向被 sweep + 反转 → 触发 Mid-Week Reversal (V/VI/XI/XII)
+
+  禁止话术: "Weekly Profile 过滤 NWOG/NDOG"。正确话术:
+  "Weekly Profile 引擎按 NWOG/NDOG 位置 / 是否 active / fill 行为 调整候选 profile 概率"。
+
+# ========== 12 个 variants 的 Bias 引擎消费视图 ==========
+# 每个 variant 必含字段(锁定):
+#   variant_ref: 指向 structure/weekly_range_profile.yaml 的 ID
+#   trigger_conditions: 纯结构(Decision #21 铁则,不混 quality)
+#   typical_path: 周内 5 天 ETH/RTH 描述性路径
+#   time_anchors: Sun_open / Mon_NY_AM / Tue_NY_AM / Wed_mid / Thu_NY_AM / Fri_close 各锚点的预期
+#   nwog_ndog_interaction: 与 gap PDA 的交互(消费)
+#   pivot_day: 周内 high/low 形成日(候选)
+#   base_rate_placeholder: Phase 7 backtest 后填 (历史出现率)
+#   accuracy_placeholder: Phase 7 backtest 后填 (该 profile 触发后方向命中率,服务 80% 硬闸)
+#   quality_modifiers: Bias confidence 修饰因子(killzone / DXY / SMT / 经济日历)
+variants:
+
+  - variant_ref: I_CLASSIC_TUESDAY_LOW
+    direction: bullish
+    pivot_day_candidate: [Tuesday]
+    trigger_conditions:
+      structural:
+        - "Sun open + Mon ETH 形成本周 low 的候选(weekly low 的最先尝试日)"
+        - "Mon close < Sun open OR 周一 ETH 低于上周收 + 周一 NY AM 没有击穿前周低"
+        - "Tuesday low > Monday low 或 Tuesday low touch & reject 上周低 / EQH-EQL 簇 / weekly NWOG 下沿"
+        - "周二 NY AM session 内出现 *某种 reversal seed*(detector 输出:swing low + 上影 / CISD candidate / MSS candidate);**本 YAML 不规定具体 detector 阈值**,由 Phase 5 Structure 引擎判定"
+      structural_invalidation:
+        - "Wed close < Tue low → profile failed (回退 candidate)"
+    typical_path:
+      Sunday_open: "Sun 18:00 ET 开盘附近,可能与上周收盘有 NWOG"
+      Monday: "ETH 探低,RTH 横盘或小幅下探,Mon 不是 weekly low 的最终位置但是候选起点"
+      Tuesday: "**周低形成在 Discount 区域(weekly_range 的 ≤ 0.5 quadrant)**;Tue NY AM KZ 内 sweep + reverse"
+      Wednesday: "从 Tue Low 反弹启动;Wed 不破 Tue Low"
+      Thursday: "上涨确认,常 break 周高的前段 candidate"
+      Friday: "接近 weekly high 收盘;OLHC 顺序"
+    time_anchors:
+      Sun_open: "标记 Sun 18:00 ET 开盘价;若 NWOG 显著(> 0.5 ATR_W),记下 NWOG.gap_low / gap_high"
+      Mon_NY_AM_KZ: "08:30-11:30 ET (指数);若 Mon 不破前周 low → bullish 候选保留"
+      Tue_NY_AM_KZ: "★ 关键观察窗:Tue 周低预期落点;sweep PDL/PWL 后 reversal seed 触发 candidate=>confirmed"
+      Wed_mid: "Wed 13:00 ET 前: Tue Low 必须 hold (4-Candle Rule swing low 形成);否则降级"
+      Thu_NY_AM_KZ: "上行延续,可分 partial"
+      Fri_close: "16:00 ET 收盘 close 应位于 weekly_range 的 >= 0.7 quadrant,确认 OLHC"
+    nwog_ndog_interaction:
+      nwog: "Sun open 开在 NWOG 上沿之上 + Tue Low 触达 NWOG.ce 后反弹 → 强 +qual"
+      ndog: "Mon NDOG 反向 swept (price below 17:00 close) + 18:00 reverse → 强加权"
+    pivot_day_high_low:
+      weekly_low_day: Tuesday
+      weekly_high_day: Friday
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest"  # 占位
+      direction_accuracy_30day: "TBD_phase7_backtest"
+    quality_modifiers:
+      killzone: "Tue NY AM KZ 内 reversal → +0.15 confidence;在 lunch / Asia 内 → -0.10"
+      htf_alignment: "Monthly bias bullish + Weekly bias bullish → +0.20"
+      dxy_smt: "DXY bearish 同步 + ES/NQ/YM SMT 一致 → +0.10"
+      economic_calendar: "Tue 无高冲击新闻 → +0.05;Tue FOMC / CPI → -0.20"
+
+  - variant_ref: II_CLASSIC_TUESDAY_HIGH
+    direction: bearish
+    pivot_day_candidate: [Tuesday]
+    trigger_conditions:
+      structural:
+        - "Sun open + Mon ETH 形成本周 high 的候选"
+        - "Mon close > Sun open AND 周一 NY AM 没有击穿前周高的更大 leg"
+        - "Tuesday high < Monday high (ICT 场景中 Tue 是 sweep PDH / PWH 的 final high) 或 Tuesday touch & reject 上周高 / weekly NWOG 上沿"
+        - "周二 NY AM session 出现 reversal seed (Phase 5 Structure detector 输出)"
+      structural_invalidation:
+        - "Wed close > Tue high → profile failed"
+    typical_path:
+      Sunday_open: "Sun 18:00 开盘,可能 NWOG"
+      Monday: "ETH 探高,RTH 横盘或小幅上探"
+      Tuesday: "**周高形成在 Premium 区域(weekly_range >= 0.5)**;Tue NY AM sweep + reverse"
+      Wednesday: "从 Tue High 下跌启动;Wed 不破 Tue High"
+      Thursday: "延续下跌"
+      Friday: "接近 weekly low 收盘;OHLC 顺序"
+    time_anchors:
+      Sun_open: "Sun open + NWOG 标记"
+      Mon_NY_AM_KZ: "Mon 不破前周 high → bearish 候选保留"
+      Tue_NY_AM_KZ: "★ 关键观察:sweep PDH/PWH 后 reversal seed"
+      Wed_mid: "Tue High hold;否则降级"
+      Thu_NY_AM_KZ: "下行延续"
+      Fri_close: "weekly_range <= 0.3 quadrant"
+    nwog_ndog_interaction:
+      nwog: "Sun open 开在 NWOG 下沿之下 + Tue High 触达 NWOG.ce 后反落 → 强 +qual"
+      ndog: "Mon NDOG 反向 swept up + 18:00 reverse down → 加权"
+    pivot_day_high_low:
+      weekly_high_day: Tuesday
+      weekly_low_day: Friday
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest"
+      direction_accuracy_30day: "TBD_phase7_backtest"
+    quality_modifiers:
+      killzone: "Tue NY AM KZ 内 reversal → +0.15"
+      htf_alignment: "Monthly bearish + Weekly bearish → +0.20"
+      dxy_smt: "DXY bullish 同步 + SMT → +0.10"
+      economic_calendar: "Tue 无高冲击新闻 → +0.05"
+
+  - variant_ref: III_WEDNESDAY_LOW
+    direction: bullish
+    pivot_day_candidate: [Wednesday]
+    trigger_conditions:
+      structural:
+        - "Mon close < Sun open AND Tue close < Mon close (前两日连续下行)"
+        - "Wed Low < Tue Low (Wed 是 weekly low 的最终位置)"
+        - "Wed 周低落在 Discount 区域 + reversal seed (Phase 5 输出)"
+      structural_invalidation:
+        - "Thu close < Wed low → profile failed (转 III* 延后到 Thu)"
+    typical_path:
+      Monday: "下跌或横盘,Mon close < Sun open"
+      Tuesday: "继续下跌,Tue close < Mon close"
+      Wednesday: "**周低形成**;Wed sweep PWL / 上周低 + reverse"
+      Thursday: "反弹启动"
+      Friday: "确认上涨,close 在 weekly_range >= 0.5"
+    time_anchors:
+      Sun_open: "标记"
+      Mon_NY_AM_KZ: "下行 candidate"
+      Tue_NY_AM_KZ: "下行延续"
+      Wed_NY_AM_KZ: "★★ 关键观察窗:Wed 周低预期落点;Day of Week 70% 规则核心日"
+      Wed_London_Close: "Wed London Close (10:00 ET) 前必须出 reversal seed"
+      Thu_NY_AM_KZ: "反弹延续"
+      Fri_close: "weekly_range >= 0.5 quadrant 收盘"
+    nwog_ndog_interaction:
+      nwog: "Wed Low 触达 NWOG.ce 后反弹 → 强 +qual"
+      ndog: "Wed NDOG sweep down (诱空) + 反转 → 强加权"
+    pivot_day_high_low:
+      weekly_low_day: Wednesday
+      weekly_high_day: Friday
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest"
+      direction_accuracy_30day: "TBD_phase7_backtest"
+    quality_modifiers:
+      killzone: "Wed NY AM 内 reversal → +0.20 (Wednesday Phenomenon 加成)"
+      htf_alignment: "Monthly bullish + Weekly bullish → +0.20"
+      dxy_smt: "DXY bearish + SMT → +0.10"
+      economic_calendar: "Wed 无 FOMC → +0.05"
+
+  - variant_ref: IV_WEDNESDAY_HIGH
+    direction: bearish
+    pivot_day_candidate: [Wednesday]
+    trigger_conditions:
+      structural:
+        - "Mon close > Sun open AND Tue close > Mon close"
+        - "Wed High > Tue High"
+        - "Wed 周高落在 Premium 区域 + reversal seed"
+      structural_invalidation:
+        - "Thu close > Wed high → profile failed"
+    typical_path:
+      Monday: "上涨或横盘"
+      Tuesday: "继续上涨"
+      Wednesday: "**周高形成**"
+      Thursday: "下跌启动"
+      Friday: "确认下跌"
+    time_anchors:
+      Wed_NY_AM_KZ: "★★ 关键观察:sweep PWH / 上周高后 reversal seed"
+      Wed_London_Close: "Wed London Close 前必须出 reversal seed"
+      Fri_close: "weekly_range <= 0.5 quadrant 收盘"
+    nwog_ndog_interaction:
+      nwog: "Wed High 触达 NWOG.ce 后反落 → 强 +qual"
+      ndog: "Wed NDOG sweep up (诱多) + 反转 → 强加权"
+    pivot_day_high_low:
+      weekly_high_day: Wednesday
+      weekly_low_day: Friday
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest"
+      direction_accuracy_30day: "TBD_phase7_backtest"
+    quality_modifiers:
+      killzone: "Wed NY AM 内 reversal → +0.20"
+      htf_alignment: "Monthly bearish + Weekly bearish → +0.20"
+      dxy_smt: "DXY bullish + SMT → +0.10"
+
+  - variant_ref: V_CONSOLIDATION_THU_BULLISH_REVERSAL
+    direction: bullish
+    pivot_day_candidate: [Thursday]
+    trigger_conditions:
+      structural:
+        - "Mon-Wed 形成 consolidation:`(weekly_range_so_far) < 0.5 * weekly_ATR_5w_avg`"
+        - "Thu Low > Wed Low OR Thu sweep Wed Low + reverse"
+        - "Thu (typically 14:00 ET 后, ECB / Jobless 新闻发酵后) bullish reversal seed"
+      structural_invalidation:
+        - "Fri close < Thu low → profile failed"
+    typical_path:
+      Mon_to_Wed: "盘整 (Consolidation),三日 high-low range 窄"
+      Thursday: "**14:00 ET 新闻后反转向上**"
+      Friday: "延续上涨"
+    time_anchors:
+      Mon_to_Wed: "三日 weekly_range 窄,合并 NWOG.gap_low/high 内大概率横盘"
+      Thu_London_KZ: "可能 fake-out"
+      Thu_NY_AM_KZ: "可能 sweep,但不是关键反转点"
+      Thu_14_00_ET: "★★ 关键观察:14:00 ET 经济数据 / FED 讲话后 reversal"
+      Fri_close: "weekly_range 突破至上侧"
+    nwog_ndog_interaction:
+      nwog: "consolidation 包围 weekly NWOG → 一旦破 NWOG 上沿则 profile 触发"
+      ndog: "Thu NDOG break = profile 触发的早期 signal"
+    pivot_day_high_low:
+      weekly_low_day: "Mon-Wed 任一日"
+      weekly_high_day: Friday
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest"
+      direction_accuracy_30day: "TBD_phase7_backtest"
+    quality_modifiers:
+      killzone: "Thu NY PM (14-15) reversal → +0.15"
+      economic_calendar: "Thu Jobless / ECB / FOMC 续盘讲话 → +0.10 (Thursday Catalyst Effect)"
+      htf_alignment: "Monthly bullish + Weekly bullish → +0.15"
+
+  - variant_ref: VI_CONSOLIDATION_THU_BEARISH_REVERSAL
+    direction: bearish
+    pivot_day_candidate: [Thursday]
+    trigger_conditions:
+      structural:
+        - "Mon-Wed consolidation 同 V"
+        - "Thu High < Wed High OR Thu sweep Wed High + reverse"
+        - "Thu 14:00 ET bearish reversal seed"
+      structural_invalidation:
+        - "Fri close > Thu high → profile failed"
+    typical_path:
+      Mon_to_Wed: "盘整"
+      Thursday: "**14:00 ET 新闻后反转向下**"
+      Friday: "延续下跌"
+    time_anchors:
+      Thu_14_00_ET: "★★ 关键观察"
+      Fri_close: "weekly_range 突破至下侧"
+    nwog_ndog_interaction:
+      nwog: "consolidation 包围 NWOG → 破下沿触发"
+      ndog: "Thu NDOG break = signal"
+    pivot_day_high_low:
+      weekly_high_day: "Mon-Wed 任一日"
+      weekly_low_day: Friday
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest"
+      direction_accuracy_30day: "TBD_phase7_backtest"
+    quality_modifiers:
+      killzone: "Thu NY PM reversal → +0.15"
+      economic_calendar: "Thu 高冲击新闻 → +0.10"
+      htf_alignment: "Monthly bearish + Weekly bearish → +0.15"
+
+  - variant_ref: VII_CONSOLIDATION_MIDWEEK_RALLY
+    direction: bullish
+    pivot_day_candidate: [Wednesday, Thursday]
+    trigger_conditions:
+      structural:
+        - "Mon-Tue weekly_range so far < 0.4 * weekly_ATR_5w_avg (consolidation)"
+        - "Wed close > Tue high (break out 上行)"
+        - "Wed-Fri 持续上行 (close[D] > close[D-1])"
+      structural_invalidation:
+        - "Wed-Fri 任一日 close[D] < close[D-1] - 0.3*ATR_W → profile failed"
+    typical_path:
+      Mon_Tue: "盘整"
+      Wed_to_Fri: "**向上扩展**"
+    time_anchors:
+      Mon_NY_AM_KZ: "盘整"
+      Wed_NY_AM_KZ: "★ 突破日"
+    nwog_ndog_interaction:
+      nwog: "Mon-Tue consolidation 围绕 NWOG.ce,Wed break NWOG.gap_high → +qual"
+      ndog: "Wed NDOG up-fill 在第一根 break candle 内"
+    pivot_day_high_low:
+      weekly_low_day: Monday
+      weekly_high_day: Friday
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest"
+      direction_accuracy_30day: "TBD_phase7_backtest"
+    quality_modifiers:
+      killzone: "Wed/Thu NY AM expansion → +0.15"
+      htf_alignment: "Monthly bullish + Weekly bullish → +0.20"
+
+  - variant_ref: VIII_CONSOLIDATION_MIDWEEK_DECLINE
+    direction: bearish
+    pivot_day_candidate: [Wednesday, Thursday]
+    trigger_conditions:
+      structural:
+        - "Mon-Tue consolidation"
+        - "Wed close < Tue low"
+        - "Wed-Fri 持续下行"
+      structural_invalidation:
+        - "Wed-Fri 任一日 close[D] > close[D-1] + 0.3*ATR_W → profile failed"
+    typical_path:
+      Mon_Tue: "盘整"
+      Wed_to_Fri: "**向下扩展**"
+    time_anchors:
+      Wed_NY_AM_KZ: "★ 突破日"
+    nwog_ndog_interaction:
+      nwog: "Mon-Tue 围绕 NWOG.ce,Wed break NWOG.gap_low → +qual"
+    pivot_day_high_low:
+      weekly_high_day: Monday
+      weekly_low_day: Friday
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest"
+      direction_accuracy_30day: "TBD_phase7_backtest"
+    quality_modifiers:
+      killzone: "Wed/Thu NY AM expansion → +0.15"
+      htf_alignment: "Monthly bearish + Weekly bearish → +0.20"
+
+  - variant_ref: IX_SEEK_AND_DESTROY_BULLISH_FRIDAY
+    direction: bullish
+    pivot_day_candidate: [Friday]
+    is_low_probability_profile: true
+    trigger_conditions:
+      structural:
+        - "Mon-Thu 4 个交易日中至少 2 日出现 reversal-day (intraday MSS 双向)"
+        - "Mon-Thu weekly_range 内 high/low 没有形成清晰 trend (max(close)-min(close) < 0.3*ATR_W)"
+        - "Fri 单日 close > Thu close + 0.5*ATR_W (Fri rally)"
+      structural_invalidation:
+        - "Fri intraday close < Thu close → profile failed"
+    typical_path:
+      Mon_to_Thu: "无方向 / 多次假突破"
+      Friday: "**Friday 单边上涨**"
+    avoid_on:
+      - "NFP 周 (周五)"
+      - "FOMC 周"
+      - "CPI 同周 (Tue/Wed CPI 后 Thu/Fri 可能 trend day)"
+    quality_floor: "Mon-Thu 任一日已出现 trend day (range > 1.5 * ATR_D) → 本 profile 直接 disable"
+    time_anchors:
+      Fri_NY_AM_KZ: "★ 关键观察"
+    nwog_ndog_interaction:
+      nwog: "weekly NWOG 多次被触碰 + 不被填 → S&D signal"
+    pivot_day_high_low:
+      weekly_low_day: "Mon-Thu 任一日"
+      weekly_high_day: Friday
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest (低概率 profile)"
+      direction_accuracy_30day: "TBD_phase7_backtest"
+    quality_modifiers:
+      avoid_high_impact_news_week: "NFP / FOMC / CPI 周 → -0.30 (强烈降权)"
+      killzone: "Fri NY AM trend → +0.10"
+
+  - variant_ref: X_SEEK_AND_DESTROY_BEARISH_FRIDAY
+    direction: bearish
+    pivot_day_candidate: [Friday]
+    is_low_probability_profile: true
+    trigger_conditions:
+      structural:
+        - "Mon-Thu 至少 2 日 intraday MSS 双向"
+        - "Mon-Thu weekly_range 横盘"
+        - "Fri close < Thu close - 0.5*ATR_W"
+      structural_invalidation:
+        - "Fri intraday close > Thu close → profile failed"
+    typical_path:
+      Mon_to_Thu: "无方向 / 多次假突破"
+      Friday: "**Friday 单边下跌**"
+    avoid_on: ["NFP 周", "FOMC 周", "CPI 周"]
+    quality_floor: "Mon-Thu 任一日 trend day → disable"
+    time_anchors:
+      Fri_NY_AM_KZ: "★"
+    nwog_ndog_interaction:
+      nwog: "weekly NWOG 多次触碰未填"
+    pivot_day_high_low:
+      weekly_high_day: "Mon-Thu 任一日"
+      weekly_low_day: Friday
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest"
+      direction_accuracy_30day: "TBD_phase7_backtest"
+    quality_modifiers:
+      avoid_high_impact_news_week: "→ -0.30"
+      killzone: "Fri NY AM trend → +0.10"
+
+  - variant_ref: XI_WEDNESDAY_WEEKLY_BULLISH_REVERSAL
+    direction: bullish
+    pivot_day_candidate: [Wednesday]
+    is_macro_reversal_profile: true
+    trigger_conditions:
+      structural:
+        - "前 N 周 (默认 N=3) weekly close 趋势是 bearish (3 周 lower lows)"
+        - "Mon-Tue 延续前期下跌 (close[Mon] / close[Tue] < close[前周 Fri])"
+        - "Wed sweep weekly low / 月线 low / HTF discount PDA 后强势 reversal seed"
+        - "Thu-Fri 连续上行 (HH on weekly close)"
+      structural_invalidation:
+        - "Thu close < Wed low → profile failed (回退 III)"
+    typical_path:
+      Mon_Tue: "继续前期下跌趋势"
+      Wednesday: "**Wed 扫 SSL 后强势反转**"
+      Thu_Fri: "延续上涨"
+    time_anchors:
+      Wed_NY_AM_KZ: "★★★ 关键观察 (Wednesday 大级别反转节点)"
+      Wed_London_Close: "10:00 ET 前 reversal seed 必须出"
+    nwog_ndog_interaction:
+      nwog: "Wed Low 触达 *historical NWOG (1-3 周前) CE / event_horizon* 后反弹 = HTF 反转信号"
+      ndog: "Wed NDOG sweep + 强反转 = 启动 signal"
+    pivot_day_high_low:
+      weekly_low_day: Wednesday
+      weekly_high_day: Friday
+    related_concepts:
+      - MMBM_SMR  # 大级别 MMBM Smart Money Reversal 常对应本 profile
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest (大级别反转,频次低)"
+      direction_accuracy_30day: "TBD_phase7_backtest (高 quality 时高精度)"
+    quality_modifiers:
+      killzone: "Wed NY AM reversal → +0.25 (Wednesday Phenomenon * Macro Reversal 双重)"
+      htf_alignment: "Monthly bias 已 turn neutral / bullish → +0.20"
+      dxy_smt: "DXY 同步反转 + SMT → +0.15"
+
+  - variant_ref: XII_WEDNESDAY_WEEKLY_BEARISH_REVERSAL
+    direction: bearish
+    pivot_day_candidate: [Wednesday]
+    is_macro_reversal_profile: true
+    trigger_conditions:
+      structural:
+        - "前 N 周 weekly close 趋势 bullish (3 周 higher highs)"
+        - "Mon-Tue 延续前期上涨"
+        - "Wed sweep weekly high / 月线 high / HTF premium PDA 后强势 reversal seed"
+        - "Thu-Fri 连续下行"
+      structural_invalidation:
+        - "Thu close > Wed high → profile failed (回退 IV)"
+    typical_path:
+      Mon_Tue: "继续前期上涨趋势"
+      Wednesday: "**Wed 扫 BSL 后强势反转**"
+      Thu_Fri: "延续下跌"
+    time_anchors:
+      Wed_NY_AM_KZ: "★★★ 关键观察"
+      Wed_London_Close: "10:00 ET 前 reversal seed"
+    nwog_ndog_interaction:
+      nwog: "Wed High 触达 *historical NWOG CE / event_horizon* 后反落"
+      ndog: "Wed NDOG sweep + 强反转"
+    pivot_day_high_low:
+      weekly_high_day: Wednesday
+      weekly_low_day: Friday
+    related_concepts:
+      - MMSM_SMR
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest"
+      direction_accuracy_30day: "TBD_phase7_backtest"
+    quality_modifiers:
+      killzone: "Wed NY AM reversal → +0.25"
+      htf_alignment: "Monthly bias 已 turn neutral / bearish → +0.20"
+      dxy_smt: "DXY 同步反转 + SMT → +0.15"
+
+# ========== 通用规则(Bias 引擎层级) ==========
+common_rules:
+  identification_state_machine:
+    description: |
+      Profile 识别状态机:Sun open → Fri close 实时演化
+      - Sun open ~ Mon close: 12 个 candidate 全部"open"
+      - Tue close: 排除明显矛盾的 candidate(如 V/VI/VII/VIII 前两日 consolidation 不符)
+      - Wed close: 关键确认日(70% Day of Week)
+      - Thu close: 第二轮确认 / 排除
+      - Fri close: profile 实际形态确认 / failed
+    states: [unknown, candidate, confirmed, failed]
+    state_transition_rules:
+      unknown_to_candidate: "周一 / 周二 ETH 部分结构特征匹配某 variant 的 trigger_conditions.structural 子集"
+      candidate_to_confirmed: "对应 pivot_day 的 reversal seed (Phase 5 detector) 已触发 + close 朝 profile direction 收"
+      confirmed_to_failed: "trigger_conditions.structural_invalidation 中任一条件触发"
+      candidate_to_failed: "structural_invalidation 触发"
+
+  pivot_day_frequency:
+    Tuesday: "I, II"
+    Wednesday: "III, IV, XI, XII (最常见 pivot day)"
+    Thursday: "V, VI, (VII, VIII 部分)"
+    Friday: "IX, X (Seek & Destroy 特例)"
+
+  day_of_week_70pct_rule:
+    description: "70% 情况下,Weekly Range 的 30-50% 在 Wednesday London Close (10:00 ET) 前完成 (m06-m07.md 锚定)"
+    bias_engine_use: "Wed 10:00 ET 时刻,如果 weekly_range_so_far / ATR_W < 0.3 → 偏向 V/VI/VII/VIII consolidation 系列;>= 0.5 → I/II/III/IV/XI/XII 系列"
+
+  weekly_range_expansion_model_anchor:
+    description: "周二 04:00 AM NY 入场 + 至少周四 NY 开盘 (m05b)"
+    bias_engine_use: "本 anchor 是 Phase 9 Entry 模型的事;Bias 层只用 'Tue NY AM 是 Profile I/II 关键观察窗' 这一条"
+
+  consolidation_metric:
+    formula: "weekly_range_so_far / ATR_W_5w_avg"
+    locked: false
+    threshold_consolidation: "< 0.4"
+    threshold_normal: "0.4 - 1.2"
+    threshold_expansion: "> 1.2"
+    note: "数值待 Phase 7 backtest tune"
+
+# ========== 状态机(Bias 层级) ==========
+states:
+  - id: unknown
+    cn: 未识别
+    description: "Sun open ~ Mon close 期间;尚无足够特征"
+  - id: candidate
+    cn: 候选
+    description: "部分特征匹配 1-3 个 variant"
+    multi_candidate_allowed: true
+  - id: confirmed
+    cn: 已确认
+    description: "结构特征 + reversal seed 共同确认单一 variant (或 macro/classic 二选一)"
+  - id: failed
+    cn: 失败
+    description: "structural_invalidation 触发,需重匹配"
+
+# ========== 使用规则 ==========
+usage:
+  in_weekly_bias_engine:
+    description: "Sun 18:00 ET 周开盘后:基于 historical NWOG / 上周收盘 / Monthly bias 给 12 个 variant 初始概率"
+    output: "weekly_profile.candidates (sorted by initial_probability)"
+
+  in_daily_bias_engine:
+    description: "每日 NY 06:00 ET:基于当日已发生的 day-of-week 行为 (Mon close / Tue close / etc.) 更新 candidate 概率"
+    output: "weekly_profile.current_state + matched_variant (或 null)"
+
+  for_pivot_day_anticipation:
+    description: "若 confirmed_variant.pivot_day_candidate 包含今天 → Daily Bias 引擎对今日 reversal 概率显著加权 (+0.15 至 +0.25)"
+
+  for_80pct_hard_gate:
+    description: |
+      Phase 7 80% 硬闸的实现路径:
+      1. 仅当 confirmed_variant 的 quality_score >= 0.7 才进入 Daily Bias 输出的 high-confidence 池
+      2. quality_score = base + sum(quality_modifiers).clip(0,1)
+      3. 80% 硬闸 = 该池中 30 日 forward direction_accuracy >= 0.80
+      4. 不达标 → 调高 quality_score threshold 或重新评估 quality_modifiers 权重(不调 trigger_conditions)
+
+# ========== 关系 ==========
+related:
+  upstream_concepts:
+    - WEEKLY_RANGE_PROFILE  # 真值源 (12 variants 定义)
+    - WEEKDAY_PROFILE  # tier2,正交维度 (Mon 重置 / Tue 消化 / Wed 操纵 / Thu 分发 / Fri TGIF)
+    - HTF_KEY_LEVELS
+    - DRAW_ON_LIQUIDITY
+    - NWOG  # 消费 (位置 / 是否 active)
+    - NDOG  # 消费 (fill 行为)
+    - IPDA_LOOKBACK
+    - POWER_OF_3  # 周线级 AMD timeframe_timing 锚点
+    - MMBM  # XI 大级别反转
+    - MMSM  # XII 大级别反转
+    - SMT_DIVERGENCE
+    - DXY_EXTERNAL_REFERENCE
+  consumed_by:
+    - WEEKLY_BIAS_SOP
+    - DAILY_BIAS_SOP
+    - INTRADAY_PROFILE_BIAS_SOP
+    - SESSION_BIAS_SOP
+  works_with:
+    - DAILY_CANDLE_THEORY  # 见同目录另一 YAML;周 profile + 日 candle 是 Bias 引擎的两个互补层
+
+# ========== 参数化 ==========
+parameters:
+  - name: profile_confirmation_threshold
+    type: float
+    default: 0.7
+    locked: false
+    description: "结构特征 + reversal seed 共同的 quality_score 触达后视为 confirmed"
+  - name: macro_reversal_lookback_weeks
+    type: int
+    default: 3
+    description: "Profile XI/XII 对'前 N 周 trend'的回溯长度"
+  - name: high_impact_news_disable_seek_destroy
+    type: bool
+    default: true
+    description: "NFP/FOMC/CPI 周 disable Profile IX/X"
+  - name: weekly_atr_lookback_weeks
+    type: int
+    default: 5
+    description: "weekly_ATR_W_5w_avg 计算窗口"
+  - name: wednesday_70pct_anchor_time_et
+    type: str
+    default: "10:00"
+    description: "Wednesday London Close 锚点时刻 ET"
+
+# ========== Bias 引擎集成接口(给 Phase 7) ==========
+bias_engine_interface:
+  input_required:
+    - weekly_open: "Sun 18:00 ET 开盘价"
+    - prev_week_close: "前周 Fri 16:59 ET 收盘价"
+    - weekly_candles_recent: "最近 N=10 周线 OHLC"
+    - daily_candles_current_week: "本周已完成 daily candles"
+    - active_nwogs: "未填 + 在 5 周生命周期内的 NWOG list"
+    - htf_bias_monthly: "Monthly bias direction + confidence"
+    - htf_bias_weekly: "上周末输出的 Weekly bias (输入下一周用)"
+    - dxy_state: "DXY direction + position"
+    - smt_state: "ES/NQ/YM 同向 / divergence"
+    - economic_calendar_week: "本周高冲击新闻日期"
+  output:
+    - candidates: "list of (variant_ref, base_probability, quality_score)"
+    - current_state: "unknown | candidate | confirmed | failed"
+    - matched_variant: "variant_ref | null"
+    - matched_quality_score: "[0..1]"
+    - expected_pivot_day: "Mon|Tue|Wed|Thu|Fri | null"
+    - narrative: "中文 200-300 字 LLM 生成"
+  cache_key: "bias:weekly_profile:{year}:{week}"
+  ttl_seconds: 604800
+
+# ========== 备注 ==========
+notes: |
+  - **本 YAML 是 Bias 层消费视图,不是定义文件**。定义层 = `concepts/structure/weekly_range_profile.yaml` v1.0
+  - **trigger_conditions.structural 全部是结构 / 时间 / 几何**(Decision #21 铁则)
+  - **quality_modifiers 全部是 confidence 加权,不影响 candidate 是否被 emit**
+  - 12 个 variant 中,5 个 (V/VI/VII/VIII/IX/X 部分) 涉及 consolidation 度量,**consolidation_metric 阈值待 Phase 7 backtest tune**
+  - reversal_seed 这个 trigger 子项 **依赖 Phase 5 Structure 引擎**(MSS / CISD / displacement detector);本 YAML 不规定具体阈值
+  - 占位字段 base_rate_placeholder / direction_accuracy_30day 在 Phase 7 backtest 完成后补;它们是 80% 硬闸的核心指标
+  - Phase 7 LLM prompt 应直接 inject 本 YAML(prompt caching key:"weekly_profile_bias_v0.1"),让 LLM 在叙事中显式引用 variant_ref
+
+version: "0.1-draft-phase6-knowledge-base"
+status_note: |
+  v0.1: Patrick Phase 6 完成后 / Phase 7 kickoff 前,Patrick 复审本 YAML,确认:
+  (a) 12 个 variant 的 trigger_conditions.structural 是否过严 / 过松
+  (b) quality_modifiers 各项加权数值是否合理(目前为初版估计)
+  (c) consolidation_metric 阈值是否需要先做 expert backtest
+  审过后升 v1.0 + 移除 status_note。

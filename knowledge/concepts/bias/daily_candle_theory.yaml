@@ -1,0 +1,639 @@
+id: DAILY_CANDLE_THEORY
+name_cn: 日 K 线交付理论 (Bias 引擎消费视图)
+name_en: Daily Candle Theory (Bias Engine Consumption View)
+aliases:
+  - DCT
+  - Daily Candle Anatomy
+  - Daily PO3 Anatomy
+  - OLHC / OHLC Daily Sequence
+category: bias
+subcategory: daily_candle
+complexity: composite
+status: draft_phase6_to_phase7_knowledge_base
+
+notes_top: |
+  本 YAML 把 ICT 教学里散落的"日 K 线如何被算法在 24h 内交付"的所有线索
+  (PO3 + Midnight Open + 8:30 Open + Sessions + Macros + Daily Profile 3
+  分支 + OLHC/OHLC + Wick Grades + News Wick) 整合为 **Phase 7 Daily Bias
+  引擎的消费视图**:即 Bias 引擎在每日 NY 06:00 ET 跑 SOP 时,需要对"今天
+  这根 daily candle 会按哪种 day type 交付"做识别 + 推演 + 路径预测。
+
+  ★★★ 与 Decision #21 (识别/质量分离) 一致:
+    - day_type 的 trigger_conditions: **纯结构 / 时间锚点 / 几何**
+    - quality_modifiers: Killzone / 经济日历 / DXY / SMT / NWOG-NDOG 位置
+    - Bias 引擎按 quality 给 confidence 打分,不在 trigger 里塞 quality
+
+  与 Weekly Profile 的关系:
+    - Weekly Profile 给"今天在周内的角色"(pivot day / consolidation day / trend day)
+    - Daily Candle Theory 给"今天这一天 24h 内 OHLC 顺序 + session 路径"
+    - 两者交叉:Weekly Profile.pivot_day = today → Daily Candle Theory.day_type = reversal_day_x 加权
+
+source_refs:
+  - file: docs/reading-reports/advanced-ict-sections/section-01-pages-1-20.md
+    section: "Ch 7 PO3 Framework + Ch 1 Weekly Engineering + Ch 2 Killzones (p15, p17)"
+  - file: docs/reading-reports/advanced-ict-sections/section-03-pages-31-40.md
+    section: "Ch 18 MMXM Stage-2 + 'complete view of the daily candle and its expansion'"
+  - file: docs/reading-reports/advanced-ict-sections/section-04-pages-41-60.md
+    section: "Daily FVG + 'Bias to catch the Expansion of Daily Candle'"
+  - file: docs/reading-reports/advanced-ict-sections/section-05-pages-61-89.md
+    section: "Ch 32 NY Continuation Model 4-step (London engineers liquidity → NY expansion 10:00-12:00 ET)"
+  - file: docs/reading-reports/mentorship-2022-notes.md
+    section: "Midnight Open + 8:30 Open + PO3 (p14, p17, p21, p26, p29, p32)"
+  - file: docs/reading-reports/mentorship-2024-lec-1-15.md
+    section: "Lec 12 OLHC/OHLC + Daily VI 50% partial + Wick Grades + Lec 14 ORG quadrants"
+  - file: docs/reading-reports/mentorship-2026-lec-notes.md
+    section: "First Hour Dealing Range (FHDR 09:30-10:30 ET) + Daily PO3 (Morning/Lunch/PM)"
+  - file: docs/reading-reports/daily-profiles.md
+    section: "全 14 页 — 3 种 Daily Profile (LR-NYC / NYR / NYM) + 统一失效条件"
+  - file: docs/reading-reports/bias-to-execution.md
+    section: "p3 HTF Bias + Daily candle expansion 思路"
+  - file: docs_extraction/ict_execution_rules.md
+    section: "Daily candle wick grades + ORG hi/lo / 8:30 / 9:30 anchor 用法"
+  - decision_ref: "Project_Memory_and_Strategy.md 决策 20 #5 (80% 硬闸驱动) + 决策 21 (识别/质量分离铁则)"
+
+# ========== 定义层 ==========
+definition:
+  short: "日 K 线在 24h 内的 OHLC 交付序列分类 + 关键时间锚点 + session 角色 + 7-8 种 typical day model"
+  detailed: >
+    Daily Candle Theory (DCT) 是 ICT 对"一根 daily candle 在 ETH+RTH 24h
+    内如何形成 Open / High / Low / Close"的机械化拆解。核心是回答:
+      1) 今天的 daily High 在哪个 session 形成,Low 在哪个 session 形成,
+         Close 在 candle 的哪个分位?
+      2) 今天属于哪种 typical day model(7-8 种)?
+      3) 关键时间锚点(Midnight Open / 8:30 Open / 9:30 ORG / FHDR / 10:00
+         Silver Bullet / 11:30-13:30 Lunch / 14:00 PM SB / 15:00 NY Close)
+         分别承担什么角色?
+      4) 当前 typical day 是 expansion 还是 contraction(macro range vs micro range)?
+
+    Bias 引擎用 DCT 做三件事:
+      (a) 在 NY 06:00 ET 跑 Daily Bias 时,基于 prev_day 的 closed candle
+          匹配上一日属于哪个 day_type(已知)
+      (b) 基于 Weekly Profile + Monthly bias + HTF PDA + NWOG/NDOG 给本日
+          一组 day_type candidates(未知,推演)
+      (c) 实时根据 ETH (00:00-08:30) → London → NY AM session 的累积行为
+          收敛 candidates 到 confirmed type,并 emit:expected_high / low /
+          close 的时间锚点 + session expansion 方向
+
+# ========== 时间锚点(Daily Candle 内的 7 个核心时间) ==========
+time_anchors:
+  - id: midnight_open
+    cn: 子夜开盘
+    time_et: "00:00"
+    role: "Daily Candle 的 'true_day_open'(2022 Mentorship + ICT 教学反复)"
+    bias_use:
+      - "PO3 Accumulation 锚点 = midnight_open (Advanced Ch 7)"
+      - "Bullish 日:期望 Asia/早 London 在 midnight_open 下方做 Judas swing low,然后回升"
+      - "Bearish 日:期望在 midnight_open 上方做 Judas swing high,然后回落"
+    detector_use: "ETH 期间所有 NDOG / Asia low/high / London low/high 都对 midnight_open 取相对位置"
+
+  - id: nfp_8_30_open
+    cn: "8:30 ET 开盘 (经济数据释放/早盘 reset)"
+    time_et: "08:30"
+    role: "Morning session 基准锚点(2022 Mentorship p16/p24)"
+    bias_use:
+      - "Judas swing 反向阈值的 *第二锚点*(取 midnight_open 与 8:30_open 中较低者用作 bull short setup,较高者用作 bear long setup;p26 2022 mentorship)"
+      - "8:30 经济数据日:8:30 release 后 5-15 min 是常见 fake-out 窗"
+    detector_use: "London 高低 vs 8:30_open 的相对位置"
+
+  - id: ny_am_open_indices
+    cn: "NY AM 开盘 (指数 09:30 ET)"
+    time_et: "09:30"
+    role: "RTH 开始 + ORG (Opening Range Gap) 起点"
+    bias_use:
+      - "9:30 是 algo 'reset' 时刻;9:30 之前的 H/L 与 9:30 之后的 H/L 通常 *镜像* 或被 *retest*"
+      - "Power of 3 日内版:Morning Establishes Range 起点"
+    detector_use: "ORG_high / ORG_low 在 09:30-10:00 区间内"
+
+  - id: opening_range_close
+    cn: "Opening Range 结束"
+    time_et: "10:00"
+    role: "ORG 区间收口 + Silver Bullet AM (10:00-11:00) 起点"
+    bias_use:
+      - "70% 概率 ORG CE 在 10:00 前被击中(2024 Lec 14)"
+      - "Silver Bullet 三时间窗之一(03-04 / 10-11 / 14-15 NY ET)"
+
+  - id: first_hour_dealing_range_close
+    cn: "First Hour Dealing Range (FHDR) 结束"
+    time_et: "10:30"
+    role: "2026 Mentorship 强调 FHDR (09:30-10:30) 是当日 *true algorithmic dealing range*"
+    bias_use:
+      - "FHDR.high / FHDR.low 是当日剩余 session 的核心 PDA 簇"
+      - "FHDR 之后 10:30-12:00 是 NY AM expansion 主窗(NY Continuation Model 第 4 步)"
+
+  - id: lunch_macro
+    cn: "NY Lunch (Lunch Macro)"
+    time_et: "11:30-13:30"
+    role: "PO3 日内版的 Lunch_Retraces 阶段(retracement / sets up)"
+    bias_use:
+      - "Lunch 内 typically 是 NY AM expansion 之后的 retracement"
+      - "trend day 中 Lunch 浅回撤,reversal day 中 Lunch 是反转点"
+
+  - id: ny_pm_silver_bullet
+    cn: "NY PM Silver Bullet"
+    time_et: "14:00-15:00"
+    role: "SB 三窗第三窗 + PM_Delivers_Expansion 起点"
+    bias_use:
+      - "trend day:14:00 后续延续(可能 50% 加仓)"
+      - "reversal day:Thu Profile V/VI 14:00 ET 经济数据/FED 讲话后 reversal seed"
+
+  - id: ny_close
+    cn: "NY Close"
+    time_et: "16:00"
+    role: "Daily Candle 收盘"
+    bias_use:
+      - "Close 落在 daily_range 的哪个 quadrant 决定 OLHC vs OHLC vs 其他 sequence"
+      - "daily_range_quadrant_close >= 0.7 → bullish OLHC 完成"
+      - "daily_range_quadrant_close <= 0.3 → bearish OHLC 完成"
+      - "daily_range_quadrant_close 0.3-0.7 → reversal day / inside day / 不完整 sequence"
+
+# ========== Session 在 daily candle 中的角色 ==========
+session_roles:
+  - session: ASIA
+    time_et: "18:00 (前一日) - 03:00"
+    typical_role: "Initial Liquidity Engineering / Asian Range 形成"
+    in_amd_cycle: "Accumulation"
+    high_low_anchor:
+      asia_high: "Asia BSL 候选"
+      asia_low: "Asia SSL 候选"
+    notes: "70% 情况下 Asia low 不会成为 daily low(除 Profile XI/XII reversal 日)"
+
+  - session: LONDON
+    time_et: "02:00 - 05:00 (Killzone) / 整段至 10:00 ET"
+    typical_role: "Stop Run / Liquidity Engineering / 部分 day type 中产生 daily H 或 L"
+    in_amd_cycle: "Manipulation (主导)"
+    daily_profile_role:
+      LR_NY_CONT: "London 完成日内 H 或 L,NY 沿 daily bias 延续"
+      NY_REVERSAL: "London 未完成,NY 自己设 H 或 L"
+      NY_MANIPULATION: "London consolidation,NY 反向 sweep + 反转"
+    notes: "London 的核心问题:'是不是已经把 daily high/low 形成了?' 这是 6 AM ET Daily Bias 引擎的关键判断"
+
+  - session: NY_AM
+    time_et: "FX 07:00-10:00 / 指数 08:30-11:30"
+    typical_role: "Distribution (主导) 或 final manipulation (NY Reversal / NY Manipulation)"
+    in_amd_cycle: "Manipulation+Distribution mix"
+    sub_anchors:
+      org: "09:30-10:00 (Opening Range Gap)"
+      fhdr: "09:30-10:30 (First Hour Dealing Range; 2026 Lec 强调)"
+      sb_am: "10:00-11:00 (Silver Bullet AM)"
+    notes: "NY Continuation Model 4 步:HTF Bias → Stop Raid (London 完成) → Retracement (07:00-10:00) → Expansion (10:00-12:00)"
+
+  - session: NY_LUNCH
+    time_et: "11:30 - 13:30"
+    typical_role: "Retracement / Consolidation (PO3 Lunch_Retraces)"
+    in_amd_cycle: "between Distribution legs"
+    notes: "trend day:浅回撤;reversal day:可能反转 pivot;新闻日:拉高/打低后 lunch reset"
+
+  - session: NY_PM
+    time_et: "13:30 - 16:00"
+    typical_role: "PM Distribution / 第二腿"
+    in_amd_cycle: "Distribution"
+    sub_anchors:
+      sb_pm: "14:00-15:00 (Silver Bullet PM)"
+      ny_close: "15:00-16:00 (NY Close window)"
+    notes: "trend day 第二腿 / TGIF retracement(Friday 完成 weekly target 后回撤)"
+
+  - session: AFTER_HOURS_ETH
+    time_et: "16:00 - 18:00"
+    typical_role: "Daily candle 收口 + ETH overnight 衔接"
+    in_amd_cycle: "Re-Accumulation for next day"
+    notes: "16:59 close 是 NDOG 起点,17:00 close 后到 18:00 重开 = NDOG"
+
+# ========== Typical Day Models (7 种,基础 7-8 种 ICT 教学惯用) ==========
+# 每个 day_type 必含字段:
+#   id / direction / olhc_sequence / trigger_conditions(structural) /
+#   path / anchors_role / nwog_ndog_interaction / quality_modifiers /
+#   base_rate_placeholder / accuracy_placeholder
+day_types:
+
+  - id: T1_TREND_BULLISH_OLHC
+    cn: 趋势日 (看涨, OLHC)
+    direction: bullish
+    olhc_sequence: "O → L → H → C (Open near Low, Close near High)"
+    trigger_conditions:
+      structural:
+        - "Asia / early London 在 midnight_open 下方完成 Judas swing low (low_of_day 候选)"
+        - "London Open KZ 内 sweep PDL / Asia low + reversal seed"
+        - "NY AM 内 close > midnight_open + 0.3 * ATR_D"
+        - "daily_range 收盘时 close_quadrant >= 0.7 (close 接近 daily_high)"
+      structural_invalidation:
+        - "NY AM 后再次 break 之前 low → demoted to T7 reversal-up-then-down"
+    path:
+      Asia: "下行,形成 low_of_day 候选"
+      London: "Sweep low + reversal seed (CISD/MSS at low)"
+      NY_AM: "Expansion,break Asia high + London high"
+      NY_Lunch: "浅回撤"
+      NY_PM: "继续 expansion 或第二腿"
+      NY_Close: "Close near high"
+    anchors_role:
+      midnight_open: "low_of_day 在 midnight_open 下方;Judas swing 阈值"
+      eight_30_open: "8:30 之后 5-15min 可能再次 sweep low (final manipulation) 后强势 expansion"
+      ohrg_anchors: "ORG_low ≈ low_of_day 或低于;FHDR.low = leg2 PDA"
+    nwog_ndog_interaction:
+      ndog: "NDOG 在 17:00-18:00 (前一日) 形成;若 NDOG 偏 bull (Sun/Mon 跳空向上) 则本 day 高概率 T1"
+      nwog_active: "若本日落在 weekly NWOG.gap 内或上沿 → +qual"
+    quality_modifiers:
+      htf_alignment: "Weekly bullish + Monthly bullish → +0.20"
+      killzone: "London KZ + NY AM KZ 双 align → +0.15"
+      smt_dxy: "DXY bearish + ES/NQ/YM SMT 一致 → +0.10"
+      news: "今天无 8:30 顶级新闻(CPI / FOMC) → +0.05"
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest"
+      direction_accuracy_30day: "TBD_phase7_backtest"
+    related_to_weekly_profile: "Weekly Profile I/III/VII/XI confirmed 时常对应本 day_type"
+    related_to_daily_profile: "Daily Profile #1 (London Reversal > NY Continuation, bullish 版)"
+
+  - id: T2_TREND_BEARISH_OHLC
+    cn: 趋势日 (看跌, OHLC)
+    direction: bearish
+    olhc_sequence: "O → H → L → C (Open near High, Close near Low)"
+    trigger_conditions:
+      structural:
+        - "Asia / early London 在 midnight_open 上方完成 Judas swing high"
+        - "London Open KZ 内 sweep PDH / Asia high + reversal seed"
+        - "NY AM 内 close < midnight_open - 0.3 * ATR_D"
+        - "close_quadrant <= 0.3"
+      structural_invalidation:
+        - "NY AM 后再次 break 之前 high → demoted T8 reversal-down-then-up"
+    path:
+      Asia: "上行,形成 high_of_day 候选"
+      London: "Sweep high + reversal seed"
+      NY_AM: "Expansion 向下"
+      NY_Lunch: "浅回撤"
+      NY_PM: "继续 expansion"
+      NY_Close: "Close near low"
+    anchors_role:
+      midnight_open: "high_of_day 在 midnight_open 上方"
+      eight_30_open: "8:30 后再 sweep high 后强势 expansion 向下"
+      ohrg_anchors: "ORG_high ≈ high_of_day;FHDR.high = leg2 PDA"
+    nwog_ndog_interaction:
+      ndog: "NDOG bear (Sun/Mon 跳空向下) → 本 day 高概率 T2"
+    quality_modifiers:
+      htf_alignment: "Weekly bearish + Monthly bearish → +0.20"
+      killzone: "+0.15"
+      smt_dxy: "DXY bullish + SMT → +0.10"
+      news: "+0.05"
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest"
+      direction_accuracy_30day: "TBD_phase7_backtest"
+    related_to_weekly_profile: "Profile II/IV/VIII/XII"
+    related_to_daily_profile: "Daily Profile #1 bearish 版"
+
+  - id: T3_NY_REVERSAL_BULLISH
+    cn: NY 反转日 (看涨, NY 自己设 low)
+    direction: bullish
+    olhc_sequence: "O → (London 平) → L (NY 内) → H → C"
+    trigger_conditions:
+      structural:
+        - "Asia + London 全部 ranges 或 driving 但未 tap 1H key level (London low 不是 daily low 的最终位置)"
+        - "NY AM 09:30 后 sweep daily PDL / 1H key level"
+        - "NY AM 内 reversal seed 至 close > NY_open"
+        - "close_quadrant >= 0.6"
+      structural_invalidation:
+        - "NY AM 后再次 break NY low → demoted T7"
+    path:
+      Asia: "Range or partial drive"
+      London: "未完成任务"
+      NY_AM_first_30min: "Sweep PDL / key level + reversal seed"
+      NY_AM_remainder: "Expansion 上行"
+      NY_PM: "延续"
+      NY_Close: "Close in upper half"
+    anchors_role:
+      midnight_open: "midnight_open 不是 day low"
+      org: "ORG low = NY 自己 set 的 daily low"
+      fhdr: "FHDR.low = day low"
+    nwog_ndog_interaction:
+      ndog: "NY AM 内 sweep NDOG.gap_low + reverse"
+    quality_modifiers:
+      htf_alignment: "Weekly bullish 但 daily Asia/London 没动 → +0.15"
+      killzone: "ORG / FHDR / SB_AM 内 reversal → +0.20"
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest"
+      direction_accuracy_30day: "TBD_phase7_backtest"
+    related_to_daily_profile: "Daily Profile #2 (NY Reversal, bullish)"
+
+  - id: T4_NY_REVERSAL_BEARISH
+    cn: NY 反转日 (看跌)
+    direction: bearish
+    olhc_sequence: "O → (London 平) → H (NY 内) → L → C"
+    trigger_conditions:
+      structural:
+        - "Asia + London ranges 或未到 1H key level"
+        - "NY AM 09:30 后 sweep PDH / key level + reversal seed"
+        - "close_quadrant <= 0.4"
+      structural_invalidation: ["NY AM 后 break NY high → demoted T8"]
+    path:
+      Asia_London: "Range / 未完成"
+      NY_AM_first_30min: "Sweep + reversal"
+      NY_AM_remainder: "Expansion 下行"
+      NY_PM: "延续"
+      NY_Close: "Close in lower half"
+    anchors_role:
+      org: "ORG high = day high"
+      fhdr: "FHDR.high = day high"
+    nwog_ndog_interaction:
+      ndog: "NY AM 内 sweep NDOG.gap_high + reverse"
+    quality_modifiers:
+      htf_alignment: "+0.15"
+      killzone: "+0.20"
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest"
+      direction_accuracy_30day: "TBD_phase7_backtest"
+    related_to_daily_profile: "Daily Profile #2 (NY Reversal, bearish)"
+
+  - id: T5_NY_MANIPULATION_BULLISH
+    cn: NY 操纵日 (看涨,先反向 sweep 后涨)
+    direction: bullish
+    olhc_sequence: "O → (range) → spike-down to L → H → C (低点是 NY 反向 sweep 的低)"
+    trigger_conditions:
+      structural:
+        - "Asia + London 形成 consolidation range (range_so_far < 0.4 * ATR_D 且 09:30 时仍在 daily_open 附近 +/- 0.3 ATR_D)"
+        - "NY AM 09:30 之后 spike down sweep London range low / PDL + 强反转"
+        - "close_quadrant >= 0.6 + close > NY_open + 0.3 ATR_D"
+      structural_invalidation: ["NY AM 后 close < NY low → demoted T7"]
+    path:
+      Asia_London: "Consolidation range,围绕 daily_open"
+      NY_AM_first_30min: "Spike down + sweep + reversal seed"
+      NY_AM_remainder: "Expansion 上行"
+      NY_Close: "Close upper half"
+    anchors_role:
+      midnight_open: "consolidation 围绕 midnight_open"
+      org: "ORG low = NY 自己 spike 的低"
+    nwog_ndog_interaction:
+      nwog: "consolidation 围绕 weekly NWOG.ce → 增强"
+    quality_modifiers:
+      htf_alignment: "+0.15"
+      killzone: "ORG/FHDR 内 reversal → +0.20"
+      smt: "spike 时 ES/NQ/YM SMT 一致 → +0.10"
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest"
+      direction_accuracy_30day: "TBD_phase7_backtest"
+    related_to_daily_profile: "Daily Profile #3 (NY Manipulation, bullish)"
+
+  - id: T6_NY_MANIPULATION_BEARISH
+    cn: NY 操纵日 (看跌)
+    direction: bearish
+    olhc_sequence: "O → (range) → spike-up to H → L → C"
+    trigger_conditions:
+      structural:
+        - "Asia + London consolidation"
+        - "NY AM 09:30 之后 spike up sweep London range high / PDH + 强反转"
+        - "close_quadrant <= 0.4"
+      structural_invalidation: ["NY AM 后 close > NY high → demoted T8"]
+    path:
+      Asia_London: "Consolidation"
+      NY_AM_first_30min: "Spike up + sweep + reversal"
+      NY_AM_remainder: "Expansion 下行"
+      NY_Close: "Close lower half"
+    anchors_role:
+      midnight_open: "consolidation 围绕"
+      org: "ORG high = NY spike 的高"
+    nwog_ndog_interaction:
+      nwog: "consolidation 围绕 NWOG.ce"
+    quality_modifiers:
+      htf_alignment: "+0.15"
+      killzone: "+0.20"
+      smt: "+0.10"
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest"
+      direction_accuracy_30day: "TBD_phase7_backtest"
+    related_to_daily_profile: "Daily Profile #3 (NY Manipulation, bearish)"
+
+  - id: T7_RANGE_OR_INSIDE_DAY
+    cn: 区间日 / Inside Day
+    direction: neutral
+    olhc_sequence: "O → narrow oscillation → C (close 接近 open, range_so_far < 0.6 * ATR_D)"
+    trigger_conditions:
+      structural:
+        - "daily_range_so_far / ATR_D < 0.6 throughout 24h"
+        - "close in [O - 0.3 ATR_D, O + 0.3 ATR_D]"
+        - "high < prev_day.high AND low > prev_day.low (literal inside day)"
+      structural_invalidation: ["range > 0.8 * ATR_D 在任何时刻 → demoted to T1-T6"]
+    path:
+      Asia_London_NY: "全程 narrow range,缺乏 displacement"
+    anchors_role:
+      all_anchors: "Inside day 中所有 anchor 都不形成强 PDA;ORG / FHDR 等 levels 弱"
+    nwog_ndog_interaction:
+      nwog: "consolidation 围绕 NWOG.ce 不破"
+    quality_modifiers:
+      news_holiday: "节假日前 / NFP 周不交易日 / Bank Holiday → +0.20 (识别为 inside day 概率高)"
+      killzone: "无显著 sweep → +0.10"
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest"
+      direction_accuracy_30day: "low (本 day 不交易,direction = neutral)"
+    bias_engine_action: |
+      identified_as_T7 → Daily Bias 输出 direction=neutral, confidence <= 0.5,
+      触发 'no-trade' or 'reduced position size' (DOL 不清 / stillness is king)
+    notes: |
+      Patrick 反复强调"双向都好讲就是低概率不做"。T7 是显式的 stand-aside day 机器化判定。
+      Day of Week 70% 规则补充:Mon / 假期前 / Jackson Hole 周等更高概率 T7。
+
+  - id: T8_REVERSAL_DAY_MIDDAY_PIVOT
+    cn: 中段反转日 (双向冲后回归 mid)
+    direction: ambiguous_reversal
+    olhc_sequence: "O → 强 push 一向 → 在中段(NY Lunch 前后)反转 → C 接近 mid 或反向"
+    trigger_conditions:
+      structural:
+        - "上半场 (NY AM 之前) leg1: range_first_half / ATR_D > 0.6 单向"
+        - "Lunch (11:30-13:30) 内 reversal seed (CISD / MSS)"
+        - "下半场 (NY PM) leg2: 反向 leg,close 偏离 leg1 的 extreme >= 0.4 ATR_D"
+      structural_invalidation: ["leg2 < 0.3 ATR_D → demoted T7"]
+    path:
+      Asia_London_NY_AM: "强单向 leg"
+      NY_Lunch: "★ 反转 pivot"
+      NY_PM: "反向 leg"
+      NY_Close: "可能 close mid 或反向 quadrant"
+    anchors_role:
+      lunch_macro: "★★ 关键观察窗"
+      sb_pm: "14:00-15:00 PM SB 内继续反转扩张"
+    nwog_ndog_interaction:
+      nwog: "Asia/London 触达 NWOG 后 NY AM 反向"
+      ndog: "Lunch 内反转可能与 NDOG.ce 相关"
+    quality_modifiers:
+      news: "今天 13:00-14:00 ET 经济数据 / FED 讲话 → +0.20 (catalyst 触发 reversal)"
+      htf_alignment: "Weekly Profile = V/VI 类 Thu reversal → +0.15"
+    base_rate_placeholder:
+      historical_frequency: "TBD_phase7_backtest"
+      direction_accuracy_30day: "TBD_phase7_backtest (取决于 reversal 后方向)"
+    notes: "T8 出现在 Profile V/VI 的 Thursday 高概率;FOMC 公布日(14:00-14:30 ET)极常见"
+
+# ========== Day Type 识别状态机 ==========
+identification_state_machine:
+  description: |
+    Bias 引擎在交易日内逐 session 演化 candidates → confirmed type
+  states: [unknown, candidates, confirmed, demoted, finalized]
+  state_evolution:
+    NY_06_00_pre_market:
+      input: "Weekly Profile current_state + Monthly bias + active NWOG/NDOG + Asia close"
+      action: "emit candidates list (sorted by initial_probability)"
+      typical_top3:
+        - "Weekly profile pivot day = today + bullish → top: T1 / T3 / T5 / T8(reversal)"
+        - "Weekly profile consolidation continuation → top: T7 / T5 / T6"
+        - "HTF bias clear bullish + clear DOL bullish → top: T1 / T3"
+    after_London_close_10_00:
+      input: "London H/L + 是否击穿 PDH/PDL + reversal seed in London"
+      action: "压缩 candidates(若 London 完成 daily extreme → 排除 T3-T6)"
+    after_NY_AM_first_30min_10_00:
+      input: "NY 09:30-10:00 ORG behavior"
+      action: "确认 / demote;ORG sweep + reversal → 强化 T3-T6"
+    after_FHDR_close_10_30:
+      input: "FHDR.high / FHDR.low 完成"
+      action: "锁 day_type 第一确认(2026 Lec 强调 FHDR 是真 algo dealing range)"
+    after_NY_AM_close_11_30:
+      input: "NY AM expansion 方向 + close vs NY open"
+      action: "confirmed 状态进入 (除 T8 等到 Lunch)"
+    after_lunch_13_30:
+      input: "Lunch retracement 深度 + reversal seed"
+      action: "T8 触发条件最后确认窗"
+    after_NY_close_16_00:
+      input: "完整 daily candle 收盘"
+      action: "finalized day_type;写入历史数据库供后续 backtest"
+
+# ========== Daily Range Expansion / Contraction 判定 ==========
+range_expansion_contraction:
+  description: "Bias 引擎额外判定本日是 macro expansion / micro expansion / contraction"
+  metrics:
+    - name: daily_range_to_atr
+      formula: "(daily_high - daily_low) / ATR_D_14"
+      thresholds:
+        contraction: "< 0.5"
+        normal: "0.5 - 1.2"
+        macro_expansion: "> 1.5"
+    - name: weekly_range_progress
+      formula: "(weekly_range_so_far_after_today) / ATR_W"
+      use: "70% Day of Week 规则:Wednesday close 时 weekly_range_progress 应达到 30-50%"
+  classification:
+    macro_expansion_day: "Weekly Profile I/II/III/IV/XI/XII 的 pivot day 基本属于 macro expansion"
+    micro_expansion_day: "Weekly Profile V/VI/VII/VIII 的 trigger 日"
+    contraction_day: "Weekly Profile V/VI/VII/VIII 的 Mon-Wed consolidation 日 / Profile IX/X 的 Mon-Thu / T7 inside day"
+
+# ========== Wick Grades (日 K 线影线分级) ==========
+wick_grades:
+  description: |
+    ICT 教学(2024 Lec + ict_execution_rules)对 daily candle 上下影线
+    按"是否有 50% body close above / below 50% wick"做评级。
+  rules:
+    - "No bodies closed below 50% of wick → Wick C.E. 强(p22 2024 Lec)"
+    - "Wick = probe / liquidity interaction;Body close = acceptance / repricing(Advanced Ch 5)"
+  bias_use:
+    - "上一日 daily candle wick grade 是 Daily Bias step 2 'Sequence 2' 输入"
+    - "上影 grade 强 + close 在下半 → 偏 bearish 延续(Wick rejection from premium)"
+    - "下影 grade 强 + close 在上半 → 偏 bullish 延续"
+
+# ========== 关系 ==========
+related:
+  upstream_concepts:
+    - POWER_OF_3  # 经典 AMD + 日内 MLP 是 DCT 的底层框架
+    - KILLZONE
+    - MACRO_WINDOW
+    - NWOG  # 消费 (位置 / 是否 active)
+    - NDOG  # 消费 (fill 节奏)
+    - CISD
+    - MSS
+    - DISPLACEMENT
+    - DEALING_RANGE
+    - PREMIUM_DISCOUNT
+    - DRAW_ON_LIQUIDITY
+    - HTF_KEY_LEVELS
+    - DAILY_PROFILE  # tier2,3 分支 LR-NYC / NYR / NYM(MVP 内嵌于 INTRADAY_PROFILE_BIAS_SOP)
+  consumed_by:
+    - DAILY_BIAS_SOP  # 直接 inject 进 prompt
+    - SESSION_BIAS_SOP
+    - INTRADAY_PROFILE_BIAS_SOP
+  works_with:
+    - WEEKLY_PROFILE_BIAS  # 同目录 weekly_profile.yaml;周-日交叉
+
+# ========== 参数化 ==========
+parameters:
+  - name: atr_d_lookback
+    type: int
+    default: 14
+    description: "ATR_D 计算窗口"
+  - name: close_quadrant_thresholds
+    type: dict
+    default:
+      bullish_olhc_min: 0.7
+      bearish_ohlc_max: 0.3
+    locked: false
+    description: "close 位置分位判定 OLHC vs OHLC vs reversal"
+  - name: judas_swing_atr_threshold
+    type: float
+    default: 0.3
+    description: "Judas swing 反向探出 midnight_open 的最小幅度 (× ATR_D)"
+  - name: consolidation_range_atr_threshold
+    type: float
+    default: 0.4
+    description: "T5/T6/T7 / consolidation 判定阈值"
+  - name: macro_expansion_atr_threshold
+    type: float
+    default: 1.5
+    description: "macro expansion day 判定"
+  - name: leg2_min_atr_for_t8
+    type: float
+    default: 0.4
+    description: "T8 中段反转 leg2 最小幅度"
+
+# ========== Bias 引擎集成接口 ==========
+bias_engine_interface:
+  input_required:
+    - prev_day_candle: "前一日 OHLC + close_quadrant + wick grades"
+    - prev_day_session_summary: "Asia / London / NY AM / Lunch / NY PM 各 session 的 H/L"
+    - midnight_open: "今日 00:00 ET"
+    - eight_30_open: "今日 08:30 ET (若已过)"
+    - prev_day_org: "前一日 ORG_high / ORG_low + 是否被打"
+    - prev_day_fhdr: "前一日 FHDR_high / FHDR_low"
+    - active_nwogs: "未填 + 在 5 周生命周期内"
+    - active_ndogs: "未填 + 在 5 天生命周期内"
+    - weekly_profile_state: "Weekly Profile 引擎输出"
+    - htf_bias_monthly: "Monthly bias"
+    - htf_bias_weekly: "Weekly bias"
+    - dxy_state: "DXY direction"
+    - smt_state: "ES/NQ/YM"
+    - economic_calendar_today: "今天 8:30 / 10:00 / 14:00 高冲击新闻列表"
+  output:
+    - candidates: "list of (day_type_id, base_probability, quality_score)"
+    - current_state: "unknown | candidates | confirmed | demoted | finalized"
+    - matched_day_type: "T1..T8 | null"
+    - matched_quality_score: "[0..1]"
+    - expected_high_session: "ASIA | LONDON | NY_AM | NY_LUNCH | NY_PM | NY_CLOSE"
+    - expected_low_session: "同上"
+    - expected_close_quadrant: "[0..1]"
+    - macro_expansion_flag: "bool"
+    - narrative: "中文 200-300 字"
+  cache_key: "bias:daily_candle_theory:{date}"
+  ttl_seconds: 86400
+
+# ========== 备注 ==========
+notes: |
+  - DCT 是 Phase 7 Bias 引擎的 *日内推演* 核心知识库。Weekly Profile 给"今天的角色",
+    DCT 给"今天 24h 内 OHLC 怎么走"。两者交叉给 Daily Bias 输出 direction + DOL + 时间窗。
+  - **trigger_conditions.structural 全部纯结构 / 时间 / 几何**(Decision #21 铁则)
+  - **quality_modifiers 给 confidence,不阻止 candidate emit**
+  - **8 个 day type 不是穷举,而是"7 + 1 inside day"**:T1-T2 trend / T3-T4 NY reversal /
+    T5-T6 NY manipulation / T7 inside / T8 mid-day reversal。如果 backtest 发现新模式,
+    版本递增到 v0.2 + 加入新 day type
+  - reversal seed (CISD / MSS / displacement) 这个 trigger 子项 **依赖 Phase 5 Structure
+    引擎**;本 YAML 不规定具体阈值
+  - 占位字段 base_rate_placeholder / direction_accuracy_30day 在 Phase 7 backtest 完成后填,
+    它们是 80% 硬闸的核心指标。建议 backtest 设计:
+    (a) 30 个交易日为窗口
+    (b) 每日 NY 06:00 ET 用本 SOP 输出 day_type 预测
+    (c) NY 16:00 close 后判定实际 day_type
+    (d) 累积 prediction_accuracy(分 quality bucket: low/mid/high)
+    (e) 80% 硬闸 = high quality bucket prediction_accuracy >= 0.80
+  - 与 IPDA / Power of 3 / MMXM 的结合:DCT 是它们在"日 K 线粒度"的具象化输出,prompt
+    中 LLM 应能用 "today is T1 OLHC trend day, Weekly Profile = III bullish Wed reversal"
+    这种结构化叙事
+  - 与 LLM prompt 集成建议:本 YAML 整体作为 prompt cache (key:
+    "daily_candle_theory_v0.1");Daily Bias prompt 在 step 6 调用 "match today to one of
+    T1-T8 with reasoning"
+
+version: "0.1-draft-phase6-knowledge-base"
+status_note: |
+  v0.1: 待 Patrick Phase 6 完成后 / Phase 7 kickoff 前复审:
+  (a) 8 个 day type 是否覆盖完整?ICT 教学惯用 7-8 种,我把 NY Reversal / NY Manipulation
+      拆为 bull/bear 各一,合计 8 种;Patrick 可能希望合并某些
+  (b) close_quadrant_thresholds / atr 系数 / consolidation 阈值数值是否合理(待 backtest)
+  (c) NY Lunch / NY PM 的预期路径在 daily-profiles.md 是缺失的,本 YAML 用 PO3 + 2026 Lec
+      FHDR 补齐,Patrick 复审是否有过度推断
+  (d) Wick Grades 部分是否需要单独建档(目前作为 DCT 子节)
+  审过后升 v1.0 + 移除 status_note
