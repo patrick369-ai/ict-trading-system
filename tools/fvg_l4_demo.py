@@ -1,21 +1,29 @@
 """Phase 2 FVG detector L4 closed-loop demo.
 
-Per docs/design/fvg_detector.md v3 §12.3: dry-run proof that FVG detector
+Per docs/design/fvg_detector.md v4 §12.3: dry-run proof that FVG detector
 output can drive a downstream order decision. Not a real order path — just
-prints the pseudo-entry / SL / TP table an Entry Model (Phase 6+) would
-consume.
+shows the pseudo-entry / SL / TP table an Entry Model (Phase 6+) would
+consume, AND validates that the detector's output schema can be cleanly
+mapped into a BrokerAdapter `Order` Pydantic model.
+
+What this demo proves (the L4 closed-loop guarantee):
+    1. Detector runs end-to-end on real TV-MCP data
+    2. Output schema (FVG / IFVG) carries everything Phase 6 needs:
+       price levels, state, direction, quality flags
+    3. A trivial mapping function builds a valid `Order` from any
+       active/tested FVG without touching internal detector state
+    4. Quality flags (per Decision #21) surface for downstream filtering:
+       strength, has_displacement (Phase 5/6/7 do the actual filtering)
 
 Two data paths:
-    --live              pull MNQ 1m x 500 from TV MCP via TVMCPDataSource
+    --live              pull MNQ from TV MCP via TVMCPDataSource
     --parquet <root>    read from local ParquetStore
     (default)           try --parquet data/historical, fall back to --live
 
-Output: one row per FVG with::
+Default timeframe is 5m (per Decision #20 — Phase 2 PILOT lives on 5m+).
 
-    ts_utc | symbol | dir | state | top | bottom | ce | size | entry | SL | TP(1:2)
-
-Exits non-zero if no FVGs detected (suspicious — detector should find at least
-a handful on 500 NQ 1m bars).
+Exits non-zero if no FVGs detected, or if any candidate FVG fails to map
+into a valid `Order` (would indicate an upstream/downstream schema gap).
 """
 
 from __future__ import annotations
@@ -27,6 +35,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from ict_trader.adapters.broker.factory import load_tv_config
+from ict_trader.adapters.broker.models import Order, OrderSide, OrderType
 from ict_trader.adapters.mcp.client import MCPClient, MCPConfig
 from ict_trader.data_pipeline import (
     OHLCVQuery,
@@ -121,35 +130,86 @@ def _pseudo_entry_ifvg(ifvg: IFVG) -> tuple[Decimal, Decimal, Decimal]:
 
 
 def _print_table(fvgs: list[FVG], ifvgs: list[IFVG]) -> None:
+    """Print FVG/IFVG with quality flags (Decision #21)."""
     header = (
-        f"{'ts_utc':<25} {'sym':<6} {'kind':<5} {'dir':<8} {'state':<10} "
-        f"{'top':>10} {'btm':>10} {'ce':>10} {'size':>7} "
+        f"{'ts_utc':<25} {'kind':<5} {'dir':<8} {'state':<10} "
+        f"{'top':>10} {'btm':>10} {'size':>7} "
+        f"{'strength':<15} {'disp':<5} "
         f"{'entry':>10} {'SL':>10} {'TP(1:2)':>10}"
     )
     print(header)
     print("-" * len(header))
     for fvg in fvgs:
         entry, sl, tp = _pseudo_entry(fvg)
+        disp = "—" if fvg.has_displacement is None else ("Y" if fvg.has_displacement else "N")
         print(
-            f"{fvg.mid_ts.isoformat():<25} {fvg.symbol:<6} "
+            f"{fvg.mid_ts.isoformat():<25} "
             f"{'FVG':<5} {fvg.direction.value:<8} {fvg.state.value:<10} "
-            f"{fvg.top:>10} {fvg.bottom:>10} {fvg.ce:>10} "
-            f"{fvg.size:>7} {entry:>10} {sl:>10} {tp:>10}"
+            f"{fvg.top:>10} {fvg.bottom:>10} {fvg.size:>7} "
+            f"{fvg.strength.value:<15} {disp:<5} "
+            f"{entry:>10} {sl:>10} {tp:>10}"
         )
     for ifvg in ifvgs:
         entry, sl, tp = _pseudo_entry_ifvg(ifvg)
         print(
-            f"{ifvg.formed_ts.isoformat():<25} {ifvg.symbol:<6} "
+            f"{ifvg.formed_ts.isoformat():<25} "
             f"{'IFVG':<5} {ifvg.direction.value:<8} {ifvg.state.value:<10} "
-            f"{ifvg.top:>10} {ifvg.bottom:>10} {ifvg.ce:>10} "
-            f"{ifvg.size:>7} {entry:>10} {sl:>10} {tp:>10}"
+            f"{ifvg.top:>10} {ifvg.bottom:>10} {ifvg.size:>7} "
+            f"{'—':<15} {'—':<5} "
+            f"{entry:>10} {sl:>10} {tp:>10}"
         )
+
+
+def _build_order_from_fvg(fvg: FVG, qty: Decimal = Decimal("1")) -> Order:
+    """Map a FVG into a BrokerAdapter `Order` — the L4 schema bridge.
+
+    This is the closed-loop guarantee: detector output → broker schema with
+    no missing fields. If this raises, Phase 6 Entry Model has a real gap.
+    """
+    entry, sl, tp = _pseudo_entry(fvg)
+    side = OrderSide.BUY if fvg.direction == FVGDirection.BULLISH else OrderSide.SELL
+    return Order(
+        symbol=fvg.symbol,
+        side=side,
+        order_type=OrderType.LIMIT,
+        qty=qty,
+        limit_price=entry,
+        sl_price=sl,
+        tp_price=tp,
+    )
+
+
+def _validate_schema_bridge(fvgs: list[FVG]) -> tuple[int, list[str]]:
+    """Try mapping every entry-eligible FVG (ACTIVE / TESTED) into an Order.
+
+    Returns (success_count, error_messages). Phase 6 Entry Model will be
+    able to take this path for free if all candidates map cleanly.
+    """
+    eligible = [f for f in fvgs if f.state in {FVGState.ACTIVE, FVGState.TESTED}]
+    errors: list[str] = []
+    success = 0
+    for fvg in eligible:
+        try:
+            order = _build_order_from_fvg(fvg)
+            # Pydantic validate_assignment fires on construction; verify a
+            # legal status transition path exists from PENDING_SUBMIT.
+            _ = order.with_status(order.status)  # no-op transition check
+            success += 1
+        except Exception as exc:
+            errors.append(f"FVG {fvg.mid_ts.isoformat()} {fvg.direction.value}: {exc}")
+    return success, errors
 
 
 def _summary(bars: list[Candle], fvgs: list[FVG], ifvgs: list[IFVG]) -> dict[str, int | str]:
     state_counts: dict[str, int] = {}
+    strength_counts: dict[str, int] = {}
+    has_disp = 0
     for fvg in fvgs:
         state_counts[fvg.state.value] = state_counts.get(fvg.state.value, 0) + 1
+        strength_counts[fvg.strength.value] = strength_counts.get(fvg.strength.value, 0) + 1
+        if fvg.has_displacement:
+            has_disp += 1
+    inversion_rate = state_counts.get("inverted", 0) / max(len(fvgs), 1)
     return {
         "bars": len(bars),
         "window_start": bars[0].ts_utc.isoformat() if bars else "(empty)",
@@ -159,6 +219,11 @@ def _summary(bars: list[Candle], fvgs: list[FVG], ifvgs: list[IFVG]) -> dict[str
         "fvg_tested": state_counts.get("tested", 0),
         "fvg_mitigated": state_counts.get("mitigated", 0),
         "fvg_inverted": state_counts.get("inverted", 0),
+        "inversion_rate": f"{inversion_rate:.1%}",
+        "strength_weak": strength_counts.get("weak", 0),
+        "strength_quietly_strong": strength_counts.get("quietly_strong", 0),
+        "strength_exceptional": strength_counts.get("exceptional", 0),
+        "has_displacement_count": has_disp,
         "ifvg_total": len(ifvgs),
     }
 
@@ -198,19 +263,58 @@ async def main_async(args: argparse.Namespace) -> int:
     print()
     print("# summary:", _summary(bars, fvgs, ifvgs))
 
+    # L4 closed-loop guarantee: detector output → BrokerAdapter Order schema.
+    print()
+    print("# === L4 schema bridge: FVG → BrokerAdapter Order ===")
+    eligible_count = sum(1 for f in fvgs if f.state in {FVGState.ACTIVE, FVGState.TESTED})
+    success, errors = _validate_schema_bridge(fvgs)
+    print(f"# eligible (ACTIVE+TESTED) FVGs: {eligible_count}")
+    print(f"# successfully mapped to valid Order: {success}/{eligible_count}")
+    if errors:
+        print("# schema bridge ERRORS:")
+        for err in errors:
+            print(f"#   {err}")
+        return 1
+
+    # Show the first eligible Order as proof of mapping
+    eligible_fvgs = [f for f in fvgs if f.state in {FVGState.ACTIVE, FVGState.TESTED}]
+    if eligible_fvgs:
+        sample = eligible_fvgs[0]
+        order = _build_order_from_fvg(sample)
+        print()
+        print("# === sample Order (first eligible FVG) ===")
+        print(f"#   FVG: {sample.direction.value} @ {sample.mid_ts.isoformat()}")
+        print(
+            f"#        top={sample.top} bot={sample.bottom} "
+            f"strength={sample.strength.value} "
+            f"has_displacement={sample.has_displacement}"
+        )
+        print(f"#   Order: {order.side.value} {order.qty} {order.symbol}")
+        print(
+            f"#          limit={order.limit_price} sl={order.sl_price} "
+            f"tp={order.tp_price} status={order.status.value}"
+        )
+        print(f"#   local_id={order.local_id}")
+
     if not fvgs:
         print(
             "WARN: zero FVGs detected — detector or data may have an issue",
             file=sys.stderr,
         )
         return 1
+    print()
+    print("# L4 closed-loop: PASS — detector schema is broker-ready")
     return 0
 
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--symbol", default="MNQ1!")
-    p.add_argument("--timeframe", default="1m")
+    p.add_argument(
+        "--timeframe",
+        default="5m",
+        help="Default 5m per Decision #20 — Phase 2 PILOT lives on 5m+",
+    )
     p.add_argument("--count", type=int, default=500)
     p.add_argument("--tick-size", default="0.25")
     p.add_argument(
