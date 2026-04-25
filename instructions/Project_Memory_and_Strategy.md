@@ -449,6 +449,45 @@ is_closed   Boolean             C-rt 实时轮询时 last bar 可能未闭合
 
 **作用域**:这个模式适用所有 `~/InnerCircleTrader/` 下的项目。新项目加入时走 `snapshot.sh --init` 流程生成模板 HANDOFF.md(工具待建)。
 
+#### 决策 20:沟通通道迁移到 `E:\ICT Trading Workshop\` + Patrick 8 项 review 反馈摘要(2026-04-25 12:17)
+
+**触发**:Patrick 完成 review,反馈文件直接放在 `E:\ICT Trading Workshop\`,并指示"后续异步沟通工作目录就在这个路径"。
+
+**通道变更**:
+- 旧:`C:\Users\Patrick\Desktop\ICT_Reviews\`(保留作历史)
+- 新:**`E:\ICT Trading Workshop\`** = WSL `/mnt/e/ICT Trading Workshop/`
+- `scripts/send_for_review.py` `_REVIEW_DIR` 已改 → commit 见 git history
+
+**Patrick 8 项 review 反馈(决策摘要)**:
+| # | 决策 | 当前重点? |
+|---|---|---|
+| 1 | TV 账号拆分 | **不做**(walkaround 不恋战) |
+| 2 | FVG close-through 规则 | **维持现状 + 跑 Pine benchmark 看对齐度**(选项 b) |
+| 3 | Live 误切 4-mode | **不是重点,推 Phase 13** |
+| 4 | Internal Broker 独立撮合 + Shadow Run | **跳过 / 默认采纳** |
+| 5 | **Daily Bias 80%+ 硬闸**(原 55% 太低) | ★ **后续重点** — 加强 Weekly Profile + Daily Candle Theory 学习推理 |
+| 6 | 手动 FVG 样本补录 | **不做**,用 twingall 指标对比代替 |
+| 7 | Live 爬坡 / prop firm mirror | **备忘,Phase 11/13 ADR** |
+| 8 | weekly/trailing DD | 按建议,Phase 10 落地 |
+
+**新方向性 signal(决策 5 衍生)**:
+- Phase 6/7 之间需要 **专项知识沉淀**:Weekly Profile 12 分支 + Daily Candle Theory
+- Phase 7 Bias LLM prompt 必须 embed 这两块方法论
+- Phase 7 DoD 硬闸 = Daily Bias 方向正确率 ≥ **80%**(不是 55%)
+- 这个目标决定 Phase 7 投入强度 — 不是简单 prompt tuning,是知识 base 重建
+
+**Phase 2 PILOT 当前唯一主线**:
+- 跑 Pine benchmark(twingall),取 alignment_pct
+- ≥ 70% → PILOT 通过该硬闸,close-through 规则定稿,81/83% 反转率视为"detector 比 twingall 严格"的合理体现
+- < 70% → 看 mismatch 模式决定调哪条规则
+
+**ADR-011 step 2 重新设计**:
+- 原 step 2 依赖 Patrick 手动 FVG 样本(N=30)— Patrick 拒绝补录
+- 改为:**基于 Pine benchmark mismatch 模式分析**,从代码 vs twingall 差异中提取过滤规则
+- conditional 由 "Patrick 样本 ≥ N" 改为 "Pine benchmark 完成 + mismatch 模式可分类"
+
+**详细 response 落地**:`docs/PATRICK_REVIEW_RESPONSE_2026-04-25.md`(已 send 到新沟通目录)。
+
 ---
 
 ### 3.2 关键技术路径(你要理解为什么这么设计)

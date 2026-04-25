@@ -2,12 +2,12 @@
 
 > **For the next agent picking up this project**: read this file first, then follow `CLAUDE.md` MANDATORY FIRST READ.
 
-## Current state (2026-04-25, Claude Opus 4.7 autonomous run)
+## Current state (2026-04-25 12:17, post-Patrick-feedback)
 
-- **Phase**: 2 (FVG PILOT). Core detector implemented.
-- **Last commit**: `38cfce6 pda: Phase 2 FVG+IFVG detector (30 tests green, per design doc v3)`
-- **Design doc**: `docs/design/fvg_detector.md` v3 (on Patrick's desktop for review: `ICT_Reviews/`)
-- **Awaiting Patrick decisions** on D1-D8 in design doc §11 + Observer Batch 1 items O-1.1 to O-1.5 (see `/mnt/c/Users/Patrick/Desktop/ICT_Observe/Observe.log`)
+- **Phase**: 2 PILOT. Code complete (30 unit + 46 total green). Awaiting Pine benchmark live-run.
+- **Sync channel**: `E:\ICT Trading Workshop\` (WSL `/mnt/e/ICT Trading Workshop/`) — Patrick 直接指定的异步沟通目录
+- **Patrick feedback received**: 8 项决策已落地到 `docs/PATRICK_REVIEW_RESPONSE_2026-04-25.md` + memory 决策 20
+- **Only blocker for Phase 2 PILOT pass**: Patrick 配合在 TV 加载 twingall FVG 指标,我跑 `python tools/pine_benchmark_compare.py`
 
 ## Where to look for identity + context
 

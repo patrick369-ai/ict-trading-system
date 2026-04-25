@@ -1,15 +1,20 @@
-"""Drop a design / review document onto Patrick's Windows Desktop for human review.
+"""Drop a design / review document into Patrick's async sync workshop folder.
 
 Usage::
 
     python scripts/send_for_review.py docs/design/fvg_detector.md
     python scripts/send_for_review.py docs/design/fvg_detector.md --notify
 
-The target folder is ``C:\\Users\\Patrick\\Desktop\\ICT_Reviews\\`` (auto-created).
+Target folder (Patrick 2026-04-25 直接指定): ``E:\\ICT Trading Workshop\\``
+WSL path: ``/mnt/e/ICT Trading Workshop/``. Auto-created.
+
+Older folder ``C:\\Users\\Patrick\\Desktop\\ICT_Reviews\\`` no longer used for
+new docs; existing files there stay for history. See memory decision 20.
+
 With ``--notify``, also pings Patrick's Feishu so he knows a new doc is waiting.
 
 This is the canonical handoff for any document that needs Patrick's human review
-per Memory Decision #14 (Phase 2+ design doc flow).
+per Memory Decision #14 (Phase 2+ design doc flow) and #20 (sync channel move).
 """
 
 from __future__ import annotations
@@ -20,8 +25,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-# WSL path to Patrick's Windows desktop review folder.
-_REVIEW_DIR = Path("/mnt/c/Users/Patrick/Desktop/ICT_Reviews")
+# WSL path to Patrick's Windows-side async sync folder.
+_REVIEW_DIR = Path("/mnt/e/ICT Trading Workshop")
 
 # Open-id for Feishu notification (memory decision #9).
 _FEISHU_TARGET = "ou_feaaa9b321e6d2df8f9d82f80d52694d"
