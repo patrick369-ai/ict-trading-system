@@ -5,6 +5,50 @@
 
 ---
 
+## [v1.4] - 2026-04-25
+
+### Phase 2 PILOT 收口 + Phase 3 启动
+
+**核心变更**:Phase 2 PILOT 全 gate 通过, baseline bump v1.3 → v1.4, Phase 3 进入 ACTIVE。
+
+### Changed
+- `docs/IMPLEMENTATION_PLAN.md` Phase 2 任务表:全部 [x] 标完成,加"收口结论 (Decision #22, 2026-04-25)"段
+- `docs/IMPLEMENTATION_PLAN.md` 版本历史尾追加 v1.4 摘要
+
+### Added (Phase 2 锁定项)
+- **Decision #21**:FVG / PDA 识别 = 纯几何 + session-break,质量 = flag(`instructions/Project_Memory_and_Strategy.md`)
+- **Decision #22**:Phase 2 PILOT 收口 + Phase 3 启动(本 Changelog 即留痕)
+- `knowledge/conflicts.md` #031:doji filter 移除 lock(无 ICT 依据)
+- `knowledge/conflicts.md` #032:FVG vs NWOG/NDOG 概念分层 lock
+- `knowledge/conflicts.md` #029 状态:未 lock → **locked**(Pine 92.75% 验证 + Decision #20 项 #2 选项 b)
+- 跨会话 memory `feedback_fvg_identification_vs_quality.md` — 永久铁则
+- `knowledge/concepts/pda/fair_value_gap.yaml` v1.0 → v1.1
+- `docs/design/fvg_detector.md` v3 → v4(§3.7 铁则 + §15 Pine 矩阵)
+- `tools/fvg_l4_demo.py` v4(schema bridge 验证)
+- `scripts/diff_*.py` + `scripts/diag_pine_*.py` + `scripts/visualize_diffs.py`(Pine 比对/差异分析工具集)
+
+### Phase 2 验证指标(commits `d2e10cc` + `3227ff3`)
+- 30/30 PDA 单测绿
+- Pine 基准 alignment 92.75%(70% 硬闸 PASS, margin 22.75pp)
+- L4 demo schema bridge 7/7 eligible FVGs → valid `Order`
+- Inversion rate 78.8%(规则属性,Phase 5/6/7 下游消费时按 quality flag 过滤)
+
+### Rationale
+Pine 基准跑出 83.8% 后逐个 review missed cases,M1 case 暴露我自加的 `min_body_ratio=0.5` doji filter 无 ICT 依据。Patrick 顺势锁定永久原则(Decision #21),并连带纠偏 NWOG/NDOG 概念分层(避免 Phase 2 / Phase 5 边界混淆)。删除 doji filter 后 alignment 升到 92.75%,远超硬闸,Phase 2 PILOT 全 gate 通过。
+
+### Phase 3 启动范围(参考 `docs/IMPLEMENTATION_PLAN.md` Part 4.3 阶段 3)
+- 新增:Internal Paper Broker(纯代码撮合,新 `adapters/broker/internal_paper.py`)
+- 5 个 PDA detectors(每个走完整 design doc + 30+ tests + Pine sanity 流程):
+  - Order Block(`order_block.yaml` → `order_block.py`)
+  - Breaker Block(`breaker_block.yaml` → `breaker.py`)
+  - Propulsion Block(`propulsion_block.yaml` → `propulsion_block.py`,mean_threshold 已锁 0.5)
+  - Unicorn Model(`unicorn_model.yaml` → `unicorn.py`,复合 = Breaker + FVG)
+  - OTE Zone(`ote_zone.yaml` → `ote_zone.py`)
+- 全部沿用 Decision #21 铁则:识别 = 纯几何 / 状态条件,质量 = flag
+- 全部跑 Pine 基准对齐(若 Pine 社区有等价指标)
+
+---
+
 ## [v1.3] - 2026-04-24
 
 ### Changed

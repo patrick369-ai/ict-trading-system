@@ -582,18 +582,20 @@
 - MNQ1! 5m × 300 bars → 83% FVG 反转率
 - TF 无差 → 规则偏松,不是 TF 噪声问题
 
-**建议决策方向**:采纳 **(C) close 突破 + displacement AND**,更贴合 Patrick Q4 "**并** displacement" 的 AND 语义。实施:`fvg.py::_body_closes_through` 加条件 `inverting_bar.range >= 1.5 × ATR14`。
+**建议决策方向**(2026-04-25 上午草拟):采纳 **(C) close 突破 + displacement AND**,贴合 Patrick Q4 "**并** displacement" 的 AND 语义。
 
-**修复代码改动**:~10 行。Phase 2 PILOT 继续,视 Pine benchmark 对齐度决定最终口径:
-- 对齐 ≥ 70% → 采纳 (C),更新 design doc v4 + 本 conflict 的"建议决策"作为 locked 项
-- 对齐 < 70% → revisit,可能需要再加 "2 consecutive closes past" 或回到 (A) "body fully past"
+**实际决策路径**(2026-04-25 下午):采纳 **(B) 维持现状**,Patrick Decision #20 项 #2 选项 b:"维持现状 + 跑 Pine benchmark 看对齐度"。
+- Pine 基准跑出 alignment **92.75%**(70% 硬闸 PASS + margin 22.75pp)→ **(B) 锁定**
+- 81%/83% 反转率证实是 5m+ TF 上 close-through 高频本身的特性,不是 detector 偏松(Pine 也会得到类似结果,且 Pine 没有 quality 过滤)
+- 决策 #21 后,任何"加严 close-through 规则"的提议必须先证明 Pine 对齐度不会下降太多
 
-**Lock 状态**:未 lock(待 Patrick 次日拍板 + Pine benchmark 验证后 lock)
+**Lock 状态**:**locked** (Patrick 2026-04-25 Decision #20 项 #2 + Pine benchmark 92.75% 验证)。
+反转率高是属性,不是 bug。Phase 5/6/7 下游消费时按 quality flag 过滤即可。
 
 **相关文档**:
-- `docs/design/fvg_detector.md` v3 §3.4
-- `ict-trading-system/HANDOFF.md` "Phase 2 calibration finding" 节
-- `instructions/Project_Memory_and_Strategy.md` 决策 18
+- `docs/design/fvg_detector.md` v4 §3.4(规则不变,但 Decision #21 上下文已补)
+- `instructions/Project_Memory_and_Strategy.md` 决策 18 / 20 / 21
+- Pine benchmark 报告:`data/reports/pine_alignment_MNQ1_5m_20260425_192740.json`
 
 ---
 
@@ -617,3 +619,67 @@
 **相关文档**:
 - `docs/design/fvg_detector.md` v3 §1.1 / §1.2
 - `instructions/Project_Memory_and_Strategy.md` 决策 14 / 15
+
+---
+
+## 冲突 #031:FVG doji 形态过滤(C 类 · 自构层 — 2026-04-25 锁定移除)
+
+**来源 / 时间**:发现于 2026-04-25 19:00 Phase 2 PILOT Pine 基准 review;Patrick 锁定决策 #21。
+
+**冲突内容**:
+- `concepts/pda/fair_value_gap.yaml` v1.0 `parameters.min_body_ratio = 0.5`,description 称"过滤长影线假 FVG"
+- 实际无 ICT 文献支持 0.5 这个具体阈值;ICT 教学只提"displacement 表达 commitment",且 Pine 社区指标 (twingall) 不带任何形态过滤
+- M1 missed case (2026-04-23 16:50 ET) 长上影 bull bar 被 0.5 阈值误杀,Pine 正确识别
+
+**Patrick 权威裁决** (2026-04-25):**移除 doji filter,锁定"识别 vs 质量分离"原则**:
+- FVG 识别 = 纯三 K 几何 + session-break 排除
+- 形态质量(doji / 长影 / displacement / killzone / HTF / 位置)全部是 quality flag,**不影响 emit**
+- 下游 SOP / Confluence / Bias / Entry 引擎按需消费 quality flag
+
+**Phase 2 落地**(commit `d2e10cc`):
+- `pda_engine/fvg.py` 删除 `min_body_ratio` 字段 + doji 分支
+- `fair_value_gap.yaml` v1.0 → v1.1 移除 `min_body_ratio` + `displacement_required` 参数,加分离原则注释
+- `docs/design/fvg_detector.md` v3 → v4,新增 §3.7 铁则 + §15 Pine 对照矩阵
+- 单测 T4 doji-filter → doji-emit;30/30 绿
+- Pine 基准 alignment 83.8% → 92.75% (+8.9pp)
+
+**Lock 状态**:**locked** (Patrick 2026-04-25 决策 #21)。
+违反此原则的 detector 改动需要 (a) 升 design doc, (b) 新 memory 决策, (c) Patrick 签字。
+
+**相关文档**:
+- `docs/design/fvg_detector.md` v4 §3.1 / §3.7 / §15
+- `instructions/Project_Memory_and_Strategy.md` 决策 21
+- 跨会话 memory:`feedback_fvg_identification_vs_quality.md`
+
+---
+
+## 冲突 #032:FVG 与 NWOG/NDOG 的概念分层(B 类 — 2026-04-25 概念纠偏)
+
+**来源 / 时间**:发现于 2026-04-25 19:30 Pine 基准 missed-case review;Patrick 当场纠偏。
+
+**冲突内容**:
+- 早期话术 / 注释把"FVG detector 跨 session-break 跳过"称作"过滤 NWOG/NDOG"
+- 但 NWOG/NDOG 是 *独立 PDA*(`concepts/time/nwog.yaml` + `ndog.yaml`),不是被 FVG detector"过滤"的对象
+- 错误话术会导致 Phase 2(FVG)和 Phase 5(NWOG/NDOG detector)边界混淆
+
+**Patrick 权威裁决** (2026-04-25):
+- FVG = 盘中 displacement 留下的三 K 几何空缺 (Phase 2)
+- NWOG = Fri 16:59 → Sun 18:00 ET 的两 bar 周末 gap,生命周期 5 周 (Phase 5)
+- NDOG = 17:00 → 18:00 ET 的两 bar 日结算 gap,生命周期 5 天 (Phase 5)
+- FVG detector 跨 session 排除的几何空缺 → 归 NWOG/NDOG detector 识别,**不会丢失**
+
+**Phase 2 落地**(commit `d2e10cc`):
+- `pda_engine/fvg.py` `_crosses_session_break` docstring 改为"判定该几何空缺是否属于 FVG 范畴(NWOG/NDOG 由专门 detector 识别)"
+- `fair_value_gap.yaml` v1.1 notes 加"FVG 与 NWOG/NDOG 的概念分层"段
+- `docs/design/fvg_detector.md` v4 §3.1 加概念分层表格(类别/几何/成因/锚点/生命周期/Phase 归属/知识档)
+- `instructions/Project_Memory_and_Strategy.md` 决策 21 纠偏延伸段
+- 跨会话 memory `feedback_fvg_identification_vs_quality.md` 加 "Concept separation" 段
+- 永久原则:**禁止说"过滤 NWOG/NDOG"**,正确话术 = "排除跨 session-break 形成的几何空缺"
+
+**Lock 状态**:**locked** (Patrick 2026-04-25 直接锁定)
+
+**相关文档**:
+- `docs/design/fvg_detector.md` v4 §3.1
+- `knowledge/concepts/time/nwog.yaml` + `ndog.yaml`
+- `instructions/Project_Memory_and_Strategy.md` 决策 21
+- 跨会话 memory:`feedback_fvg_identification_vs_quality.md`

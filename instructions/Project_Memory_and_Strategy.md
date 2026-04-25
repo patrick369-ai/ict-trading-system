@@ -553,6 +553,49 @@ is_closed   Boolean             C-rt 实时轮询时 last bar 可能未闭合
 
 ---
 
+#### 决策 22:Phase 2 PILOT 收口 + Phase 3 启动(2026-04-25 20:30,Patrick 拍板)
+
+**触发**:Phase 2 PILOT 三个硬 gate 全过(30/30 单测 + Pine 92.75% + L4 schema bridge 7/7),Patrick 指令"主线走 1, 现在开始" — 即 Phase 2 收口 + 启动 Phase 3。
+
+**Phase 2 PILOT 收口结论**:
+- **方法论验证**:L2→L3 翻译流程 + Pine 基准对齐 + memory 决策回环 work,**Phase 3 沿用**
+- **核心代码资产**:`pda_engine/` 模块 (FVG / IFVG / models / state_machine + base.py Protocol) — Phase 3 的 PDA 都按这个模板复用
+- **核心工具资产**:Pine benchmark + diff scripts + L4 demo + Plotly viz — Phase 3 的每个 PDA 都跑同一套
+- **永久原则**:Decision #21(识别/质量分离铁则)推广到 Phase 3 所有 PDA — 任何"K 线形态过滤" / "displacement 必需" / "killzone 才识别"代码必须先升 design doc + memory 决策 + Patrick 签字
+- **遗留不阻塞项**:
+  - MNQ vs Pine 1.25 tick OHLCV 漂移(数据源差,detector 层无解)
+  - 5m+ TF inversion rate ~80%(规则属性,不是 bug;Phase 5/6/7 下游消费时用 quality flag 过滤)
+  - Patrick 视觉 sanity check 6 TF HTML(软 gate,Patrick 后续看,有问题再回头)
+
+**Phase 3 启动范围**(参考 IMPLEMENTATION_PLAN v1.4 Part 4.3 阶段 3):
+1. **Internal Paper Broker**(纯代码撮合,新 `adapters/broker/internal_paper.py`,补 ADR-005)
+2. **5 个 PDA detectors**(每个走完整 design doc + 30+ tests + Pine sanity):
+   - Order Block (`order_block.yaml` → `order_block.py`)
+   - Breaker Block (`breaker_block.yaml` → `breaker.py`)
+   - Propulsion Block (`propulsion_block.yaml` → `propulsion_block.py`,mean_threshold 已锁 0.5)
+   - Unicorn Model (`unicorn_model.yaml` → `unicorn.py`,复合 = Breaker + FVG)
+   - OTE Zone (`ote_zone.yaml` → `ote_zone.py`)
+
+**Phase 3 工作纪律**:
+- 每个 PDA `/plan-eng-review` → design doc → 实现 + 测试 → Pine 基准 → `/review`
+- 每个 detector 必检:**不许在 emit 条件里加形态/位移/位置过滤**(违反 Decision #21 直接退回)
+- 性能目标:6 个 PDA 并行检测 < 50ms
+- 实现顺序按 IMPLEMENTATION_PLAN 列出顺序(OB 先,Unicorn 最后 — 因为它依赖 Breaker)
+
+**Phase 3 同时进行的并行轨**:
+- **Daily Bias 80%+ 知识沉淀**(子任务后台,Patrick review #5 ★)— Weekly Profile 12 分支 + Daily Candle Theory yaml 建档,为 Phase 7 提前沉淀知识 base
+- **Phase 11/13 准备**(待定):Daily Bias 80% 硬闸推动 Weekly Profile 知识 base 完成度,后续 Phase 7 投入强度依此调整
+
+**配套文档落地**(本决策当下完成):
+- `docs/IMPLEMENTATION_PLAN.md` v1.3 → v1.4(Phase 2 全 [x],版本历史尾追加 v1.4 摘要)
+- `docs/CHANGELOG.md` 加 [v1.4] - 2026-04-25 段
+- `knowledge/conflicts.md` #029 lock + #031 + #032 新增
+- `HANDOFF.md` 已在前 commit 更新到 Phase 3 状态
+
+**违反此决策的回退路径**:如果 Phase 3 第一个 PDA(Order Block)Pine alignment < 70% 或 design doc 写不顺,**停下回 Phase 2 复盘**(可能 Decision #21 铁则需要细化分类,比如 OB 的"K 线形态条件"是不是真识别条件而不是质量)。这种情况下不回退到 doji filter,但可能要扩展 Decision #21 的"识别 vs 质量"分类标准。
+
+---
+
 ### 3.2 关键技术路径(你要理解为什么这么设计)
 
 #### TV UI 下单调用链

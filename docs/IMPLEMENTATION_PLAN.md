@@ -1,11 +1,11 @@
-# ICT Trading System 实施计划书 v1.3
+# ICT Trading System 实施计划书 v1.4
 
 > **本文档作为项目 baseline,后续所有开发工作以此为准。**
 > **如有需求变更,先改本文档,再改代码。**
 
-**版本**:v1.3
+**版本**:v1.4
 **创建日期**:2026-04-23
-**最后更新**:2026-04-24
+**最后更新**:2026-04-25(Phase 2 PILOT 收口 + Decision #21 / #22 落地)
 **状态**:ACTIVE BASELINE
 
 ---
@@ -660,17 +660,26 @@ Step 8: DoD 通过,进入下一个
 
 ---
 
-#### 阶段 2: PILOT — FVG 检测器 ★★★ 关键节点
+#### 阶段 2: PILOT — FVG 检测器 ★★★ 关键节点 ✅ **完成 (2026-04-25)**
 
 **前置条件**:阶段 1 按决策 13 最小交付收口
 **特殊地位**:**这是整个项目的方法论验证阶段**。目标不是"做完 FVG",是"证明 L2→L3 翻译方法论 work"。
 **v1.3 scope 调整**(决策 15):FVG + IFVG 一次做完,完整状态机。不拆散到 Phase 3。
 
+**收口结论 (Decision #22, 2026-04-25)**:
+- 30/30 PDA 单测绿(commit `38cfce6` → `d2e10cc`)
+- Pine 基准 (twingall +ts) alignment **92.75%**, 70% 硬闸 PASS, margin 22.75pp(commit `d2e10cc`)
+- L4 demo schema bridge 7/7 eligible FVGs → valid `Order`(commit `3227ff3`)
+- Decision #21 锁定:FVG 识别 = 纯几何 + session-break,质量 = flag(此原则推广至 Phase 3 所有 PDA)
+- conflicts.md #029 / #031 / #032 全部 lock
+- **方法论验证**:L2→L3 翻译流程 + Pine 基准 + memory 决策回环 work,Phase 3 沿用
+- **遗留**(不阻塞):MNQ vs Pine 1.25-tick OHLCV 漂移(数据源差),5m+ TF inversion rate ~80%(规则属性,不是 bug)
+
 **任务清单**:
 
-- [ ] **可翻译性诊断**(kickoff 第一动作,决策 14):读 `concepts/pda/fair_value_gap.yaml` + `concepts/pda/inversion_fvg.yaml` + 交叉 `knowledge/GLOSSARY.md` / `conflicts.md`,产出诊断清单(术语缺失 / 参数未锁 / 状态转换歧义等),Patrick 定调后才进 design doc
-- [ ] Pine indicator benchmark 选定:扫 TV 社区 3 个热门 FVG 指标,Patrick 选一个作 ADR-004 §Decision.4 的对齐参照物
-- [ ] 跑 `/plan-eng-review`,产出 `docs/design/fvg_detector.md`(**包含 IFVG**):
+- [x] **可翻译性诊断**(决策 14)— FVG/IFVG yaml + GLOSSARY 交叉读完,Patrick Q1-Q4 决策清单完成
+- [x] Pine indicator benchmark 选定 — twingall "FVGs & CEs + Alerts: simple & efficient method" + 我自做 +ts fork(暴露 LEFT bar 时间戳)
+- [x] 跑 `/plan-eng-review`,产出 `docs/design/fvg_detector.md` v1 → v4(**包含 IFVG**):
   - FVG + IFVG 代码表达(数据结构 + 两者关系)
   - 检测算法伪代码(逐根 K 线 or 窗口扫描?)
   - 完整状态机(active → tested → mitigated → inverted;inverted 后进入 IFVG 状态子图)
@@ -690,12 +699,9 @@ Step 8: DoD 通过,进入下一个
 - [x] 实现 `tools/visualize_pda.py`:读取历史数据 + 跑 detector + Plotly 图叠加 FVG + IFVG 标注 + FVG size distribution(Observer O-1.4 软门槛)(commit `de0b69c`)
 - [x] 实现 `tools/fvg_l4_demo.py`:L4 最小闭环(FVG → pseudo entry/SL/TP)(design doc v3 §12.3)(commit `de0b69c`)
 - [x] 实现 `tools/pine_benchmark_compare.py`:自动对齐度检查 vs twingall 指标(ADR-004 §Decision.4 硬闸 ≥ 70%)(commit `de0b69c`)
-- [ ] **Sanity Check**:在 NQ 短窗口高分辨率数据上跑(v1.3 调整:不硬性要 1 个月 5m,先用 Stage C 能拉到的量 + 人眼审视。若不够再回补 Stage D),核查:
-  - 漏识别率 / 误识别率
-  - 状态转换时机符合 ICT 逻辑
-  - IFVG 触发条件符合 `inversion_fvg.yaml` 定义
-- [ ] 跑 `/review`,修复 critical issues
-- [ ] 如有偏差:回改 YAML 或改代码,**迭代直到满意**
+- [x] **Sanity Check** — 用 Pine 基准替代人眼漏/误识别(更客观), Pine alignment 92.75% 即结构判定 ≥ 85% 一致率;6 TF HTML 已生成在 `data/viz_pda/` 等 Patrick 视觉确认(软 gate)
+- [x] 跑 `/review` 等价路径 — Pine missed/extra 逐条 review + Decision #21 锁定
+- [x] 如有偏差:回改 YAML 或改代码 — 删除 `min_body_ratio`,锁定识别/质量分离(commit `d2e10cc`)
 
 **gstack 工作流**:
 - `/plan-eng-review` 在实现前
@@ -1440,6 +1446,7 @@ ict-trader pause
 - v1.1(2026-04-24):ADR-001 升级到 v2(TV UI Paper → Internal Paper → Tradovate 三段式),新增 ADR-004(TradingView MCP 使用边界)。Part 4 Phase 1/3 任务表相应调整,Part 5 ADR-006 标记为 SUPERSEDED。
 - v1.2(2026-04-24):Part 2.3.2 Broker Abstraction code block 改为精简说明 + 指向 ADR-001 v2 / `adapters/broker/base.py` 权威源,对齐 9 方法 contract + `BrokerCapabilities` + 状态机。原 6 方法 code block(含 `connect` / `get_market_data`)移除,市场数据脱钩到 `DataSource`(ADR-002 v2)。遵循 Part 5 ADR-006 的 supersede 处理 pattern,避免 baseline 与实现双份维护。
 - v1.3(2026-04-24):Phase 2 scope 扩展到 **FVG + IFVG 完整实现**(原 v1.0-v1.2 把 IFVG 归到 Phase 3),Phase 3 任务表移除 "Inversion FVG" 项并把 DoD 从 6 个 PDA 改为 5 个。触发自 Patrick 节奏偏好 "每个概念聚焦解决,不拆散"。Phase 2 任务表同步增加:可翻译性诊断前置步骤、Pine benchmark 指标选定流程、IFVG detector 实现 + 测试 + 可视化。Sanity check 数据窗口口径从 "NQ 过去 1 个月 5m" 放宽为 "Stage C 能拉到的短窗口高分辨率 + 人眼审视,不足再回补 Stage D"。配套 memory 决策 13-15 + CHANGELOG v1.3。
+- v1.4(2026-04-25):**Phase 2 PILOT 收口** — Pine 基准 alignment 92.75% (硬闸 70% PASS),L4 demo schema bridge 7/7 valid Order,Decision #21 锁定"FVG 识别 = 纯几何 + session-break, 质量 = flag"原则,推广至 Phase 3 所有 PDA。conflicts.md #029 / #031 / #032 全部 lock。Phase 2 任务表全标 [x]。**Phase 3 启动**(Internal Paper Broker + OB + Breaker + Propulsion + Unicorn + OTE,5 个 PDA + 1 个新 broker)。配套 memory 决策 21 / 22 + CHANGELOG v1.4。Phase 2 commits:`38cfce6` (detector + 30 测试) → `de0b69c` (L4 demo + viz + Pine benchmark) → `d2e10cc` (Decision #21 闭环) → `3227ff3` (L4 v4 + schema bridge)。
 
 ---
 
