@@ -24,6 +24,7 @@ import sys
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
@@ -47,6 +48,14 @@ from ict_trader.pda_engine import (
 )
 
 _ROOT = Path(__file__).resolve().parents[1]
+
+# NY ET — DST aware (UTC-4 in summer, UTC-5 in winter). ICT trader convention.
+_NY_TZ = ZoneInfo("America/New_York")
+
+
+def _to_ny(dt: datetime) -> datetime:
+    """Convert a UTC-aware datetime to NY ET (DST aware)."""
+    return dt.astimezone(_NY_TZ)
 
 
 _FVG_COLORS = {
@@ -104,8 +113,8 @@ def _fvg_rect(fig: go.Figure, fvg: FVG, end_ts: datetime, row: int = 1) -> None:
     color = _FVG_COLORS[(fvg.direction, fvg.state)]
     fig.add_shape(
         type="rect",
-        x0=fvg.mid_ts,
-        x1=end_ts,
+        x0=_to_ny(fvg.mid_ts),
+        x1=_to_ny(end_ts),
         y0=float(fvg.bottom),
         y1=float(fvg.top),
         fillcolor=color,
@@ -117,8 +126,8 @@ def _fvg_rect(fig: go.Figure, fvg: FVG, end_ts: datetime, row: int = 1) -> None:
     # CE line.
     fig.add_shape(
         type="line",
-        x0=fvg.mid_ts,
-        x1=end_ts,
+        x0=_to_ny(fvg.mid_ts),
+        x1=_to_ny(end_ts),
         y0=float(fvg.ce),
         y1=float(fvg.ce),
         line={"dash": "dot", "width": 1, "color": "#888"},
@@ -135,8 +144,8 @@ def _ifvg_rect(fig: go.Figure, ifvg: IFVG, end_ts: datetime, row: int = 1) -> No
     )
     fig.add_shape(
         type="rect",
-        x0=ifvg.formed_ts,
-        x1=end_ts,
+        x0=_to_ny(ifvg.formed_ts),
+        x1=_to_ny(end_ts),
         y0=float(ifvg.bottom),
         y1=float(ifvg.top),
         fillcolor=color,
@@ -154,14 +163,14 @@ def _build_chart(
     fvgs: list[FVG],
     ifvgs: list[IFVG],
 ) -> go.Figure:
-    xs = [b.ts_utc for b in bars]
+    xs = [_to_ny(b.ts_utc) for b in bars]
     fig = make_subplots(
         rows=2,
         cols=1,
         row_heights=[0.75, 0.25],
         vertical_spacing=0.08,
         subplot_titles=(
-            f"{symbol} {tf.value} — FVG / IFVG overlay",
+            f"{symbol} {tf.value} — FVG / IFVG overlay (NY ET, DST aware)",
             "FVG size distribution (tick units)",
         ),
     )
@@ -195,7 +204,11 @@ def _build_chart(
     fig.update_layout(
         height=900,
         showlegend=False,
-        title=f"{symbol} {tf.value} — {len(fvgs)} FVG ({sum(1 for f in fvgs if f.state==FVGState.INVERTED)} inverted) + {len(ifvgs)} IFVG",
+        title=(
+            f"{symbol} {tf.value} — {len(fvgs)} FVG "
+            f"({sum(1 for f in fvgs if f.state == FVGState.INVERTED)} inverted) "
+            f"+ {len(ifvgs)} IFVG · NY ET"
+        ),
     )
     return fig
 
