@@ -490,6 +490,69 @@ is_closed   Boolean             C-rt 实时轮询时 last bar 可能未闭合
 
 ---
 
+#### 决策 21:FVG 识别铁则 — 纯几何 + session-break,质量另算(2026-04-25 19:00,Patrick 锁定)
+
+**触发**:Pine benchmark 跑出 83.8% alignment 后,Patrick 让我逐个 review 18 missed + 2 extra。第一个 missed (M1) 我追溯发现是被自己加的 `min_body_ratio=0.5` 过滤掉的 — 中间 K 长上影 bull bar (body 19.75 / range 51.25, ratio 0.385)。Patrick 追问"这 doji 过滤逻辑来源依据是什么",我承认 0.5 阈值是自己拍的,**ICT 教学没有这条**。
+
+**Patrick 锁定原则**(本决策为铁则,违反必须先升 design doc + 找 Patrick):
+
+> FVG 的"识别"= 纯三 K 几何 + session-break (NWOG/NDOG/周末) 排除。
+> 任何"K 线形态质量"判断 (doji / 影线 / displacement / 位置) 都不能当 emit 条件,
+> 它们是 quality flag (strength / has_displacement / htf_aligned / in_killzone),
+> 由下游 Phase 5/6/7 SOP / Confluence / Bias 引擎按需过滤。
+> NWOG/NDOG/周末 gap 仍然保留过滤(几何上的"假缺口")。
+
+**为什么这是铁则**(锁的是设计原则,不是某个数字):
+1. ICT 教学反复说"FVG = 三根 K 线缺口", displacement / killzone 是入场环境而非结构定义
+2. Pine 社区指标 (twingall) **不带任何形态过滤** — 我们要拿它当 benchmark, 必须对齐
+3. 入场过滤是 Phase 5/6/7 责任, detector 不该越俎代庖 (单一职责)
+4. 把"质量"塞进识别会导致**找不到为什么没识别**(M1 case 教训:0.5 无 ICT 依据,无法追溯)
+
+**落地动作**(本决策当下完成):
+- `src/ict_trader/pda_engine/fvg.py` 删除 `min_body_ratio` + doji 分支
+- `knowledge/concepts/pda/fair_value_gap.yaml` v1.0 → v1.1, 移除 `min_body_ratio` + `displacement_required` 参数, 加分离原则注释
+- `docs/design/fvg_detector.md` v3 → v4, 新增 §3.7 "识别 vs 质量分离原则" + §15 Pine 对照矩阵
+- `docs/L2_TO_L3_METHODOLOGY.md` 表格 / case 改写
+- `tests/unit/pda/test_fvg.py` doji-filter 用例 → doji-emit 用例(30 单测全绿)
+- `scripts/diff_report.py` + `scripts/visualize_diffs.py` 移除 doji 诊断分支
+
+**验证(本决策当下完成)**:
+- pytest 30/30 PDA 单测绿
+- Pine benchmark 重跑:**alignment 83.8% → 92.75%** (+8.9pp), missed 11→3, extras 2 (无变化)
+- 剩余 3 missed 经判断都是 Pine CE-mitigation 删除而我用 state 保留的 (口径差异,不是 bug)
+- 硬闸 70% PASS, margin 22.75pp
+
+**为什么留作 Decision 21 而不是 ADR**:
+- 这是产品 / 设计原则锁定,不是架构决策(没改部署形态 / 没改对外契约)
+- 后续 OB / Breaker / Unicorn 等 detector 也都按此原则:**识别 = 纯几何 + session, 质量 = flag**
+- 凡是看到 detector 里有"K 线形态过滤" / "displacement 必需" / "在 killzone 才识别"的代码,直接按本决策回退
+
+**附**:M1 case 详细推导和 ratio 0.5 无依据的发现过程留在本次会话日志,如需复盘 grep "M1 case" / "doji_filter" 即可。
+
+**纠偏延伸 (2026-04-25 19:30 同次对话)** — Patrick 指出 NWOG/NDOG 与 FVG 是不同 PDA, 我之前在注释/对话中说"过滤 NWOG/NDOG"是话术混淆, 已修正:
+
+| | FVG | NWOG / NDOG |
+|---|---|---|
+| 类别 | imbalance PDA(Phase 2) | gap-based PDA(Phase 5) |
+| 几何 | 三 K 线之间的空缺 | 两 bar (收 / 开) 间的开盘价差 |
+| 成因 | 盘中 displacement 留下的失衡 | session 切换 / 结算 留下的开盘 gap |
+| 锚点 | 任意三连续 K 线 | NWOG: Fri 16:59 → Sun 18:00;NDOG: 17:00 → 18:00 ET |
+| 生命周期 | 直至 mitigated/inverted | NWOG ≈ 5 周;NDOG ≈ 5 天 |
+| 知识档 | `concepts/pda/fair_value_gap.yaml` | `concepts/time/nwog.yaml` + `ndog.yaml` |
+
+**FVG detector 的 session-break 排除不是"过滤 NWOG/NDOG"**, 而是"判定该几何空缺不属 FVG 范畴, 让出给 Phase 5 NWOG/NDOG detector 识别". 跨 session 的几何空缺**不会丢失**, 它们由 Phase 5 单独识别.
+
+修正点(本次同步落地):
+- `src/ict_trader/pda_engine/fvg.py` 模块 docstring + `_try_form` + `_crosses_session_break` 注释全部改述
+- `docs/design/fvg_detector.md` v4 §3.1 加概念分层表格 + §15 矩阵注解
+- `knowledge/concepts/pda/fair_value_gap.yaml` v1.1 notes 加"FVG vs NWOG/NDOG 概念分层"段
+- `scripts/diff_report.py` 报告底部说明改述
+- 跨会话 memory `feedback_fvg_identification_vs_quality.md` 同步增补
+
+**永久原则**:写 detector 注释 / 文档 / 对话时, **不能说"过滤 NWOG/NDOG"**. 正确话术 = "排除跨 session-break 形成的几何空缺"或"该 gap 不属 FVG 范畴, 由 NWOG/NDOG detector 识别". 这是术语精度,不是字眼游戏 — 错的话术会让 Phase 5 工作时混淆边界.
+
+---
+
 ### 3.2 关键技术路径(你要理解为什么这么设计)
 
 #### TV UI 下单调用链

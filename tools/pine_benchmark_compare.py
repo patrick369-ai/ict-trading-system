@@ -60,21 +60,90 @@ async def _fetch_bars(mcp: MCPClient, symbol: str, tf: Timeframe, count: int) ->
 
 
 async def _fetch_pine_fvg_boxes(mcp: MCPClient, study_filter: str) -> list[dict[str, Any]]:
-    """Call data_get_pine_boxes filtered to the twingall indicator."""
-    raw = await mcp.call(
-        "data_get_pine_boxes",
-        {"study_filter": study_filter},
-    )
+    """Call data_get_pine_boxes and unwrap the studies[i].zones envelope."""
+    args: dict[str, Any] = {}
+    if study_filter:
+        args["study_filter"] = study_filter
+    raw = await mcp.call("data_get_pine_boxes", args)
     if not isinstance(raw, dict):
         return []
-    return list(raw.get("boxes", []) or [])
+    studies = raw.get("studies", []) or []
+    out: list[dict[str, Any]] = []
+    for s in studies:
+        if not isinstance(s, dict):
+            continue
+        zones = s.get("zones") or []
+        for z in zones:
+            if isinstance(z, dict):
+                out.append({**z, "_study": s.get("name")})
+    return out
+
+
+async def _fetch_pine_fvg_labels(mcp: MCPClient, study_filter: str) -> list[dict[str, Any]]:
+    """Pull the +ts export indicator's labels (text=ms-epoch, price=box edge anchor)."""
+    args: dict[str, Any] = {"max_labels": 1000}
+    if study_filter:
+        args["study_filter"] = study_filter
+    raw = await mcp.call("data_get_pine_labels", args)
+    if not isinstance(raw, dict):
+        return []
+    out: list[dict[str, Any]] = []
+    for s in raw.get("studies", []) or []:
+        if not isinstance(s, dict):
+            continue
+        for lbl in s.get("labels") or []:
+            if isinstance(lbl, dict):
+                out.append(lbl)
+    return out
+
+
+def _pair_zones_with_timestamps(
+    zones: list[dict[str, Any]], labels: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Each label.price equals one of (zone.high, zone.low) — that's how the
+    Pine fork was written (label anchored at LEFT bar's price = box top OR
+    bottom depending on direction).
+
+    We greedy-match by price. Each label can attach to at most one zone,
+    each zone gets at most one label. zones without label = no ts.
+    """
+    by_price: dict[float, list[int]] = {}
+    for i, z in enumerate(zones):
+        for key in ("high", "low"):
+            v = z.get(key)
+            if v is None:
+                continue
+            by_price.setdefault(round(float(v), 4), []).append(i)
+    used: set[int] = set()
+    paired = list(zones)
+    for lbl in labels:
+        price = lbl.get("price")
+        ts_text = lbl.get("text")
+        if price is None or not ts_text:
+            continue
+        candidates = by_price.get(round(float(price), 4), [])
+        for idx in candidates:
+            if idx in used:
+                continue
+            try:
+                ts_ms = int(ts_text)
+            except (TypeError, ValueError):
+                continue
+            paired[idx] = {**paired[idx], "_ts_ms": ts_ms}
+            used.add(idx)
+            break
+    return paired
 
 
 def _normalize_pine_fvg(box: dict[str, Any]) -> tuple[Decimal, Decimal] | None:
-    """Pine box → (top, bottom). Returns None when box shape unknown."""
+    """Pine zone → (top, bottom). Returns None when shape unknown."""
     try:
-        top = Decimal(str(box.get("high") or box.get("top") or box.get("y2")))
-        bottom = Decimal(str(box.get("low") or box.get("bottom") or box.get("y1")))
+        top_raw = box.get("high") or box.get("top") or box.get("y2")
+        bottom_raw = box.get("low") or box.get("bottom") or box.get("y1")
+        if top_raw is None or bottom_raw is None:
+            return None
+        top = Decimal(str(top_raw))
+        bottom = Decimal(str(bottom_raw))
     except Exception:
         return None
     if top == bottom:
@@ -155,18 +224,41 @@ async def main_async(args: argparse.Namespace) -> int:
         # 2. Run our detector.
         code_fvgs = FVGDetector(tick_size=Decimal(args.tick_size)).scan_closed_bars(bars)
 
-        # 3. Pull Pine boxes (twingall's FVG rectangles).
+        # 3. Pull Pine boxes + labels (the +ts export fork exposes timestamps).
         pine_boxes = await _fetch_pine_fvg_boxes(mcp, args.study_filter)
+        pine_labels = await _fetch_pine_fvg_labels(mcp, args.study_filter)
         if not pine_boxes:
             print(
-                "WARN: no Pine boxes returned. "
-                "Is twingall 'FVGs & CEs' indicator active on this chart?",
+                "WARN: no Pine boxes returned. " "Is the +ts indicator active on this chart?",
                 file=sys.stderr,
             )
     finally:
         await mcp.close()
 
-    report = _compare(code_fvgs, pine_boxes)
+    # 4. Pair zones with their LEFT-bar timestamp from labels.
+    zones_with_ts = _pair_zones_with_timestamps(pine_boxes, pine_labels)
+    paired_count = sum(1 for z in zones_with_ts if "_ts_ms" in z)
+    print(f"# pairing: {paired_count}/{len(zones_with_ts)} Pine zones got a timestamp")
+
+    # 5. Filter Pine zones to my data's [first_bar, last_bar] UTC window.
+    if not bars:
+        return 2
+    win_start_ms = int(bars[0].ts_utc.timestamp() * 1000)
+    win_end_ms = int(bars[-1].ts_utc.timestamp() * 1000)
+    in_window = [
+        z for z in zones_with_ts if "_ts_ms" in z and win_start_ms <= z["_ts_ms"] <= win_end_ms
+    ]
+    print(f"# my data window: {bars[0].ts_utc.isoformat()} → {bars[-1].ts_utc.isoformat()}")
+    print(
+        f"# Pine zones in my window (by ts): {len(in_window)} " f"(of {len(zones_with_ts)} total)"
+    )
+
+    report = _compare(code_fvgs, in_window)
+    report["pine_total_zones"] = len(zones_with_ts)
+    report["pine_zones_in_window"] = len(in_window)
+    report["pine_zones_with_ts"] = paired_count
+    report["my_window_start"] = bars[0].ts_utc.isoformat()
+    report["my_window_end"] = bars[-1].ts_utc.isoformat()
 
     out_dir = _ROOT / "data" / "reports"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -192,8 +284,12 @@ def main() -> int:
     p.add_argument("--tick-size", default="0.25")
     p.add_argument(
         "--study-filter",
-        default="FVGs",
-        help="Pine study name filter (matches twingall's 'FVGs & CEs + Alerts')",
+        default="+ts",
+        help=(
+            "Pine study name filter. Default '+ts' matches our fork "
+            "'FVGs & CEs + Alerts: simple method (+ts export)'. "
+            "Use 'FVGs' to fall back to original twingall (no timestamps → window filter disabled)."
+        ),
     )
     args = p.parse_args()
     return asyncio.run(main_async(args))

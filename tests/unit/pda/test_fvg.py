@@ -107,15 +107,25 @@ def test_t3_no_fvg_when_wicks_overlap() -> None:
     assert fvgs == []
 
 
-def test_t4_doji_middle_is_filtered() -> None:
-    """T4: mid body / range < 0.5 → doji filter rejects."""
+def test_t4_doji_middle_still_emits() -> None:
+    """T4 (v4): doji-shaped mid bar STILL emits as FVG. Quality is captured by
+    `strength` and `has_displacement` flags — emission is pure geometry.
+
+    Patrick 2026-04-25 锁定: 识别 vs 质量分离 (design v4 §3.7).
+    """
     bars = [
         _bar(0, "100", "101", "99", "100.5"),
-        _bar(1, "100.5", "104", "100", "100.6"),  # body 0.1 / range 4 ≈ 0.025
-        _bar(2, "104", "105", "102", "104.5"),
+        _bar(1, "100.5", "104", "100", "100.6"),  # body 0.1 / range 4 ≈ 0.025 (doji)
+        _bar(2, "104", "105", "102", "104.5"),  # K[+1].low=102 > K[-1].high=101 → bull FVG
     ]
     fvgs = _det().scan_closed_bars(bars)
-    assert fvgs == []
+    assert len(fvgs) == 1
+    fvg = fvgs[0]
+    assert fvg.direction == FVGDirection.BULLISH
+    assert fvg.top == Decimal("102")
+    assert fvg.bottom == Decimal("101")
+    # Doji mid must surface as low quality, but FVG itself is real.
+    assert fvg.strength == FVGStrength.WEAK or fvg.strength == FVGStrength.QUIETLY_STRONG
 
 
 def test_t5_below_min_size_is_filtered() -> None:
@@ -284,24 +294,20 @@ def test_t15_stacked_fvgs_independent() -> None:
 
 
 def test_t16_strength_weak() -> None:
-    """T16: mid body inside prior candle range → weak."""
-    # Hard to hit 'weak' given min_body_ratio filter; use specific bars.
+    """T16 (v4): mid body fully inside prior candle range → weak.
+
+    With doji-filter removed, we don't need to artificially boost the body —
+    we can directly construct a 'mid body fully nested in K[-1]' bar and
+    check strength=weak.
+    """
     bars = [
-        _bar(0, "100", "106", "95", "100.5"),  # huge K[-1] range
-        _bar(1, "100.5", "105", "98", "101.5"),  # mid inside K[-1] range
-        _bar(2, "101.5", "107", "107", "107"),  # K[+1] low=107 > K[-1].high=106
-    ]
-    # mid body = 1, range = 7, ratio = 0.14 — filtered by doji guard.
-    # Use stronger mid:
-    bars = [
-        _bar(0, "100", "106", "95", "100.5"),
-        _bar(1, "100.5", "105", "98", "104.5"),  # body 4 / range 7 = 0.57 ✓
-        _bar(2, "104.5", "107", "106.5", "106.8"),  # K[+1] low=106.5 > 106 ✓
+        _bar(0, "100", "106", "95", "100.5"),  # huge K[-1] range [95, 106]
+        _bar(1, "100.5", "105", "98", "104.5"),  # mid body [100.5, 104.5] inside [95, 106]
+        _bar(2, "104.5", "107", "106.5", "106.8"),  # K[+1] low=106.5 > K[-1].high=106 ✓
     ]
     fvgs = _det().scan_closed_bars(bars)
-    if fvgs:
-        # Mid body [100.5, 104.5], K[-1] range [95, 106]. Body fully in range.
-        assert fvgs[0].strength == FVGStrength.WEAK
+    assert len(fvgs) == 1
+    assert fvgs[0].strength == FVGStrength.WEAK
 
 
 def test_t17_strength_quietly_strong() -> None:
@@ -373,11 +379,13 @@ def test_fvg_illegal_transition_raises() -> None:
         mitigated.transition(FVGState.TESTED, _T0)  # backwards: illegal
 
 
-def test_fvg_config_param_override() -> None:
-    """min_body_ratio tightened rejects otherwise-valid FVG."""
+def test_fvg_config_min_size_ticks_override() -> None:
+    """min_size_ticks is the only structural threshold left after v4.
+    Tightening it rejects an otherwise-valid small FVG.
+    """
     bars = _setup_bullish_fvg_series()
     strict = FVGDetector(
         tick_size=Decimal("0.25"),
-        config=FVGConfig(min_body_ratio=Decimal("0.99")),
+        config=FVGConfig(min_size_ticks=10000),  # absurd — should reject all
     )
     assert strict.scan_closed_bars(bars) == []

@@ -106,12 +106,15 @@ class MCPClient:
             host,
             self._config.cdp_port,
         )
+        # 16 MiB stdout buffer — default 64 KiB chokes on verbose Pine pulls
+        # (e.g. data_get_pine_boxes verbose=true with 500 boxes hits the limit).
         self._proc = await asyncio.create_subprocess_exec(
             self._config.node_command,
             self._config.server_path,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=16 * 1024 * 1024,
             env=env,
         )
         self._reader_task = asyncio.create_task(self._read_loop(), name="mcp-reader")

@@ -1,13 +1,17 @@
 """FVG Detector + quality flag computation (Phase 2 PILOT).
 
-Per docs/design/fvg_detector.md v3 §3.1-3.3:
-    - Formation = pure 3-candle geometry
-    - Displacement / HTF alignment / Killzone are quality *modifiers*, never
-      rejection criteria (Patrick's 2026-04-24 YAML override)
+Per docs/design/fvg_detector.md v4 §3.1-3.3:
+    - Formation = pure 3-candle geometry (no body-shape filter)
+    - Session-break exclusion: gaps spanning a session boundary aren't FVGs —
+      they are NWOG/NDOG/settlement-gap PDAs handled by their own detector
+      in Phase 5. This is concept-separation, not "filtering" them.
+    - Displacement / strength / HTF alignment / Killzone are quality *modifiers*,
+      never rejection criteria (Patrick 2026-04-25 directive)
     - State machine = ACTIVE / TESTED / MITIGATED / INVERTED
     - IFVG spawn is delegated to ifvg.py for separation of concerns
 
 Not in this module:
+    - NWOG / NDOG / settlement-gap detection (Phase 5 — distinct PDAs)
     - event emission (Phase 5 SOP wraps)
     - Killzone / HTF bias filtering (Phase 4/7)
     - realtime streaming (Phase 5 wires `Aggregator.update_realtime` in)
@@ -35,9 +39,8 @@ logger = logging.getLogger(__name__)
 class FVGConfig:
     """FVG detector knobs. Defaults pulled from fair_value_gap.yaml parameters."""
 
-    min_size_ticks: int = 1  # filter tiny FVGs
-    min_body_ratio: Decimal = Decimal("0.5")  # doji filter
-    atr_period: int = 14  # displacement proxy window
+    min_size_ticks: int = 1  # geometry guard against zero-tick / sub-tick noise
+    atr_period: int = 14  # displacement quality flag window
     displacement_multiplier: Decimal = Decimal("1.5")  # conflicts #022 locked
 
 
@@ -95,7 +98,11 @@ class FVGDetector:
     def _try_form(self, bars: list[Candle], i: int, atr_i: Decimal | None) -> FVG | None:
         left, mid, right = bars[i - 1], bars[i], bars[i + 1]
 
-        # Session-break filter (§3.1 #3) — excludes weekend / NWOG / NDOG.
+        # Session-break exclusion (§3.1 #2): geometric gaps spanning a session
+        # boundary are NOT FVGs — they're left by settlement, not displacement.
+        # The gap itself is its own PDA (NWOG / NDOG / other settlement gap),
+        # detected by the dedicated detector in Phase 5 (Liquidity engine).
+        # FVG detector deliberately ignores them.
         if _crosses_session_break(left, right, mid.timeframe):
             return None
 
@@ -109,15 +116,14 @@ class FVGDetector:
         else:
             return None
 
-        # Min-size filter (§3.1 #1).
+        # Min-size geometry guard (§3.1 #1) — keeps zero-tick / sub-tick noise out.
         if (top - bottom) < self._config.min_size_ticks * self._tick_size:
             return None
 
-        # Doji filter (§3.1 #2).
-        mid_body = abs(mid.close - mid.open)
-        mid_range = mid.high - mid.low
-        if mid_range == 0 or (mid_body / mid_range) < self._config.min_body_ratio:
-            return None
+        # Body shape is intentionally NOT a rejection condition.
+        # Per Patrick 2026-04-25 directive: FVG is a pure geometric pattern.
+        # Doji-mid bars still emit; they surface as `has_displacement=False`
+        # and `strength=weak` so downstream consumers can grade them.
 
         return FVG(
             symbol=mid.symbol,
@@ -281,14 +287,20 @@ def _bar_index_by_ts(bars: list[Candle], ts: object) -> int:
 
 
 def _crosses_session_break(left: Candle, right: Candle, tf: Timeframe) -> bool:
-    """Heuristic gap across weekend / NWOG / NDOG detection.
+    """Detect whether the geometric gap between LEFT and RIGHT bars spans a
+    session boundary (weekly / daily settlement break).
 
-    Strategy: if the gap between the left candle's close time and the right
-    candle's open time exceeds 2 * tf.seconds(), a session break occurred
-    (normally the gap is exactly tf.seconds()). This is approximate but
-    sufficient to exclude weekend / overnight gaps from FVG formation.
+    This is NOT a "filter for NWOG / NDOG" — those are independent PDAs with
+    their own anchors (NWOG: Fri 16:59 → Sun 18:00; NDOG: 17:00 → 18:00 ET)
+    and their own detector (Phase 5 Liquidity engine). What this helper tells
+    the FVG detector is: "the geometric space between these two bars wasn't
+    left by intra-session displacement, so it isn't an FVG. If it's anything,
+    it's a settlement gap — let Phase 5 classify it."
 
-    Phase 5 will replace this with session-engine-aware detection.
+    Heuristic: if the actual time gap between LEFT.close_ts and RIGHT.open_ts
+    exceeds 2 * tf.seconds() (normally exactly tf.seconds()), a session break
+    occurred. Phase 5 will replace this with session-engine-aware logic that
+    knows the exact CME RTH/ETH boundaries.
     """
     expected_gap = tf.seconds()
     actual_gap = int((right.ts_utc - left.ts_utc).total_seconds())

@@ -1,9 +1,15 @@
 # Design: FVG + IFVG Detector (Phase 2 PILOT)
 
-**Status**: Draft v3 — post-global-sanity + Observer Batch 1 吸收
+**Status**: Draft v4 — Pine benchmark + identification/quality 分离原则锁定
 **Date**: 2026-04-25
-**Scope**: Phase 2 PILOT (ADR-001 v2 / IMPLEMENTATION_PLAN v1.3 / Memory Decisions #14/#15/#16/#17)
-**L2 source**: `knowledge/concepts/pda/fair_value_gap.yaml` + `knowledge/concepts/pda/inversion_fvg.yaml` + `knowledge/GLOSSARY.md` + `knowledge/conflicts.md`
+**Scope**: Phase 2 PILOT (ADR-001 v2 / IMPLEMENTATION_PLAN v1.3 / Memory Decisions #14/#15/#16/#17/#21)
+**L2 source**: `knowledge/concepts/pda/fair_value_gap.yaml` v1.1 + `knowledge/concepts/pda/inversion_fvg.yaml` + `knowledge/GLOSSARY.md` + `knowledge/conflicts.md`
+
+**v4 changes vs v3**(Pine benchmark 83.8% → 验证 + Patrick 2026-04-25 锁定):
+- §3.1 删除 doji 过滤(`min_body_ratio`)— 以前混进识别条件,现还回 quality 维度
+- §3.7 新增"识别 vs 质量"分离原则(本 doc 作为铁则锁定,YAML / code 同步)
+- §4 edge case #1 / #27 改写:doji-mid bar 仍 emit, 由 strength=weak / has_displacement=False 表达低质
+- 新增 §15 Pine 基准与本 detector 的对照矩阵
 
 **v3 changes vs v2**(决策 16 全局熔炉后回修):
 - §8 Killzone / session 时间引擎 **Phase 5**(非 Phase 4),IFVG Entry model Phase 9 明文 out-of-bounds
@@ -12,7 +18,7 @@
 - 撤回 v2 草拟的风控参数改动(保 baseline 2%/25%/3 次,Patrick 明确指令覆盖 SOUL 示例)
 - 新增 §14 **Observer Batch 1 吸收清单**:O-1.4 推动 Phase 2 加"FVG size distribution 快分析"软门槛
 
-**v2 → v3 不变部分**:§1 YAML override / §2 数据结构 / §3 算法 / §4 edge cases / §6 test matrix / §7 性能 / §9 DoD / §10 TODO / §12 L4 接入视角 / §13 实施 gate(全部保留)
+**v3 → v4 不变部分**:§1 YAML override / §2 数据结构 / §3.2-3.6 状态机 / §6 test matrix / §7 性能 / §9 DoD / §10 TODO / §12 L4 接入视角 / §13 实施 gate(全部保留)
 
 ---
 
@@ -168,25 +174,43 @@ else:
     continue  # 无空缺
 ```
 
-过滤:
+**结构性排除**(只两条 — 几何噪声 + 跨 session 边界的非-FVG 空缺):
 
 ```
 # 1. 最小空缺(YAML min_size_ticks=1,tick_size 从 config/instruments.yaml)
+#    仅排除 0-tick 或亚-tick 噪声, 不是质量过滤
 if (top - bottom) < min_size_ticks * tick_size(symbol):
     skip
 
-# 2. Doji 过滤(YAML min_body_ratio=0.5)
-mid_body  = abs(K[i].close - K[i].open)
-mid_range = K[i].high - K[i].low
-if mid_range == 0 or mid_body / mid_range < min_body_ratio:
-    skip
-
-# 3. 跨 session break(周末 gap / NWOG / NDOG)不是 FVG
+# 2. 跨 session break (周末 / 17:00-18:00 ET 日结算等)
+#    —— 这个空缺不是 displacement 留下的 imbalance, 它是 *别的* PDA
+#    (NWOG / NDOG / settlement gap), 由 Phase 5 NWOG/NDOG detector 独立识别.
+#    FVG detector 只负责"这空缺是不是由盘中 displacement 形成", 不重复做 NWOG/NDOG 的活.
 if crosses_session_break(K[i-1].close_ts, K[i+1].open_ts):
     skip
 ```
 
-通过 → emit,附 quality flags(§3.3)。
+**显式不再做的过滤**(v4 删除):
+- ❌ doji 过滤 (`min_body_ratio`) — 中间 K 形态不影响是否 FVG, 影响的是质量
+- ❌ displacement 必需 — 改为 `has_displacement` quality flag
+
+**重要概念区分(2026-04-25 Patrick 纠偏锁定)**:
+
+| | FVG | NWOG / NDOG |
+|---|---|---|
+| 类别 | imbalance PDA | gap-based PDA(time-anchored)|
+| 几何 | 三 K 线之间的空缺 | 两 bar(收 / 开)之间的开盘价差 |
+| 成因 | 盘中 displacement 留下的失衡 | session 切换 / 结算 留下的开盘 gap |
+| 锚点 | 任意三连续 K 线 | NWOG: Fri 16:59 → Sun 18:00;NDOG: 17:00 → 18:00 ET |
+| 生命周期 | 直到 mitigated / inverted | NWOG ≈ 5 周;NDOG ≈ 5 天 |
+| Phase 归属 | **Phase 2(本 PILOT)** | **Phase 5 Liquidity 引擎**(`IMPLEMENTATION_PLAN.md` line 788) |
+| 知识档 | `knowledge/concepts/pda/fair_value_gap.yaml` | `knowledge/concepts/time/nwog.yaml` + `ndog.yaml` |
+
+**FVG detector 的 session-break 排除不是"过滤 NWOG/NDOG"**(那是它们自己 detector 的工作),
+而是**"判定该几何空缺不属于 FVG 范畴"**。被排除的空缺属于 NWOG/NDOG/settlement gap,
+由 Phase 5 detector 单独识别,**不会被丢失**。
+
+通过几何 + session 检查 → emit, 附 quality flags(§3.3)。
 
 ### 3.2 FVG 状态机
 
@@ -258,14 +282,37 @@ Wick 探穿不触发。Body 部分穿也不触发。
 | TESTED | VALIDATED | 从区间按 IFVG 方向离开 + displacement |
 | TESTED | FAILED | body 反向 close through 区间(回到原 FVG 方向) |
 
+### 3.7 识别 vs 质量分离原则(v4 锁定 / Patrick 2026-04-25)
+
+**铁则**:detector 输出 = 几何上**有**这条 FVG 与否(布尔几何);**好坏** = quality flags。
+
+| 维度 | 类型 | 谁决定 | emit 与否 |
+|---|---|---|---|
+| 三 K 几何成立 | 结构 | detector | 决定 emit |
+| Session break (NWOG/NDOG/周末) | 结构 | detector | 决定 emit(几何上的"假缺口") |
+| `min_size_ticks` | 噪声护栏 | detector | 决定 emit |
+| 中间 K 形态 (doji / 长影 / 实体大小) | **质量** | strength + has_displacement | **不**影响 emit |
+| Displacement (1.5×ATR14) | 质量 | `has_displacement` | 不影响 emit |
+| HTF narrative 一致 | 质量 | `htf_aligned` | 不影响 emit |
+| Killzone / Macro 时间窗 | 质量 | `in_killzone` | 不影响 emit |
+| 位置 (盘整 / 趋势中) | 质量 | 下游 SOP | 不影响 emit |
+
+**为什么锁这条原则**:
+1. ICT 教学反复说"FVG = 三根 K 线缺口", displacement / killzone 是入场环境而不是结构定义
+2. Pine 社区指标(twingall) **不带任何形态过滤**, 我们要和它对齐才能用作 benchmark
+3. 入场过滤是 Phase 5/6/7(Confluence / Entry / Bias)的责任,detector 不该越俎代庖
+4. 把"质量"塞进识别条件会导致**找不到为什么没识别**(M1 case 就是教训:doji filter 0.5 阈值无 ICT 依据)
+
+**违反此原则的代码改动**必须先升 design doc + memory 决策 + Patrick 签字。
+
 ---
 
-## 4. Edge cases 清单(27 条,驱动单测)
+## 4. Edge cases 清单(26 条,驱动单测)
 
-1. Doji 中间 K → 过滤(`min_body_ratio`)
-2. 周末 gap(Fri close → Sun open)→ 过滤(session break)
-3. NDOG(工作日隔夜 gap)→ 过滤(session break)
-4. 微型 FVG 不足 `min_size_ticks` → 过滤
+1. Doji 中间 K → **emit**(strength=weak,has_displacement 视 ATR);v4 不再过滤(Patrick 2026-04-25)
+2. 周末 gap(Fri close → Sun open)→ FVG detector 不识别(它是 NWOG, Phase 5 单独识别)
+3. 日结算 gap(17:00-18:00 ET)→ FVG detector 不识别(它是 NDOG, Phase 5 单独识别)
+4. 微型 FVG 不足 `min_size_ticks` → 过滤(几何噪声)
 5. 0-tick 边界(`K[i-1].high == K[i+1].low`)→ **不是** FVG(严格 `<`)
 6. 连续 FVGs(4 根 K 形成两个相邻几何结构)→ 各自独立 emit
 7. 形成当根直接 MITIGATED(K[i+2] 就填完)→ ACTIVE → MITIGATED 跳 TESTED
@@ -288,7 +335,6 @@ Wick 探穿不触发。Body 部分穿也不触发。
 24. 中间 bar 超低成交量 → 不影响(FVG 是纯价格几何)
 25. FVG INVERTED 后再形成新 FVG(同方向)→ 新 FVG 独立,与旧 FVG 无状态关联
 26. IFVG VALIDATED 后价格继续走 → 不再回 FAILED(终态)
-27. 极端 spike 单根 bar(高/低远离 body)→ body 过滤规则先把它判 doji-like
 
 ---
 
@@ -511,3 +557,31 @@ Observer 对 PILOT / DoD / Phase 顺序 / ADR-004 提了 5 条尖锐观察(O-1.1
 - **O-1.3 "手动 edge → 代码化迁移"** → 同上,不影响 detector 本身,是 Phase 11 之前的准备工作(Patrick 补录手动样本 + 开 ADR-011)。
 
 **v3 落地变动只有 O-1.4 一条**(加 FVG size distribution 软门槛)。其他 4 条 Observer 观察待 Patrick 次日 review 后统一处理。
+
+---
+
+## 15. Pine 基准对照(v4 锁定)
+
+twingall **"FVGs & CEs + Alerts: simple & efficient method"** 是 Phase 2 PILOT §6.2 硬闸基准。本 detector v4 与 Pine 的等价性:
+
+| 项 | Pine (twingall) | 本 detector v4 | 一致? |
+|---|---|---|---|
+| 几何条件 | `low[1] > high[3]` (bull) / `high[1] < low[3]` (bear) | `K[i+1].low > K[i-1].high` / 反 | ✓ |
+| 中间 K 形态过滤 | 无 | 无 (v4 删除 doji filter) | ✓ |
+| Session break 排除 | 无显式(指标按 chart bars 顺序) | 有(`crosses_session_break` 启发式) | 我比 Pine 严;跨 session 的空缺归 NWOG/NDOG detector(Phase 5),不归 FVG |
+| 最小 size 噪声护栏 | 无 | `min_size_ticks=1` | 我比 Pine 严, 仅排 0-tick |
+| CE-mitigation 删除已成 FVG | 有(填补 50% 后 box 删除) | 无,改用 state 表达(TESTED/MITIGATED) | 等价但表达不同 |
+| Quality flags | 无(Pine 是纯绘制) | strength / has_displacement / 等 | 我多, 但不影响 emit 集合 |
+
+**预期 alignment**:几何 + session-break 一致 → matched 应接近 100%; "extra" 应仅来自 Pine CE-mitigation 删除而我用 state 保留(未来 fix:把 Pine "已删除" 等价于我的 `MITIGATED`,匹配口径调整)。
+
+**Pine benchmark 结果留痕**:`data/reports/pine_alignment_<symbol>_<tf>_<ts>.json`。
+
+---
+
+## 版本历史
+
+- v1 (2026-04-22): 初版,L2→L3 翻译产物
+- v2 (2026-04-23): 加 Killzone 章节 + Pine Script 投影
+- v3 (2026-04-25 上午): 全局熔炉后回修(Phase 顺序 / Event 化 / 撤回 Pine 投影)
+- v4 (2026-04-25 下午): **删除 doji filter,锁定"识别 vs 质量"分离原则**(§3.1 / §3.7 / §4 / §15);源决策 Memory #21

@@ -43,15 +43,21 @@ variants:
     description: "看跌 FVG,在 HTF bearish narrative 下作为做空入场位"
 
 # ========== 形成条件 ==========
+# 重要原则 (Patrick 2026-04-25 锁定):
+#   FVG 的"形成"判定 = 纯三根 K 线几何条件 + session-break 排除 (NWOG/NDOG/周末)。
+#   Displacement / 位置 / Killzone / HTF narrative 全部是"质量属性",
+#   而不是"是不是 FVG"的入场条件 —— 它们决定的是这条 FVG 高不高质量、值不值得交易。
+#   把质量条件混进识别会导致 detector 与 ICT 教学 / Pine 基准偏离 (DOJI 过滤就是反例)。
 formation_conditions:
   required:
-    - "必须由真正的 displacement (位移) 产生,不是缓慢爬行"
-    - "三根 K 线的几何条件必须严格满足"
-  preferred:
+    - "三根 K 线的几何条件严格满足 (BISI: K[i-1].high < K[i+1].low / SIBI: K[i-1].low > K[i+1].high)"
+    - "三根 K 线落在同一交易 session (跨 session-break 的几何空缺属 NWOG/NDOG/settlement-gap, 由它们的专门 detector 识别, 不归 FVG)"
+  quality_modifiers:  # 不影响 emit, 只决定 strength / has_displacement / 是否值得交易
+    - "由真正的 displacement (位移) 产生 → has_displacement=True (高质量)"
+    - "中间 K 线突破前 K 线范围 → strength=quietly_strong / exceptional"
+    - "HTF 位置 + HTF narrative 方向一致 → htf_aligned=True"
+    - "形成于 Killzone 或 Macro time 内 → in_killzone=True"
     - "不在盘整区间 (consolidation) 内"
-    - "HTF 位置上的 FVG 更有意义"
-    - "与 HTF narrative 方向一致"
-    - "形成于 Killzone 或 Macro time 内"
 
 # ========== 关键水平 ==========
 key_levels:
@@ -144,27 +150,25 @@ related:
     - MSS_DETECTION_SOP
 
 # ========== 参数化 (供代码消费) ==========
+# 设计纪律: 这里只放"几何 / 噪声排除"参数。质量评级参数请放进对应的
+# 质量属性建档 (DISPLACEMENT / KILLZONE / HTF_BIAS / STRENGTH_GRADES)。
 parameters:
   - name: min_size_ticks
     type: int
     default: 1
-    description: "FVG 最小 size (tick),用于过滤微小 FVG"
-  - name: displacement_required
-    type: bool
-    default: true
-    description: "是否要求中间 K 线有 displacement (见 DISPLACEMENT.parameters)"
+    description: "FVG 最小 size (tick), 仅用于排除 0-tick / 亚-tick 噪声, 不是质量过滤"
   - name: lookback_bars
     type: int
     default: 500
     description: "检测 FVG 的回溯 K 线数"
-  - name: min_body_ratio
-    type: float
-    default: 0.5
-    description: "中间 K 线实体占整根 K 线的最小比率,过滤长影线假 FVG"
   - name: ce_touch_tolerance_ticks
     type: int
     default: 1
     description: "判定价格触及 CE 的 tick 容差"
+
+# 已废弃参数 (Patrick 2026-04-25 决策, 详见 Project_Memory_and_Strategy Decision #21):
+#   - displacement_required: 取消, displacement 改为 quality flag (has_displacement)
+#   - min_body_ratio: 取消, doji-mid 仍 emit, 由 strength=weak 表达"低质量"
 
 # ========== 备注 ==========
 notes: |
@@ -172,5 +176,22 @@ notes: |
   - 影线触及 vs 实体收盘穿过 —— 前者是 test,后者才触发 inverted
   - 三级强度分级基于 docs_extraction/ict_pd_arrays.md [NEW] FVG三级强度(来源 2023 ICT Mentorship GEMS)
   - BISI/SIBI 作为 FVG 的方向变体,不单独建档 (按合并规则 4.4)
+  - **识别 vs 质量分离原则 (Patrick 2026-04-25 锁定)**:
+    FVG 的"形成"是纯几何 + session-break, 任何"K 线形态质量"判断 (doji / 影线占比 /
+    displacement) 都不能作为 emit 条件; 它们以 quality flag 的形式附在 FVG 上,
+    由下游 SOP / Ranker 决定是否过滤入场. 这条与 Pine 基准 (twingall) 对齐,
+    且与 ICT 教学一致 ("FVG 是结构, displacement 是属性").
+  - **FVG 与 NWOG/NDOG 的概念分层 (Patrick 2026-04-25 锁定)**:
+    FVG 和 NWOG/NDOG 是 *不同的 PDA*, 不是同一概念的不同实例.
+      * FVG = 盘中 displacement 留下的三根 K 线几何空缺
+      * NWOG = 周末 session 切换留下的两 bar 开盘 gap (5 周生命周期)
+      * NDOG = 日间 17:00→18:00 ET 结算切换留下的两 bar 开盘 gap (5 天生命周期)
+    FVG detector 中的 session-break 排除 *不是* "过滤 NWOG/NDOG", 而是
+    "把跨 session 的几何空缺让出给 NWOG/NDOG 专门 detector 识别"(Phase 5 任务).
+    这条空缺 *会被识别*, 只是归属另一个 PDA, 不丢. 知识档:
+    `knowledge/concepts/time/nwog.yaml` / `ndog.yaml`.
 
-version: "1.0"
+version: "1.1"
+version_history:
+  - "1.0 (2026-04-23): 初版"
+  - "1.1 (2026-04-25): 删除 min_body_ratio + displacement_required, 锁定纯几何识别原则"

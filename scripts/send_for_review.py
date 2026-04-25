@@ -64,7 +64,7 @@ def main() -> int:
 
     if args.notify:
         default_msg = (
-            f"待审文档已送达桌面 ICT_Reviews\\{src.name} | " f"{size} bytes | 看完回这里给 comments"
+            f"待审文档已送达桌面 ICT_Reviews\\{src.name} | {size} bytes | 看完回这里给 comments"
         )
         notifier = Path(__file__).parent / "notify_feishu.py"
         result = subprocess.run(

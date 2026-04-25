@@ -21,8 +21,12 @@ YAML 说:         "FVG 必须由真正的 displacement 产生"
 代码要答:         displacement_atr_multiple >= 1.5?
                  还是 >= 2.0?
                  body size 还是 range size?
-                 如果在 doji 后紧跟 displacement 算吗?
                  不同时间框架阈值一样吗?
+
+注 (2026-04-25 锁定): 上面这条 YAML 被 Patrick 重新分类为"质量属性"而不是
+"识别条件" — 即使 displacement=False, 几何上的三 K 缺口仍然是 FVG, 只是
+质量低. 翻译代码时, 凡是 YAML 写"required"的形态/位移类条件, 都必须用
+"识别 vs 质量"分离原则二次确认 (见 docs/design/fvg_detector.md §3.7).
 ```
 
 **YAML 的描述是"人类理解的语言",代码的判断是"机器执行的判断"**。两者之间的转换,如果没有系统化方法,会有以下风险:
@@ -101,7 +105,7 @@ YAML 说:         "FVG 必须由真正的 displacement 产生"
 1. 在 Claude Code / gstack 中运行:
    ```
    /plan-eng-review
-   
+
    任务:实现 [PDA 名称] detector
    目标 YAML:[文件路径]
    已读:YAML 全文(附在 context)
@@ -151,16 +155,18 @@ active ──test──> tested
 ```
 
 ## 5. 边界条件清单(共 25 条)
-- [ ] 三根 K 线连续,第 1 和第 3 是 doji
-- [ ] 第 2 根是实体巨大的 displacement
-- [ ] 周末断裂:Fri 17:00 收 到 Sun 18:00 开之间不识别
+- [ ] 三根 K 线连续,第 1 和第 3 是 doji → 中间 K 是 doji 也仍识别 FVG (纯几何)
+- [ ] 第 2 根是实体巨大的 displacement → 识别, has_displacement=True
+- [ ] 周末断裂:Fri 17:00 收 到 Sun 18:00 开之间不识别 (session-break 排除)
 - [ ] ...
 
 ## 6. 单元测试矩阵
 | TC# | 场景 | 输入 | 预期 |
 |---|---|---|---|
-| 1 | 标准 Bullish FVG | [K1,K2,K3] | 识别为 BISI |
-| 2 | 中间 K 是 doji | [K1,doji,K3] | **不识别**(无 displacement) |
+| 1 | 标准 Bullish FVG | [K1,K2,K3] | 识别为 BISI, strength=exceptional, has_displacement=True |
+| 2 | 中间 K 是 doji | [K1,doji,K3] | **仍识别**(纯几何), strength=weak, has_displacement=False;质量低但是 FVG |
+| 3 | 周末 gap | [Fri-close, gap, Sun-open] | **不识别** (session-break 排除, 不是 displacement 缺口) |
+| 4 | 0-tick 边界 | K[i-1].high == K[i+1].low | **不识别** (严格 `<`) |
 | ... |
 
 ## 7. 性能预算
@@ -207,62 +213,62 @@ active ──test──> tested
 ```python
 class FVGDetector(PDADetector):
     """Fair Value Gap 检测器。
-    
+
     Based on: concepts/pda/fair_value_gap.yaml v1.0
     Design doc: docs/design/fvg_design.md
     """
-    
+
     def __init__(self, config: FVGConfig):
         self.config = config
         self._state = FVGStateMachine()
-    
+
     def detect(
-        self, 
-        candles: list[Candle], 
+        self,
+        candles: list[Candle],
         timeframe: Timeframe
     ) -> list[FVG]:
         """扫描给定 candles,返回所有识别到的 FVG。
-        
+
         Args:
             candles: 按时间升序排列的 OHLCV
             timeframe: 时间框架
-        
+
         Returns:
             按形成时间升序的 FVG 列表
-        
+
         Raises:
             InsufficientDataError: 少于 3 根 K 线
         """
         if len(candles) < 3:
             raise InsufficientDataError(...)
-        
+
         results = []
         for i in range(1, len(candles) - 1):
             if self._is_bullish_fvg(candles, i):
                 results.append(self._build_fvg(candles, i, "bullish"))
             elif self._is_bearish_fvg(candles, i):
                 results.append(self._build_fvg(candles, i, "bearish"))
-        
+
         return results
-    
+
     def _is_bullish_fvg(self, candles: list[Candle], i: int) -> bool:
         """三根 K 线规则:K[i-1].high < K[i+1].low 且 K[i] 为阳线位移。"""
         prev_high = candles[i-1].high
         next_low = candles[i+1].low
         mid = candles[i]
-        
+
         # 边界:周末断裂处不识别
         if self._is_weekend_break(candles[i-1], candles[i]):
             return False
-        
+
         # 核心规则
         if prev_high >= next_low:
             return False
-        
+
         # Displacement 判断
         if not self._is_displacement(mid):
             return False
-        
+
         return mid.close > mid.open  # 阳线
 ```
 
@@ -373,7 +379,7 @@ class FVGDetector(PDADetector):
 1. 在 Claude Code 中:
    ```
    /review
-   
+
    审查目标:src/ict_trader/pda_engine/fvg.py + 对应 tests/
    设计依据:docs/design/fvg_design.md
    ```
