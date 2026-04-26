@@ -29,29 +29,60 @@ definition:
     根据冲突 #005 裁决 (Drevax 二元论): OB 是 CISD 在价格坐标上的静态落点,CISD 是 OB 形成的判据。
 
 # ========== 变体 ==========
+# 两个正交维度: direction (方向) × formation_type (形成类型)
+# Phase 3 MVP 实现 4 种组合: bullish_reversal / bullish_continuation / bearish_reversal / bearish_continuation
 variants:
+  # ----- direction (方向变体) -----
   - id: BULLISH_OB
     name_cn: 看涨订单块
     direction: bullish
     role: support
-    identification: "向上 displacement 前最后一根下跌收盘蜡烛"
+    identification: "向上 displacement 前的反向 K cluster (1-N 根 down-close)"
 
   - id: BEARISH_OB
     name_cn: 看跌订单块
     direction: bearish
     role: resistance
-    identification: "向下 displacement 前最后一根上涨收盘蜡烛"
+    identification: "向下 displacement 前的反向 K cluster (1-N 根 up-close)"
+
+  # ----- formation_type (形成类型变体, 冲突 #019 lock) -----
+  - id: REVERSAL_OB
+    name_cn: 反转型 OB
+    formation_type: reversal
+    requires_sweep: true
+    description: "扫流后反转;sweep + 反向 K + displacement 三部分齐全"
+
+  - id: CONTINUATION_OB
+    name_cn: 延续型 OB
+    formation_type: continuation
+    requires_sweep: false
+    description: "趋势内 OB, 无 sweep 前置;仅反向 K + displacement 两部分"
 
 # ========== 形成条件 ==========
+# 重要原则 (Patrick 2026-04-26 锁定, 关联 Decision #21 + 冲突 #019/#022 lock):
+#   OB 形成 = 三部分结构 (纯几何, 无主观阈值):
+#     1. Liquidity sweep (variant-dependent: reversal_ob 必需 / continuation_ob 不必需)
+#     2. 反向 K cluster (1 根或连续多根, 方向与后续 displacement 反色)
+#     3. Displacement: displacement_bar.close 穿过 cluster 最后一根反向 K 的 open
+#        - bullish OB: displacement.close > last_opposing_K.open
+#        - bearish OB: displacement.close < last_opposing_K.open
+#   质量评级 (HTF 一致 / killzone / 留 FVG / sweep 强度) 全部 quality flag, 不影响 emit.
 formation_conditions:
   required:
-    - "必须有 displacement 跟随 (不是小幅运动,见 DISPLACEMENT.parameters)"
-    - "displacement 方向与 OB 反色方向相反"
-    - "OB 候选蜡烛的 open-close 形成实体"
-  preferred:
-    - "Displacement 必须留下 FVG (Playbook 口径)"
-    - "与 HTF narrative 方向一致"
-    - "位于 HTF PD Array (上一级 OB/FVG/Breaker) 附近"
+    - "反向 K cluster (1-N 根连续同色 close, 方向与后续 displacement 反向)"
+    - "Cluster 后跟随 displacement: displacement_bar.close 穿过 cluster 最后一根 K 的 open (纯几何, 见 DISPLACEMENT v1.1 + 冲突 #022 lock)"
+    - "Cluster 内 K 线开-收形成实体 (doji 排除: |close - open| > 0)"
+  variant_required:
+    reversal_ob:
+      - "Liquidity sweep 前置 (扫前期 swing H 或 L) — 关联 LIQUIDITY_SWEEP detector"
+    continuation_ob:
+      - "无 sweep 要求, 趋势内 OB"
+  quality_modifiers:  # 不影响 emit, 只决定 confidence / 是否值得交易
+    - "Displacement 留下 FVG → quality flag `displacement_left_fvg=True` (Playbook 偏好)"
+    - "与 HTF narrative 方向一致 → `htf_aligned=True`"
+    - "位于 HTF PD Array (上一级 OB/FVG/Breaker) 附近 → `at_htf_pda=True`"
+    - "在 Killzone 或 Macro 时间窗内 → `in_killzone=True`"
+    - "Sweep 强度 (扫除前 N 根 swing 距离) → quality 评级"
 
 # ========== 关键水平 ==========
 key_levels:
@@ -151,34 +182,49 @@ related:
     - CISD_DETECTION_SOP
 
 # ========== 参数化 ==========
+# Patrick 2026-04-26 锁定 (冲突 #019/#022 lock): detector 只用纯几何判据,
+# ATR / body 比率 / FVG 跟随等参数全部移到 quality flag, 不在 emit 条件里
 parameters:
-  - name: displacement_atr_multiple
-    type: float
-    default: 1.5
-    description: "OB 有效性要求的 displacement 最小 ATR 倍数 (与 DISPLACEMENT 共享)"
-  - name: require_fvg_follow
-    type: bool
-    default: true
-    description: "是否要求 displacement 留下 FVG (Playbook 口径: 要求)"
-  - name: sl_buffer_ticks
+  - name: cluster_max_size
+    type: int
+    default: 5
+    description: "OB cluster 最多包含连续反向 K 数 (大于此数时只取最后 N 根作 anchor)"
+  - name: cluster_anchor
+    type: str
+    default: "last_K_open"
+    allowed: ["last_K_open"]
+    description: "displacement close 穿过的目标点 (Patrick 2026-04-26 锁定: cluster 最后一根的 open)"
+  - name: sl_buffer_ticks  # Phase 6 Entry SOP 用, detector 不消费
     type: int
     default: 2
     description: "SL 放在 OB 极值外侧的 buffer (参考 mentorship-2024-lec-1-15 Lec 2: ES breaker 高 + 2pt)"
-  - name: open_entry_offset_ticks
+  - name: open_entry_offset_ticks  # Phase 6 Entry SOP 用, detector 不消费
     type: int
     default: 3
     description: "使用 open entry 模式时的 tick 偏移 (mentorship-2022-notes.md Ep 3)"
-  - name: validation_mode
-    type: str
-    default: "displacement_follows"
-    allowed: ["imbalance_follows", "displacement_follows", "breakout_validated"]
-    description: "OB 有效性判据 (冲突 #019 并存三版本,默认采 Advanced Ch4)"
+
+# 已废弃参数 (Patrick 2026-04-26 决策, 详见 conflicts.md #019/#022 lock):
+#   - displacement_atr_multiple: deprecated, displacement 改纯几何 close-through-anchor
+#   - require_fvg_follow: deprecated, 改 quality flag `displacement_left_fvg`
+#   - validation_mode 三选项: deprecated, detector 只支持 close-through-cluster-last-K-open
 
 # ========== 备注 ==========
 notes: |
   - 二元关系: OB (static structure) ↔ CISD (dynamic event);参见 CISD.triggers
   - ICT 2016-2017 原版无 "CISD" 术语,2022+ 引入 (冲突 #005)
   - 七大衍生形态 (Validated/Mitigation/Breaker/Rejection/Reclaimed/Propulsion/Vacuum) 在 MVP 仅建 Breaker 和 Propulsion,其余 tier2
-  - 验证模式 validation_mode 有三种并存: (1) imbalance_follows (2022Notes 版) / (2) displacement_follows (Advanced Ch4 版) / (3) breakout_validated (Validated OB 版) —— 冲突 #019 并存处理
+  - **Patrick 2026-04-26 锁定** (冲突 #019/#022 lock): OB 形成 = 三部分纯几何
+    1. Liquidity sweep (variant: reversal_ob 必需 / continuation_ob 不必需)
+    2. 反向 K cluster (1-N 根连续同色 close)
+    3. Displacement: displacement_bar.close 穿过 cluster 最后一根 K 的 open
+  - **识别 vs 质量分离原则 (Decision #21 推广)**:
+    OB 的 displacement 与 FVG 的 displacement 处理不同:
+      * FVG 的 displacement = quality flag (不影响 emit)
+      * OB 的 displacement = 识别条件 (没 displacement 就不是 OB, 因为机构脚印不存在)
+    这是 Decision #21 的 *合理扩展*: 当某个属性是概念定义本身的一部分 (而不是质量加成) 时, 它属于识别条件.
+  - "Validated OB" / "imbalance_follows" / "breakout_validated" 三种 validation_mode 因 Patrick 2026-04-26 简化判据已 deprecated, 不在 detector 实现
 
-version: "1.0"
+version: "1.1"
+version_history:
+  - "1.0 (2026-04-23): 初版"
+  - "1.1 (2026-04-26): Patrick 锁定 OB 三部分定义, validation_mode 三选项 deprecated, formation_type variant 区分 reversal_ob/continuation_ob, 关联冲突 #019/#022 lock"

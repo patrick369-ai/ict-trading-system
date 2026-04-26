@@ -330,22 +330,35 @@
 
 ---
 
-## 冲突 #019：OB 是否必须有 FVG 跟随（A 类）
+## 冲突 #019:OB 是否必须有 FVG 跟随(A 类 — 2026-04-26 Patrick 锁定)
 
-**位置**：
-- `mentorship-2022-notes.md` p27：**"OB 必须其后有 imbalance 才有效"**
-- `advanced-ict-concepts-explained.md` Ch 4：OB = CISD；未明说必须有 FVG 跟随
-- `ict-mentorship-2016-2017-sections/m04.md` Lec 4_03 Validated OB：**后续 K 线必须突破 OB 高点才有效**（另一维度）
+**位置**:
+- `mentorship-2022-notes.md` p27:**"OB 必须其后有 imbalance 才有效"**
+- `advanced-ict-concepts-explained.md` Ch 4:OB = CISD;未明说必须有 FVG 跟随
+- `ict-mentorship-2016-2017-sections/m04.md` Lec 4_03 Validated OB:**后续 K 线必须突破 OB 高点才有效**(另一维度)
 
-**冲突内容**：OB 有效性的判据是"后有 imbalance / FVG"还是"后有 displacement"还是"被突破验证"？
+**冲突内容**:OB 有效性的判据是"后有 imbalance / FVG"还是"后有 displacement"还是"被突破验证"?
 
-**建议决策方向**：**三个维度各为一个参数 / variant**
-- `validation_mode: imbalance_follows`（2022Notes 版）
-- `validation_mode: displacement_follows`（Advanced Ch 4 版）
-- `validation_mode: breakout_validated`（Validated OB 版）
-- Entry SOP 可选用哪种验证策略
+**Patrick 权威裁决** (2026-04-26):**简化为"displacement 必需 + sweep variant 区分"**:
+- OB 形成核心 3 部分(Patrick 直接定义,2026-04-26):
+  1. **Liquidity sweep**(扫除前高/低) — `reversal_ob` 必需,`continuation_ob` 不必需(variant 区分)
+  2. **反向 K**(最后一根 OR 最后连续几根的 cluster)
+  3. **Displacement** = displacement bar.close 穿过反向 K cluster 最后一根的 open(纯几何,见冲突 #022 lock)
+- "FVG 跟随" 不作硬条件;quality flag `displacement_left_fvg`(Playbook 优先)
+- "Validated OB"(后续 K 突破 OB 高点)deprecated,因为 displacement-by-close-through-open 已经表达了同样的"价格离开 OB 实体"
+- 因此 `validation_mode` 三选项 deprecated:detector 只实现 Patrick 这版 displacement 判据,其他两种 mode 不支持
 
-**等待用户决策** ✋
+**Phase 3 落地**:
+- `pda_engine/order_block.py` 形成条件 = sweep (variant-dependent) + last opposing K cluster + close-through last-K.open
+- `knowledge/concepts/pda/order_block.yaml` v1.0 → v1.1:`validation_mode` 参数标 deprecated,移除其他两种 mode 的支持声明
+- 增加 `formation_type` variant: `reversal_ob` (sweep 必需) / `continuation_ob` (sweep 非必需)
+
+**Lock 状态**:**locked** (Patrick 2026-04-26 直接定义,关联冲突 #022)
+
+**相关文档**:
+- `knowledge/concepts/pda/order_block.yaml` v1.1 (待 commit)
+- `docs/design/order_block_diagnosis.md` v2 (待 commit)
+- `instructions/Project_Memory_and_Strategy.md` 决策 23 (待写入)
 
 ---
 
@@ -390,17 +403,53 @@
 
 ---
 
-## 冲突 #022：Displacement 量化判据（C 类 · 自构层）
+## 冲突 #022:Displacement 量化判据(C 类 · 自构层 — 2026-04-26 Patrick 锁定)
 
-**位置**：
-- 全 162+ 份材料：Displacement **全部定性**（"energetic" / "rapid" / "body close through"）
+**位置**:
+- 全 162+ 份材料:Displacement **全部定性**("energetic" / "rapid" / "body close through")
 - 无任何文档给 ATR 倍数 / candle range / volume 阈值
 
-**冲突内容**：Displacement 量化判据缺失。
+**冲突内容**:Displacement 量化判据缺失。
 
-**建议决策方向**：项目自构层定义 `displacement_atr_multiple` 参数（典型值 1.5-2.0），作为 MSS / Entry Model SOP 的前置判据之一。
+**Patrick 权威裁决** (2026-04-26):**纯几何判据 — close-through-anchor-open**:
 
-**等待用户决策** ✋
+> Displacement 判据 = displacement bar 的 close 穿过 *anchor candle* 的 open
+>   - bullish 方向:`displacement_bar.close > anchor.open`
+>   - bearish 方向:`displacement_bar.close < anchor.open`
+>
+> Anchor candle 含义:不同 context 下不同
+>   - **OB context**:anchor = 反向 K cluster 中最后一根的 open(冲突 #019 lock)
+>   - **MSS step 2 context**:anchor = swing 高/低被破时的对应 K(Phase 4 时再细化)
+>   - **CISD step 4 context**:anchor = 最后一根反向 delivery K(Phase 4 时再细化)
+>   - **FVG quality flag context**:不用此判据,沿用现有 range≥1.5×ATR14(因为 FVG 的 displacement 只是 quality,不是识别)
+
+**为什么这个判据**(Patrick 2026-04-26 + 我 review):
+1. **纯几何,无主观参数** — 与 Decision #21 "识别 = 纯几何 + session-break" 铁则完美契合
+2. **物理意义清晰** — 价格 close 穿过 anchor open = 机构脚印已经被价格远离 = displacement 物理事实成立
+3. **与 ICT 教学一致** — m02 "body close through" 的具体化
+4. **与 CISD step 4 (`BODY_CLOSE_THROUGH`) 几何对齐**
+
+**与原 yaml 6 参数的关系**:全部 deprecated,改为:
+- `displacement_atr_multiple` → ❌ deprecated(纯几何不需要 ATR 阈值)
+- `min_body_size_atr_multiple` → ❌ deprecated
+- `min_body_to_range_ratio` → ❌ deprecated(无 ICT 依据,Decision #21 教训)
+- `close_through_required` → ✅ 隐含 = true(判据本身就是 close through)
+- `atr_lookback_bars` → ❌ deprecated(不再用 ATR)
+- `require_fvg_follow` → 保留为 quality flag,不影响 emit
+
+**代码实现**(关联冲突 #019 lock):
+- 不抽出独立 `DisplacementDetector` 类(原 Phase 4 任务降级)
+- 抽轻量 utility 函数 `pda_engine/_geometry.py::crosses_candle_open(displacement_bar, anchor_open, direction)`
+- OB / MSS / CISD 各自调用,按 context 选 anchor
+
+**FVG detector 现有 `_displacement_flag`**:**保持不变**(它是 quality flag,用 range×ATR 简化版可接受;Decision #21 后 quality 不影响 emit,不修改风险最小)
+
+**Lock 状态**:**locked** (Patrick 2026-04-26)
+
+**相关文档**:
+- `knowledge/concepts/structure/displacement.yaml` v1.0 → v1.1 (待 commit,标 deprecated)
+- `knowledge/concepts/pda/order_block.yaml` v1.1 (待 commit)
+- `instructions/Project_Memory_and_Strategy.md` 决策 23 (待写入)
 
 ---
 

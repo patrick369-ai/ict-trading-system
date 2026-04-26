@@ -1,10 +1,27 @@
-# Phase 3.2 Order Block 可翻译性诊断
+# Phase 3.2 Order Block 可翻译性诊断 v2
 
-**Status**: Draft — pre-design-doc(Decision #14 要求的 kickoff 第一步)
-**Date**: 2026-04-25 20:50
-**Source**: `knowledge/concepts/pda/order_block.yaml` v1.0 + `cisd.yaml` + `conflicts.md` #005 / #019
+**Status**: **LOCKED** — Patrick 2026-04-26 拍板,可进 design doc
+**Date**: 2026-04-25 20:50 → **2026-04-26 update**
+**Source**: `knowledge/concepts/pda/order_block.yaml` v1.1 + `cisd.yaml` + `displacement.yaml` v1.1 + `conflicts.md` #005 / #019 lock / #022 lock
 
-> 这份诊断是为了在写 design doc 前显性化所有未决决策。Patrick 定调后才进 design。
+> v1 是诊断 + 决策清单。v2 是 Patrick 拍板后的锁定状态。
+> Phase 3 OB design doc 就以此为前置。
+
+## v2 更新摘要(2026-04-26 Patrick 锁定)
+
+Patrick 直接定义了 OB 的"核心三部分"+ 给出 displacement 的纯几何判据,**简化了 Q1-Q6 的全部 6 个原决策**:
+
+| 原决策 | v2 锁定 |
+|---|---|
+| Q1: displacement 识别 vs 质量 | **(B) 识别条件**(displacement 是 OB 身份证) |
+| Q2: Phase 顺序 | **简化版 (γ-)**:displacement 不抽独立 detector,内联 + 共享 utility 函数 |
+| Q3: validation_mode 几个 | **deprecated 三选一**:Patrick 这版 close-through-cluster-open 直接覆盖 |
+| Q4: `formed` 状态 | **省略**(Q1=B 后 emit 即 active,无候选状态) |
+| Q5: `nullified` 状态 | **延后到 Phase 9**(MVP 不实现) |
+| Q6: Pine 基准 | **LuxAlgo SMC**(Patrick 2026-04-26 同意倾向) |
+| 新增 A: Cluster anchor | **(a) last_K.open** — cluster 最后一根的 open |
+| 新增 B: 是否加 size 下限 | **不加**(沿用 Decision #21 铁则) |
+| 新增 C: sweep 是必需 / variant 区分 / quality | **(Y) variant 区分** — `reversal_ob` (sweep 必需) vs `continuation_ob` (sweep 非必需) |
 
 ---
 
@@ -206,3 +223,72 @@ Patrick 拍板 Q1-Q6 后:
 5. L4 demo 跑通,schema bridge 验证 OB → Order
 
 预估时长:3-5 天(参考 Phase 2 FVG 的实际 ~2.5 天 + OB 复杂度系数 ~1.5×)。
+
+---
+
+## v2 锁定后:OB 形成定义最终版(Patrick 2026-04-26)
+
+**OB 是什么**:Smart Money 入场的物理坐标,由三部分共同构成:
+
+```
+OB 形成 = (1) [reversal_ob 必需] Liquidity sweep 前置
+         + (2) 反向 K cluster (1-N 根连续同色 close, 方向与后续 displacement 反向)
+         + (3) Displacement: bar.close 穿过 cluster 最后一根 K 的 open
+```
+
+**Displacement 判据**(冲突 #022 lock,纯几何):
+```
+bullish OB: displacement_bar.close > cluster_last_K.open
+bearish OB: displacement_bar.close < cluster_last_K.open
+```
+- ❌ 不用 ATR 倍数
+- ❌ 不用 body 比率
+- ❌ 不用 size 下限
+- ✅ 纯几何,与 Decision #21 铁则契合
+
+**Variants**:
+- `reversal_ob` × `bullish/bearish`(必需 sweep 前置)
+- `continuation_ob` × `bullish/bearish`(无 sweep 要求)
+- 共 4 种 emit 形态
+
+**Quality flags**(不影响 emit):
+- `htf_aligned` — Phase 7 Bias 引擎填
+- `at_htf_pda` — Phase 5 Confluence 引擎填
+- `in_killzone` — Phase 5 时间引擎填
+- `displacement_left_fvg` — Playbook 偏好,quality 加分
+- `sweep_strength` — sweep 扫除前 N 根 swing 的距离/质量
+- `displacement_size_atr_multiple` — displacement bar 相对 ATR 的大小(信息性,不下限)
+
+---
+
+## v2 工程实施路径(简化后)
+
+### Phase 3 OB 工作量(更新)
+
+| 子任务 | 工时估计 | 备注 |
+|---|---|---|
+| OB design doc(`docs/design/order_block.md`) | 0.5 天 | 走 `/plan-eng-review` |
+| LuxAlgo SMC Pine +ts fork | 0.5 天 | 类似 twingall +ts,加 OB 时间戳 label |
+| `pda_engine/_geometry.py::crosses_candle_open()` 共享 utility | 0.1 天 | 1 个函数 + 1-2 测试 |
+| `pda_engine/order_block.py` 主实现 | 1.5 天 | 3 部分判据 + 4 variant + state machine |
+| Sweep 简化版判据(扫前 N 根 swing H/L)| 0.5 天 | Phase 4 sweep detector 上线后切真版 |
+| Cluster 检测算法(连续同色 close 合并)| 0.3 天 | 1 个 helper |
+| 30+ 单测 | 1 天 | 借鉴 FVG 测试结构 |
+| Pine benchmark 跑 + diff review | 0.5 天 | 复用 FVG 工具链 |
+| L4 demo OB 接入 + schema bridge | 0.2 天 | 已有框架,加 OB 分支 |
+| **累计** | **~5 天** | 与原估计 3-5 天对齐 |
+
+不需要单独做的:
+- ❌ ~~Displacement detector 类~~(简化为 utility 函数)
+- ❌ ~~`formed` 状态~~(Q4 简化)
+- ❌ ~~`nullified` 状态~~(Q5 延后 Phase 9)
+- ❌ ~~ATR 计算 / body 比率~~(Q3/B 简化)
+
+### 阶段顺序(Phase 3 内部)
+
+1. **Day 1**:OB design doc + LuxAlgo Pine fork + `_geometry.py` utility
+2. **Day 2-3**:`order_block.py` 主实现(cluster 检测 + 三部分判据 + state machine + 4 variant)+ sweep 简化版
+3. **Day 4**:30+ 单测 + Pine benchmark 跑通 ≥70% 硬闸
+4. **Day 5**:L4 demo schema bridge + commit + memory 决策 23 留痕
+
+之后才进 Breaker / Propulsion / Unicorn / OTE。

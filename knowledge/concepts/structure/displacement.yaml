@@ -50,16 +50,23 @@ variants:
     context: "价格快速回到 FVG 或 HTF PDA"
     typical_role: "rebalance 机制 (Immediate Rebalance 相关)"
 
-# ========== 形成条件 (项目量化层) ==========
+# ========== 形成条件 (Patrick 2026-04-26 锁定 — 冲突 #022 lock) ==========
+# 重要原则: Displacement 判据 = 纯几何 close-through-anchor-open, 无 ATR 阈值
+# Anchor candle 由调用方 context 决定 (OB / MSS / CISD 各自指定)
 formation_conditions:
-  required:
-    - "candle body (abs(close - open)) >= min_body_size_atr_multiple × ATR"
-    - "candle range (high - low) >= displacement_atr_multiple × ATR"
-    - "若 close_through_required: body close 穿过前一根 K 线对侧 (high 或 low)"
-  preferred:
-    - "留下 FVG (displacement 通常与 FVG 并生)"
-    - "在 Killzone 或 Macro 时间窗内"
-    - "与 HTF narrative 方向一致"
+  required_geometric:
+    - "displacement_bar.close 穿过 anchor candle 的 open (close-through-anchor)"
+    - "  bullish: displacement_bar.close > anchor.open"
+    - "  bearish: displacement_bar.close < anchor.open"
+    - "anchor candle 由调用 context 决定:"
+    - "  - OB context: anchor = 反向 K cluster 最后一根 (冲突 #019 lock)"
+    - "  - MSS step 2: anchor = swing 高/低被破时的对应 K (Phase 4 细化)"
+    - "  - CISD step 4: anchor = 最后一根反向 delivery K (Phase 4 细化)"
+  quality_modifiers:  # 不影响 emit, 只决定质量评级
+    - "displacement bar 留下 FVG → quality flag (常并生但不强制)"
+    - "在 Killzone 或 Macro 时间窗内 → quality flag"
+    - "与 HTF narrative 方向一致 → quality flag"
+    - "displacement bar size (range / body) 较大 → 加分 quality, 不作识别下限"
 
 # ========== 关键水平 ==========
 key_levels:
@@ -127,39 +134,42 @@ related:
     - ICT_2022_ENTRY_SOP
     - UNICORN_ENTRY_SOP
 
-# ========== 参数化 (项目自构层,冲突 #022 裁决) ==========
+# ========== 参数化 (Patrick 2026-04-26 锁定 — 冲突 #022 lock) ==========
+# 几何判据无主观参数 (与 Decision #21 铁则契合: 识别 = 纯几何)
 parameters:
-  - name: displacement_atr_multiple
-    type: float
-    default: 1.5
-    description: "range (H-L) 相对 ATR 的最小倍数 (冲突 #022 裁决,ICT 语料无量化)"
-  - name: min_body_size_atr_multiple
-    type: float
-    default: 1.0
-    description: "body (abs(close-open)) 相对 ATR 的最小倍数"
-  - name: close_through_required
-    type: bool
-    default: true
-    description: "是否要求 body close 穿过前一根 K 线的对侧"
-  - name: atr_lookback_bars
-    type: int
-    default: 14
-    description: "ATR 计算的回溯 K 线数"
-  - name: min_body_to_range_ratio
-    type: float
-    default: 0.6
-    description: "body 占 range 的最小比率,过滤长影线假 displacement"
-  - name: require_fvg_follow
-    type: bool
-    default: false
-    description: "是否要求 displacement 留下 FVG (严格模式)"
+  - name: anchor_context
+    type: str
+    default: "caller_specified"
+    allowed: ["ob_cluster_last_K", "mss_break_K", "cisd_last_delivery_K"]
+    description: "由调用 detector 的 context 决定 anchor;displacement 自身不假设"
+
+# 已废弃参数 (Patrick 2026-04-26 lock, 详见 conflicts.md #022):
+#   - displacement_atr_multiple: deprecated (Decision #21 教训:无 ICT 依据的 ATR 阈值)
+#   - min_body_size_atr_multiple: deprecated
+#   - close_through_required: deprecated (隐含 = true, 判据本身就是 close-through)
+#   - atr_lookback_bars: deprecated (不再用 ATR)
+#   - min_body_to_range_ratio: deprecated (无 ICT 依据)
+#   - require_fvg_follow: 保留为 quality flag, 不影响 emit
+
+# ========== 代码实现策略 ==========
+implementation_strategy: |
+  ★ Displacement 不抽出独立 detector 类 (Phase 4 原计划取消)
+  ★ 抽轻量 utility 函数:
+      pda_engine/_geometry.py::crosses_candle_open(displacement_bar, anchor_open, direction) -> bool
+  ★ 各 detector (OB / MSS / CISD) 内联调用, 各自 context 决定 anchor
+  ★ FVG 现有 _displacement_flag (range >= 1.5 × ATR14) 保留为 quality flag, 不切此判据
+    理由: FVG 的 displacement 是 quality 不是识别, 现有简化版无害
 
 # ========== 备注 ==========
 notes: |
-  - 冲突 #022 裁决: ICT 语料无 Displacement 量化判据,项目自构 ATR 倍数作为 runtime 阈值
-  - 默认 atr_multiple=1.5 为经验起始值,可在回测中调整
-  - "body close through" 是 ICT 一再强调的核心 (m02 三形态共享此要求)
-  - Judas Swing 产生的 displacement 常为 faded (反向失败),需配合 sweep + HTF bias 筛选真假
+  - **冲突 #022 final lock (Patrick 2026-04-26)**: 纯几何 close-through-anchor-open, 无 ATR 阈值
+  - "body close through" 是 ICT 一再强调的核心 (m02 三形态共享此要求), 本判据是其几何精确化
+  - Anchor 在不同 context 下不同, 由调用方决定 (OB/MSS/CISD 各自 anchor 不同)
+  - Judas Swing 产生的 displacement 常为 faded (反向失败), 需配合 sweep + HTF bias 筛选 — 但这是 quality 评级, 不影响 displacement 是否 emit
   - Displacement 不是 MSS 的同义词 (冲突 #006): 可独立存在于非结构位
+  - **与 FVG quality flag 的差异**: FVG._displacement_flag 用 range×ATR (Phase 2 简化保留, 不影响 emit), 本 yaml 的判据用于 OB/MSS/CISD 的 *识别*, 因此判据更严更纯几何
 
-version: "1.0"
+version: "1.1"
+version_history:
+  - "1.0 (2026-04-23): 初版, ATR 倍数判据"
+  - "1.1 (2026-04-26): Patrick 锁定纯几何 close-through-anchor-open, ATR 判据 deprecated, 不抽独立 detector 类"

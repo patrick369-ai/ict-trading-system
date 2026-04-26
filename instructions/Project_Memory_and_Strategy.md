@@ -596,6 +596,66 @@ is_closed   Boolean             C-rt 实时轮询时 last bar 可能未闭合
 
 ---
 
+#### 决策 23:OB 三部分定义 + Displacement 纯几何判据(2026-04-26,Patrick 直接定义)
+
+**触发**:Phase 3 OB 可翻译性诊断阶段, Patrick 让我先讲清"OB 是什么", 然后追问 displacement 的判断标准。我列出 yaml 现有 6 个参数 + ICT 原话定性, Patrick 当场给出他的版本, 比 yaml 现版**更 ICT-canonical**。
+
+**Patrick OB 三部分定义**:
+
+```
+OB 形成 = (1) [reversal_ob 必需] Liquidity sweep 前置
+        + (2) 反向 K cluster (1-N 根连续同色 close, 方向与后续 displacement 反向)
+        + (3) Displacement: displacement_bar.close 穿过 cluster 最后一根 K 的 open
+              - bullish OB: displacement.close > cluster_last_K.open
+              - bearish OB: displacement.close < cluster_last_K.open
+```
+
+**关键创新 — Displacement 判据**:
+- 纯几何 close-through-anchor-open, **完全无主观参数**(无 ATR 倍数 / 无 body 比率 / 无 size 下限)
+- 与 Decision #21 铁则完美契合(识别 = 纯几何)
+- 与 ICT m02 "body close through" 的核心强调具体化对齐
+- 覆盖 yaml `displacement.yaml` 原 6 参数, 全部 deprecated
+
+**Decision #21 铁则的合理扩展**:
+- FVG 的 displacement = quality flag(几何缺口本身就成立, displacement 只决定质量)
+- OB 的 displacement = **识别条件**(没 displacement 就不是 OB, 因为机构脚印物理上不存在)
+- 这不是违反 Decision #21, 是**精确化**:当某属性是概念定义本身的一部分(不是质量加成)时, 它属于识别条件
+
+**ABC 三个细节决策**(Patrick 同意我倾向):
+- A: Cluster anchor = **last_K.open**(cluster 最后一根的 open)
+- B: 是否加 displacement size 下限 = **不加**(沿用 Decision #21, size 走 quality flag)
+- C: Sweep 处理 = **(Y) variant 区分** — `reversal_ob`(sweep 必需)vs `continuation_ob`(无 sweep)
+
+**工程影响 — Displacement detector 不再独立**:
+- 原 Phase 4 计划:`DisplacementDetector` 类 (ATR 状态 + 多参数)
+- 现简化:**1 个共享 utility 函数** `pda_engine/_geometry.py::crosses_candle_open()`
+- 各 detector(OB / MSS / CISD)内联调用, 各自 context 决定 anchor
+- Phase 3 OB 工作量从 4-5 天降到 ~5 天(displacement 省 1 天 + sweep 简化版 +0.5 天)
+- FVG 现有 `_displacement_flag` (range×ATR) 保留为 quality flag, 不切此判据(quality 简化版无害)
+
+**落地**(本决策当下完成):
+- `knowledge/conflicts.md` #019 + #022 全部 lock
+- `knowledge/concepts/pda/order_block.yaml` v1.0 → v1.1
+  * formation_conditions 重写为三部分纯几何
+  * variants 加 `reversal_ob` / `continuation_ob` formation_type
+  * parameters 删 displacement_atr_multiple / require_fvg_follow / validation_mode 三选项
+- `knowledge/concepts/structure/displacement.yaml` v1.0 → v1.1
+  * formation_conditions 改纯几何 close-through-anchor
+  * 6 个 ATR 参数全部 deprecated
+  * 加 `implementation_strategy` 段说明"不抽独立 detector 类"
+- `docs/design/order_block_diagnosis.md` v1 → v2
+  * Status 改 LOCKED, 全部 6 决策表填值
+  * 末尾加 v2 锁定后定义 + 更新工作量估计 5 天
+
+**Phase 3 启动可以走**:OB design doc → LuxAlgo Pine fork → 实现 → benchmark → L4 demo,整体 ~5 天。
+
+**未来扩展点**(Phase 4+ 可能要回头):
+- Phase 4 MSS detector 用 displacement: anchor 改为"swing 高/低被破时的对应 K"(`anchor_context = mss_break_K`)
+- Phase 4 CISD detector: anchor = "最后一根反向 delivery K"(`anchor_context = cisd_last_delivery_K`)
+- Phase 4 sweep detector 上线后, 切回 OB `reversal_ob` 用真版而非简化版
+
+---
+
 ### 3.2 关键技术路径(你要理解为什么这么设计)
 
 #### TV UI 下单调用链
