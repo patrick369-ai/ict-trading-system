@@ -151,25 +151,57 @@ parameters:
 #   - min_body_to_range_ratio: deprecated (无 ICT 依据)
 #   - require_fvg_follow: 保留为 quality flag, 不影响 emit
 
-# ========== 代码实现策略 ==========
+# ========== 代码实现策略 (Patrick 2026-04-26 v1.2 复议: detector 化) ==========
 implementation_strategy: |
-  ★ Displacement 不抽出独立 detector 类 (Phase 4 原计划取消)
-  ★ 抽轻量 utility 函数:
-      pda_engine/_geometry.py::crosses_candle_open(displacement_bar, anchor_open, direction) -> bool
-  ★ 各 detector (OB / MSS / CISD) 内联调用, 各自 context 决定 anchor
+  ★ Displacement **抽出独立 detector 类** (Phase 3 实施, 不延后)
+    理由 (Patrick 2026-04-26 复议):
+      - Phase 6 Entry Model (Unicorn / 2022 / OTE) 需要历史 displacement 事件流
+      - Phase 5 Confluence 引擎需订阅 DISPLACEMENT_DETECTED 事件
+      - state machine (detected → validated / faded) 需要持久化, 不是布尔判定
+      - 多消费场景 (OB / MSS / CISD / Entry Model) 各自 context 不同, 需统一接口
+
+  ★ Anchor 接口设计: **(II) anchor-parametrized detector**
+      pda_engine/displacement.py::DisplacementDetector
+        .find_after(start_ts: datetime, anchor_resolver: Callable[[bars], Decimal],
+                    direction: Direction) -> Displacement | None
+        .scan(bars) -> list[DisplacementCandidate]  # 不绑 anchor 的全量扫描
+        .find_validated(window) -> list[Displacement]  # 已 validated (Entry Model 用)
+
+      anchor_resolver 由调用方传入:
+        - OB:    lambda bars, idx: cluster_last_K.open
+        - MSS:   lambda bars, idx: swing_break_K.<some_edge>  (Phase 4 细化)
+        - CISD:  lambda bars, idx: last_delivery_K.<some_edge>  (Phase 4 细化)
+
+  ★ 内部仍可调用轻量 utility:
+      pda_engine/_geometry.py::crosses_candle_open(bar, anchor_open, direction) -> bool
+    detector 把它包装成事件 + state machine + 历史查询接口
+
   ★ FVG 现有 _displacement_flag (range >= 1.5 × ATR14) 保留为 quality flag, 不切此判据
-    理由: FVG 的 displacement 是 quality 不是识别, 现有简化版无害
+    理由: FVG 的 displacement 是 quality 不是识别; 切换会破坏 Phase 2 PILOT 锁定状态
+
+  ★ Pydantic 模型:
+      class Displacement(BaseModel):
+          ts: datetime
+          direction: Direction (bullish / bearish)
+          anchor_ts: datetime  # 哪根 K 是 anchor
+          anchor_open: Decimal
+          displacement_bar_ts: datetime
+          displacement_bar_close: Decimal
+          state: DisplacementState (detected / validated / faded)
+          quality: dict (size / killzone / htf_aligned / fvg_left)
 
 # ========== 备注 ==========
 notes: |
   - **冲突 #022 final lock (Patrick 2026-04-26)**: 纯几何 close-through-anchor-open, 无 ATR 阈值
   - "body close through" 是 ICT 一再强调的核心 (m02 三形态共享此要求), 本判据是其几何精确化
-  - Anchor 在不同 context 下不同, 由调用方决定 (OB/MSS/CISD 各自 anchor 不同)
+  - Anchor 在不同 context 下不同, **anchor_resolver 由调用方传入** (Patrick 2026-04-26 复议: II 模式)
   - Judas Swing 产生的 displacement 常为 faded (反向失败), 需配合 sweep + HTF bias 筛选 — 但这是 quality 评级, 不影响 displacement 是否 emit
   - Displacement 不是 MSS 的同义词 (冲突 #006): 可独立存在于非结构位
   - **与 FVG quality flag 的差异**: FVG._displacement_flag 用 range×ATR (Phase 2 简化保留, 不影响 emit), 本 yaml 的判据用于 OB/MSS/CISD 的 *识别*, 因此判据更严更纯几何
+  - **Phase 3 工作量影响**: detector 化 +1 天 (~5 天 → ~6 天 OB 完成时长)
 
-version: "1.1"
+version: "1.2"
 version_history:
   - "1.0 (2026-04-23): 初版, ATR 倍数判据"
   - "1.1 (2026-04-26): Patrick 锁定纯几何 close-through-anchor-open, ATR 判据 deprecated, 不抽独立 detector 类"
+  - "1.2 (2026-04-26): Patrick 复议 — Phase 6 Entry Model 需要事件流接口, 改回 detector 化, anchor-parametrized (II) 接口设计"

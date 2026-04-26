@@ -437,19 +437,30 @@
 - `atr_lookback_bars` → ❌ deprecated(不再用 ATR)
 - `require_fvg_follow` → 保留为 quality flag,不影响 emit
 
-**代码实现**(关联冲突 #019 lock):
-- 不抽出独立 `DisplacementDetector` 类(原 Phase 4 任务降级)
-- 抽轻量 utility 函数 `pda_engine/_geometry.py::crosses_candle_open(displacement_bar, anchor_open, direction)`
-- OB / MSS / CISD 各自调用,按 context 选 anchor
+**代码实现**(关联冲突 #019 lock,**Patrick 2026-04-26 复议: detector 化**):
+- **抽出独立** `DisplacementDetector` 类于 `pda_engine/displacement.py`(Phase 3 实施, 不延后)
+- **接口设计 (II) anchor-parametrized**:
+  - `find_after(start_ts, anchor_resolver, direction) → Displacement | None`
+  - `scan(bars) → list[DisplacementCandidate]`(不绑 anchor 全量扫描)
+  - `find_validated(window) → list[Displacement]`(已 validated, Entry Model 用)
+- **内部仍可调用** 轻量 utility `pda_engine/_geometry.py::crosses_candle_open()`,但 detector 包装成事件 + state machine + 历史查询接口
+- OB / MSS / CISD / Phase 6 Entry Model 各自传入 anchor_resolver 调用
+- **复议理由**:
+  - Phase 6 Entry Model (Unicorn / 2022 / OTE) 需要历史 displacement 事件流
+  - Phase 5 Confluence 引擎需订阅 `DISPLACEMENT_DETECTED` 事件
+  - state machine (detected → validated / faded) 需要持久化, 不是布尔判定
+  - 多消费场景 + 单一 utility 函数下游每次重扫 bars 不可行
 
 **FVG detector 现有 `_displacement_flag`**:**保持不变**(它是 quality flag,用 range×ATR 简化版可接受;Decision #21 后 quality 不影响 emit,不修改风险最小)
 
-**Lock 状态**:**locked** (Patrick 2026-04-26)
+**Phase 3 工作量影响**:Displacement detector +1 天 (~5 天 → ~6 天 OB 完成时长)
+
+**Lock 状态**:**locked** (Patrick 2026-04-26 + 复议确认 detector 化 + (II) 接口)
 
 **相关文档**:
-- `knowledge/concepts/structure/displacement.yaml` v1.0 → v1.1 (待 commit,标 deprecated)
-- `knowledge/concepts/pda/order_block.yaml` v1.1 (待 commit)
-- `instructions/Project_Memory_and_Strategy.md` 决策 23 (待写入)
+- `knowledge/concepts/structure/displacement.yaml` v1.2 (Phase 3 detector 化)
+- `knowledge/concepts/pda/order_block.yaml` v1.1
+- `instructions/Project_Memory_and_Strategy.md` 决策 23 (含工程实施修正段)
 
 ---
 

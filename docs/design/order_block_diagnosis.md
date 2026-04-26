@@ -1,20 +1,25 @@
-# Phase 3.2 Order Block 可翻译性诊断 v2
+# Phase 3.2 Order Block 可翻译性诊断 v3
 
-**Status**: **LOCKED** — Patrick 2026-04-26 拍板,可进 design doc
-**Date**: 2026-04-25 20:50 → **2026-04-26 update**
-**Source**: `knowledge/concepts/pda/order_block.yaml` v1.1 + `cisd.yaml` + `displacement.yaml` v1.1 + `conflicts.md` #005 / #019 lock / #022 lock
+**Status**: **LOCKED** — Patrick 2026-04-26 拍板 + 复议确认 detector 化,可进 design doc
+**Date**: 2026-04-25 20:50 → **2026-04-26 v3 update**
+**Source**: `knowledge/concepts/pda/order_block.yaml` v1.1 + `cisd.yaml` + `displacement.yaml` v1.2 + `conflicts.md` #005 / #019 lock / #022 lock
 
-> v1 是诊断 + 决策清单。v2 是 Patrick 拍板后的锁定状态。
-> Phase 3 OB design doc 就以此为前置。
+> v1 是诊断 + 决策清单
+> v2 是 Patrick 第一轮拍板锁定
+> v3 是 Patrick 复议 Q2 确认 displacement detector 化 + (II) anchor-parametrized 接口
 
-## v2 更新摘要(2026-04-26 Patrick 锁定)
+## v3 更新摘要(2026-04-26 Patrick 复议)
 
-Patrick 直接定义了 OB 的"核心三部分"+ 给出 displacement 的纯几何判据,**简化了 Q1-Q6 的全部 6 个原决策**:
+**核心变化**:Q2 从"不抽 detector"改为"detector 化,(II) anchor-parametrized 接口"。
 
-| 原决策 | v2 锁定 |
+**复议理由**(Patrick 2026-04-26):"Displacement 后续 entry model 需要这个判断"。
+
+**我的反思**:之前的"判据简化 → 不需要类"是错误推理。判据简化 ≠ 概念简化。Displacement 仍然是有时序、有历史、有事件语义的概念,Phase 6 Entry Model 需要历史查询 + 事件订阅接口,这是 detector 级别的逻辑,utility 函数不够。
+
+| 原决策 | v3 锁定 |
 |---|---|
 | Q1: displacement 识别 vs 质量 | **(B) 识别条件**(displacement 是 OB 身份证) |
-| Q2: Phase 顺序 | **简化版 (γ-)**:displacement 不抽独立 detector,内联 + 共享 utility 函数 |
+| Q2: Phase 顺序 + 实现形态 | **(γ) Displacement detector 提前到 Phase 3 + (II) anchor-parametrized 接口** |
 | Q3: validation_mode 几个 | **deprecated 三选一**:Patrick 这版 close-through-cluster-open 直接覆盖 |
 | Q4: `formed` 状态 | **省略**(Q1=B 后 emit 即 active,无候选状态) |
 | Q5: `nullified` 状态 | **延后到 Phase 9**(MVP 不实现) |
@@ -22,6 +27,7 @@ Patrick 直接定义了 OB 的"核心三部分"+ 给出 displacement 的纯几�
 | 新增 A: Cluster anchor | **(a) last_K.open** — cluster 最后一根的 open |
 | 新增 B: 是否加 size 下限 | **不加**(沿用 Decision #21 铁则) |
 | 新增 C: sweep 是必需 / variant 区分 / quality | **(Y) variant 区分** — `reversal_ob` (sweep 必需) vs `continuation_ob` (sweep 非必需) |
+| **新增 D: Displacement detector anchor 接口** | **(II) anchor-parametrized** — `find_after(start_ts, anchor_resolver, direction)` |
 
 ---
 
@@ -263,32 +269,88 @@ bearish OB: displacement_bar.close < cluster_last_K.open
 
 ## v2 工程实施路径(简化后)
 
-### Phase 3 OB 工作量(更新)
+### Phase 3 OB 工作量(v3 复议后)
 
 | 子任务 | 工时估计 | 备注 |
 |---|---|---|
 | OB design doc(`docs/design/order_block.md`) | 0.5 天 | 走 `/plan-eng-review` |
+| **Displacement design doc**(`docs/design/displacement.md`) | 0.3 天 | (II) 接口 + state machine + Pydantic 模型 |
 | LuxAlgo SMC Pine +ts fork | 0.5 天 | 类似 twingall +ts,加 OB 时间戳 label |
 | `pda_engine/_geometry.py::crosses_candle_open()` 共享 utility | 0.1 天 | 1 个函数 + 1-2 测试 |
-| `pda_engine/order_block.py` 主实现 | 1.5 天 | 3 部分判据 + 4 variant + state machine |
+| **`pda_engine/displacement.py` detector** | 0.7 天 | (II) anchor-parametrized + state machine + 10-15 测试 |
+| `pda_engine/order_block.py` 主实现 | 1.5 天 | 3 部分判据 + 4 variant + state machine + 调用 displacement detector |
 | Sweep 简化版判据(扫前 N 根 swing H/L)| 0.5 天 | Phase 4 sweep detector 上线后切真版 |
 | Cluster 检测算法(连续同色 close 合并)| 0.3 天 | 1 个 helper |
-| 30+ 单测 | 1 天 | 借鉴 FVG 测试结构 |
+| 30+ OB 单测 | 1 天 | 借鉴 FVG 测试结构 |
 | Pine benchmark 跑 + diff review | 0.5 天 | 复用 FVG 工具链 |
 | L4 demo OB 接入 + schema bridge | 0.2 天 | 已有框架,加 OB 分支 |
-| **累计** | **~5 天** | 与原估计 3-5 天对齐 |
+| **累计** | **~6 天** | v2 的 5 天 + Displacement detector 1 天 |
 
 不需要单独做的:
-- ❌ ~~Displacement detector 类~~(简化为 utility 函数)
 - ❌ ~~`formed` 状态~~(Q4 简化)
 - ❌ ~~`nullified` 状态~~(Q5 延后 Phase 9)
-- ❌ ~~ATR 计算 / body 比率~~(Q3/B 简化)
+- ❌ ~~ATR 计算 / body 比率~~(Q3/B 简化,纯几何)
 
-### 阶段顺序(Phase 3 内部)
+新增独立任务(v3 复议后):
+- ✅ **Displacement detector 化**(原 Phase 4 计划提前到 Phase 3)
+- ✅ Pydantic `Displacement` 模型 + `DisplacementState` 枚举(detected / validated / faded)
+- ✅ (II) anchor-parametrized 接口
 
-1. **Day 1**:OB design doc + LuxAlgo Pine fork + `_geometry.py` utility
-2. **Day 2-3**:`order_block.py` 主实现(cluster 检测 + 三部分判据 + state machine + 4 variant)+ sweep 简化版
-3. **Day 4**:30+ 单测 + Pine benchmark 跑通 ≥70% 硬闸
-4. **Day 5**:L4 demo schema bridge + commit + memory 决策 23 留痕
+### 阶段顺序(Phase 3 内部 v3)
+
+1. **Day 1**:Displacement + OB design doc + LuxAlgo Pine fork + `_geometry.py` utility
+2. **Day 2**:`pda_engine/displacement.py` detector + 10-15 测试(先做这个,因为 OB 调它)
+3. **Day 3-4**:`order_block.py` 主实现(cluster 检测 + 三部分判据 + state machine + 4 variant + 调 displacement detector)+ sweep 简化版
+4. **Day 5**:30+ 单测 + Pine benchmark 跑通 ≥70% 硬闸
+5. **Day 6**:L4 demo schema bridge(OB + Displacement 都接入)+ commit + memory 决策 23 v2 留痕
 
 之后才进 Breaker / Propulsion / Unicorn / OTE。
+
+### Displacement detector 接口规范(v3 锁定)
+
+```python
+# pda_engine/displacement.py
+from typing import Callable
+
+class DisplacementState(StrEnum):
+    DETECTED = "detected"     # close-through-anchor 几何成立
+    VALIDATED = "validated"   # 后续 N 根 bar 同方向延续
+    FADED = "faded"           # 后续 N 根 bar 反向回落 (Judas Swing)
+
+class Displacement(BaseModel):
+    id: UUID
+    symbol: str
+    timeframe: Timeframe
+    direction: Direction      # bullish / bearish
+    anchor_ts: datetime
+    anchor_open: Decimal
+    displacement_bar_ts: datetime
+    displacement_bar_close: Decimal
+    state: DisplacementState
+    state_history: list[tuple[DisplacementState, datetime]]
+    # quality flags (不影响 emit)
+    in_killzone: bool | None = None
+    htf_aligned: bool | None = None
+    left_fvg: bool | None = None
+    bar_size_atr_multiple: Decimal | None = None  # 信息性, 不下限
+
+class DisplacementDetector:
+    def find_after(
+        self,
+        bars: list[Candle],
+        start_ts: datetime,
+        anchor_resolver: Callable[[list[Candle], int], Decimal],
+        direction: Direction,
+    ) -> Displacement | None:
+        """OB / MSS / CISD 主用接口. anchor_resolver 由调用方传入."""
+
+    def scan(self, bars: list[Candle]) -> list[Displacement]:
+        """全量扫描, anchor 用前一根 K 的 open 作默认 (Phase 5 Confluence 用)."""
+
+    def find_validated(
+        self,
+        bars: list[Candle],
+        window: timedelta,
+    ) -> list[Displacement]:
+        """Entry Model 用: 查询 window 内已 validated 的 displacement 列表."""
+```

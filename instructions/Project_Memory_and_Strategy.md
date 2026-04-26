@@ -654,6 +654,34 @@ OB 形成 = (1) [reversal_ob 必需] Liquidity sweep 前置
 - Phase 4 CISD detector: anchor = "最后一根反向 delivery K"(`anchor_context = cisd_last_delivery_K`)
 - Phase 4 sweep detector 上线后, 切回 OB `reversal_ob` 用真版而非简化版
 
+**工程实施修正(Patrick 2026-04-26 复议, 同日)**:
+
+我之前给的 "Displacement 不抽 detector,改 utility 函数" 是**错的**,Patrick 当场指出:"Displacement 后续 entry model 需要这个判断"。我反思:**判据简化 ≠ 概念简化**。Displacement 仍然是有时序、有历史、有事件语义的概念,Phase 6 Entry Model (Unicorn / 2022 / OTE) 需要历史查询 + 事件订阅接口,这是 detector 级别的逻辑,utility 函数不够。
+
+**修正后的实施路径**:
+
+- **Displacement 抽出独立 detector**(`pda_engine/displacement.py`),Phase 3 实施(不延后到 Phase 4)
+- **接口设计 (II) anchor-parametrized**:`find_after(start_ts, anchor_resolver, direction) -> Displacement | None`,anchor_resolver 由调用方传入
+- 内部仍可用 `pda_engine/_geometry.py::crosses_candle_open()` utility,但 detector 包装成事件 + state machine + 历史查询接口
+- Pydantic `Displacement` 模型 + `DisplacementState` 枚举(detected / validated / faded)
+- `find_validated(window)` 接口供 Phase 6 Entry Model 历史查询
+- Phase 5 SOP 可订阅 `DISPLACEMENT_DETECTED` 事件
+
+**复议后 Phase 3 工作量**:5 天 → **6 天**(Displacement detector +1 天)
+
+**复议后 yaml/conflicts 状态**:
+- `displacement.yaml` v1.1 → v1.2 (撤回 "不抽 detector" 段, 加 (II) 接口规范)
+- `conflicts.md` #022 lock 内容更新, 反映 detector 化决定
+- `docs/design/order_block_diagnosis.md` v2 → v3 (Q2 答案修正, 工作量重估)
+
+**永久教训**:**判定独立 detector 的标准不只是"判据复杂度"**,更要看:
+1. 下游是否需要历史查询 / 事件流(Phase 6 Entry Model 是典型)
+2. 是否有 state machine(detected/validated/faded 不是布尔判定)
+3. 是否进入事件化 SOP(Phase 5 Confluence)
+4. 接口契约对下游的价值(detector 提供 query + emit, utility 只能内联调用)
+
+下次类似情况,先问 "下游怎么消费",再决定是 utility 还是 detector。
+
 ---
 
 ### 3.2 关键技术路径(你要理解为什么这么设计)

@@ -736,7 +736,15 @@ Step 8: DoD 通过,进入下一个
   - 撮合参数(滑点、延迟等)参考 Phase 1-2 PILOT 的真实 TV UI 数据校准
   - Phase 4 切入生产路径,TV UI Adapter 降级为可选验证工具
   - 需补写 ADR-005 记录撮合算法决策
-- [ ] Order Block(`order_block.yaml` → `order_block.py`)
+- [ ] **Displacement detector**(v1.4 调整,从 Phase 4 提前) — 关联 Decision #23 + 冲突 #022 lock
+  - 新增 `pda_engine/displacement.py` + `pda_engine/_geometry.py::crosses_candle_open()`
+  - 接口设计:**(II) anchor-parametrized** — `find_after(start_ts, anchor_resolver, direction)`
+  - state machine:detected → validated / faded
+  - 提前理由:OB / Phase 6 Entry Model (Unicorn / 2022 / OTE) 都需要 displacement 事件流;不抽 detector 会导致下游每次重扫
+- [ ] Order Block(`order_block.yaml` → `order_block.py`) — 4 variant: bullish/bearish × reversal/continuation
+  - 形成 = sweep(reversal_ob 必需)+ 反向 K cluster + displacement(close 穿 cluster 最后 K open)
+  - 调用 Displacement detector 而非内联判据
+  - sweep 简化版(扫前 N 根 swing H/L);Phase 4 sweep detector 上线后切真版
 - [ ] Breaker Block(`breaker_block.yaml` → `breaker.py`)
 - [ ] Propulsion Block(`propulsion_block.yaml` → `propulsion_block.py`)
   - 注意:mean_threshold = 0.5(YAML 已锁定)
@@ -745,6 +753,8 @@ Step 8: DoD 通过,进入下一个
 - [ ] OTE Zone(`ote_zone.yaml` → `ote_zone.py`)
 
 > **v1.3 调整**:Inversion FVG(`inversion_fvg.yaml` → `ifvg.py`)**已移至 Phase 2**,和 FVG 一起聚焦完整实现(Patrick 节奏偏好:每个概念一次做完,不拆散)。见 memory 决策 15 / CHANGELOG v1.3。
+
+> **v1.4 调整**:Displacement detector 从 Phase 4 提前到 Phase 3(在 OB 之前实施)。理由:Phase 6 Entry Model 需要 displacement 事件流接口,detector 化必要性已经在 Phase 3 显现。Phase 4 任务表里的"Displacement Detector"项相应移除(已并入 Phase 3)。见 memory 决策 23 + conflicts #022 lock。
 
 **每个 PDA 必须**:
 - `/plan-eng-review` → design doc
@@ -771,7 +781,7 @@ Step 8: DoD 通过,进入下一个
 
 - [ ] MSS Detector(5 步硬序)—— 最复杂,注意状态机
 - [ ] CISD Detector(Change in State of Delivery)
-- [ ] Displacement Detector(ATR 倍数 1.5 阈值)
+- [x] ~~Displacement Detector(ATR 倍数 1.5 阈值)~~ — **v1.4 已移至 Phase 3**(纯几何 close-through-anchor 判据,与 Decision #21 + 冲突 #022 lock 关联;见 Phase 3 任务表 + Decision #23)
 - [ ] Liquidity Sweep Detector(BSL / SSL sweep)
 - [ ] Dealing Range 识别
 - [ ] Premium / Discount / Equilibrium 区分
@@ -1446,7 +1456,9 @@ ict-trader pause
 - v1.1(2026-04-24):ADR-001 升级到 v2(TV UI Paper → Internal Paper → Tradovate 三段式),新增 ADR-004(TradingView MCP 使用边界)。Part 4 Phase 1/3 任务表相应调整,Part 5 ADR-006 标记为 SUPERSEDED。
 - v1.2(2026-04-24):Part 2.3.2 Broker Abstraction code block 改为精简说明 + 指向 ADR-001 v2 / `adapters/broker/base.py` 权威源,对齐 9 方法 contract + `BrokerCapabilities` + 状态机。原 6 方法 code block(含 `connect` / `get_market_data`)移除,市场数据脱钩到 `DataSource`(ADR-002 v2)。遵循 Part 5 ADR-006 的 supersede 处理 pattern,避免 baseline 与实现双份维护。
 - v1.3(2026-04-24):Phase 2 scope 扩展到 **FVG + IFVG 完整实现**(原 v1.0-v1.2 把 IFVG 归到 Phase 3),Phase 3 任务表移除 "Inversion FVG" 项并把 DoD 从 6 个 PDA 改为 5 个。触发自 Patrick 节奏偏好 "每个概念聚焦解决,不拆散"。Phase 2 任务表同步增加:可翻译性诊断前置步骤、Pine benchmark 指标选定流程、IFVG detector 实现 + 测试 + 可视化。Sanity check 数据窗口口径从 "NQ 过去 1 个月 5m" 放宽为 "Stage C 能拉到的短窗口高分辨率 + 人眼审视,不足再回补 Stage D"。配套 memory 决策 13-15 + CHANGELOG v1.3。
-- v1.4(2026-04-25):**Phase 2 PILOT 收口** — Pine 基准 alignment 92.75% (硬闸 70% PASS),L4 demo schema bridge 7/7 valid Order,Decision #21 锁定"FVG 识别 = 纯几何 + session-break, 质量 = flag"原则,推广至 Phase 3 所有 PDA。conflicts.md #029 / #031 / #032 全部 lock。Phase 2 任务表全标 [x]。**Phase 3 启动**(Internal Paper Broker + OB + Breaker + Propulsion + Unicorn + OTE,5 个 PDA + 1 个新 broker)。配套 memory 决策 21 / 22 + CHANGELOG v1.4。Phase 2 commits:`38cfce6` (detector + 30 测试) → `de0b69c` (L4 demo + viz + Pine benchmark) → `d2e10cc` (Decision #21 闭环) → `3227ff3` (L4 v4 + schema bridge)。
+- v1.4(2026-04-25 → 2026-04-26):
+  * **2026-04-25 Phase 2 PILOT 收口** — Pine 基准 alignment 92.75% (硬闸 70% PASS),L4 demo schema bridge 7/7 valid Order,Decision #21 锁定"FVG 识别 = 纯几何 + session-break, 质量 = flag"原则,推广至 Phase 3 所有 PDA。conflicts.md #029 / #031 / #032 全部 lock。Phase 2 任务表全标 [x]。**Phase 3 启动**(Internal Paper Broker + OB + Breaker + Propulsion + Unicorn + OTE,5 个 PDA + 1 个新 broker)。配套 memory 决策 21 / 22 + CHANGELOG v1.4。Phase 2 commits:`38cfce6` (detector + 30 测试) → `de0b69c` (L4 demo + viz + Pine benchmark) → `d2e10cc` (Decision #21 闭环) → `3227ff3` (L4 v4 + schema bridge)。
+  * **2026-04-26 OB 概念 lock + Displacement detector 提前** — Patrick 直接定义 OB 三部分(sweep + 反向 K cluster + displacement-close-through-cluster-last-K-open),Decision #23 留痕。冲突 #019/#022 全部 lock。**Displacement detector 从 Phase 4 提前到 Phase 3**(Phase 6 Entry Model 需要事件流接口,Patrick 复议确认 detector 化 + (II) anchor-parametrized 接口)。Phase 3 任务表新增 Displacement detector 项,Phase 4 同名项标 ~~已移~~。OB yaml v1.0→v1.1, displacement yaml v1.0→v1.2。Phase 3 OB 工作量从 5 天调整到 ~6 天(+1 天 Displacement)。
 
 ---
 
