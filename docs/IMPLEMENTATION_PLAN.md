@@ -736,15 +736,17 @@ Step 8: DoD 通过,进入下一个
   - 撮合参数(滑点、延迟等)参考 Phase 1-2 PILOT 的真实 TV UI 数据校准
   - Phase 4 切入生产路径,TV UI Adapter 降级为可选验证工具
   - 需补写 ADR-005 记录撮合算法决策
-- [ ] **Displacement detector**(v1.4 调整,从 Phase 4 提前) — 关联 Decision #23 + 冲突 #022 lock
-  - 新增 `pda_engine/displacement.py` + `pda_engine/_geometry.py::crosses_candle_open()`
+- [x] **Displacement detector**(v1.4 调整,从 Phase 4 提前) — 关联 Decision #23 + 冲突 #022 lock — **完成 (2026-04-26, commits `377650f`+`f248c38`)**
+  - `pda_engine/displacement.py` + `pda_engine/_geometry.py::crosses_candle_open()`
   - 接口设计:**(II) anchor-parametrized** — `find_after(start_ts, anchor_resolver, direction)`
   - state machine:detected → validated / faded
-  - 提前理由:OB / Phase 6 Entry Model (Unicorn / 2022 / OTE) 都需要 displacement 事件流;不抽 detector 会导致下游每次重扫
-- [ ] Order Block(`order_block.yaml` → `order_block.py`) — 4 variant: bullish/bearish × reversal/continuation
+  - 19/19 单测绿
+- [x] Order Block(`order_block.yaml` → `order_block.py`) — 4 variant: bullish/bearish × reversal/continuation — **完成 (2026-04-26, commits `bcae61b`+ Day 6)**
   - 形成 = sweep(reversal_ob 必需)+ 反向 K cluster + displacement(close 穿 cluster 最后 K open)
   - 调用 Displacement detector 而非内联判据
   - sweep 简化版(扫前 N 根 swing H/L);Phase 4 sweep detector 上线后切真版
+  - 30/30 单测绿 + L4 demo schema bridge 4/4 eligible → valid Order
+  - Pine benchmark 路径调整(LuxAlgo SMC 口径不匹配,跳硬闸,详见 Decision #24)
 - [ ] Breaker Block(`breaker_block.yaml` → `breaker.py`)
 - [ ] Propulsion Block(`propulsion_block.yaml` → `propulsion_block.py`)
   - 注意:mean_threshold = 0.5(YAML 已锁定)

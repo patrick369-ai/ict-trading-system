@@ -2,13 +2,17 @@
 
 > **For the next agent picking up this project**: read this file first, then follow `CLAUDE.md` MANDATORY FIRST READ.
 
-## Current state (2026-04-25 19:45, post-Pine-benchmark + Decision #21)
+## Current state (2026-04-26 Day 6, Phase 3.OB 实施完成)
 
-- **Phase**: 2 PILOT — Pine 基准硬闸 ✅ PASS (92.75%, margin 22.75pp)
-- **Latest commit**: `d2e10cc` — pda: FVG detector v4 (Pine 闭环 + Decision #21)
-- **PILOT 剩余 gate**(design doc §13):
-  - L4 demo 跑通(`tools/fvg_l4_demo.py`,**进行中**)
-  - 视觉 sanity check(6 TF HTML 已生成在 `data/viz_pda/`,等 Patrick 看)
+- **Phase**: 3 — first PDA (Order Block) implemented + tested
+- **Phase 2 PILOT**: ✅ Pine alignment 92.75%, Decision #21 锁定(commit `d2e10cc`)
+- **Phase 3 progress**:
+  - ✅ Displacement detector (commits `f248c38`) — 19 tests + (II) anchor-parametrized
+  - ✅ Order Block detector (commits `bcae61b`) — 30 tests + 4 variants + state machine
+  - ✅ L4 demo schema bridge — 4/4 eligible OB → valid Order
+  - ⏳ **Patrick 视觉 sanity check 等待**(L4 输出 + 6 TF HTML)
+  - ⏳ **Phase 3 next**: Breaker → Propulsion → Unicorn → OTE
+- **Pine benchmark 路径调整**(Decision #24):LuxAlgo SMC 口径不匹配 ICT-canonical candle-OB,Phase 3 跳 Pine benchmark 70% 硬闸,改 L4 + 视觉 sanity
 - **Sync channel**: `E:\ICT Trading Workshop\` (WSL `/mnt/e/ICT Trading Workshop/`)
 
 ## Where to look for identity + context
@@ -19,7 +23,7 @@
 4. **`docs/IMPLEMENTATION_PLAN.md` v1.3** — 15-phase roadmap + ADR references
 5. **`docs/design/fvg_detector.md` v4** — current Phase 2 design artifact (with §3.7 铁则 + §15 Pine 矩阵)
 
-## Decision #21 铁则(本次会话锁定,跨 detector 适用)
+## Decision #21/#23/#24 铁则(跨 detector 适用)
 
 > **FVG / PDA 识别 = 纯几何 + session-break。形态 / displacement / killzone / HTF / 位置全部是 quality flag,不是 emit 条件。**
 > NWOG / NDOG 是独立 PDA(Phase 5),不是被 FVG detector "过滤"的 — 跨 session-break 几何空缺归属它们,**不丢失**。
@@ -53,12 +57,13 @@
 
 ## Open loop items
 
-1. **L4 demo**(进行中) — 写 + 跑 `tools/fvg_l4_demo.py`,验证 detector 输出可驱动 paper-entry 链路
-2. Patrick 视觉 sanity check 6 TF HTML(`data/viz_pda/`)— Daily / 4h / 1h / 15m / 5m / 1m 各一份,DST-aware NY ET
-3. M3 数据漂移(可选追溯) — TV 图表合约月份 vs MCP 拉取的 `MNQ1!` 是否同一月,1.25 tick 差从哪来
-4. Patrick review `docs/PATRICK_REVIEW_RESPONSE_2026-04-25.md` 8 项决策中标 ★ 的:Daily Bias 80%+ 硬闸 → Phase 7 知识 base 重建(Weekly Profile 12 分支 + Daily Candle Theory)
-5. Observer Batch 1 五条:O-1.1/O-1.5 待 Patrick 决策是否升 ADR-011/012 + baseline v1.3 → v1.4
-6. PILOT 全部 gate 通过后:§10 YAML reconcile + baseline bump(Phase 2 → Phase 3)
+1. **Patrick 视觉 sanity check** — Phase 3.OB L4 demo 输出 + 跑 OB 6 TF HTML(待 Patrick 看,软 gate)
+2. Phase 3 next:**Breaker detector**(下一 PDA)— 起点是 `knowledge/concepts/pda/breaker_block.yaml` 可翻译性诊断
+3. (备用)若视觉 sanity 不过 → 回 Phase 3.OB 修 detector(主要可能是 cluster 算法 / sweep 简化版调整)
+4. Phase 4 上线后回头切 OB sweep 真版(简化版替换)
+5. M3 数据漂移(可选追溯) — TV 图表合约月份 vs MCP 拉取的 `MNQ1!` 是否同一月,1.25 tick 差从哪来
+6. Patrick review #5 ★ Daily Bias 80%+ 硬闸 → Phase 7 知识 base 已沉淀(commit `7d5ab82`),3 项 OPEN_QUESTIONS 待答(`/mnt/e/ICT Trading Workshop/知识沉淀_OPEN_QUESTIONS.md`)
+7. Observer Batch 1 五条:O-1.1/O-1.5 待 Patrick 决策是否升 ADR-011/012
 
 ## Last known-good environment
 

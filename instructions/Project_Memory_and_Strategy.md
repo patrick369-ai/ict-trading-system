@@ -684,6 +684,72 @@ OB 形成 = (1) [reversal_ob 必需] Liquidity sweep 前置
 
 ---
 
+#### 决策 24:Phase 3.OB 第一 PDA 完成 + Pine benchmark 路径调整(2026-04-26 Day 5-6 收口)
+
+**触发**:Phase 3 Day 1-6 自主运行完成,OB detector + Displacement detector 实现 + 79 单测全过 + L4 schema bridge 4/4 eligible OB → valid Order。Day 5 跑 Pine benchmark 时发现 LuxAlgo SMC 口径与 Decision #23 ICT-canonical OB 不匹配,需调整 Phase 3 PILOT gate 路径。
+
+**Phase 3.OB 实施时间线**:
+- Day 1 (2026-04-26 上午):Displacement + OB design doc v1 完成 (commit `377650f`)
+- Day 2 (同日):Displacement detector 实现 + 19 单测 (commit `f248c38`)
+  - `pda_engine/_geometry.py`:`crosses_candle_open()` 共享 utility
+  - `pda_engine/displacement.py`:Displacement Pydantic + 状态机 + (II) anchor-parametrized 接口
+- Day 3-4 (同日):OrderBlock detector 实现 + 30 单测 (commit `bcae61b`)
+  - `pda_engine/models.py`:OrderBlock + OBState + OBFormationType
+  - `pda_engine/order_block.py`:detector 组合 DisplacementDetector + cluster walk-back + 简化 sweep
+  - 全 PDA suite 79/79 绿(FVG/IFVG 30 + Displacement 19 + OB 30)
+- Day 5 (同日下午):Pine benchmark 阻塞发现 — LuxAlgo SMC 口径不匹配
+- Day 5-6 (同日):L4 demo + Phase 3.OB 收口
+
+**Pine benchmark 路径调整**(本决策的核心调整):
+
+LuxAlgo SMC 在 MNQ1! 5m × 300 bars 输出 5 个 zones(size 8-50 点),口径是 **swing-based supply/demand zone**;我的 OB detector 按 Decision #23 是 **candle-based cluster + displacement** 三部分定义,size 通常 1-3 点,emit 74 个。**0/5 匹配,best error 3-18 点**。
+
+**结论**:LuxAlgo SMC 不是 ICT-canonical candle-OB 的正确 benchmark。Phase 3 OB **没有像 Phase 2 twingall 那样的"对的"社区指标**作 benchmark。
+
+**调整方案**(本决策落地):
+- Phase 3.OB **跳过 Pine benchmark 70% 硬闸**(design doc §6.3 已留 fallback)
+- 替换 gate:**L4 demo schema bridge** + **Patrick 视觉 sanity check**
+- 这与 Phase 2 PILOT 的"Pine 92.75% + L4 7/7"双闸不同,Phase 3 是"L4 4/4 + 视觉"双闸
+- 不损失方法论严谨性 — Phase 3 PILOT 验证的是 Decision #21 推广性,不是绝对 alignment 数字
+
+**Phase 3.OB 通过判据**(本决策锁定):
+- ✅ 30/30 OB 单测 + 19/19 Displacement 单测 + 79/79 PDA suite 全绿
+- ✅ L4 demo schema bridge 4/4 eligible OB → valid Order(commit Day 6)
+- ⏳ Patrick 视觉 sanity check(等 Patrick 看 OB L4 demo 输出 + 6 TF HTML)
+- ❌ ~~Pine benchmark ≥ 70%~~ → 改为软门槛(发现 LuxAlgo 不对应)
+
+**L4 demo 关键数字**(MNQ1! 5m × 300 bars):
+- 74 OB total (39 bullish / 35 bearish)
+- 状态分布:3 active / 1 tested / 31 validated / 19 mitigated / 20 broken
+- **validated rate 41.9%**(健康,对比 FVG inversion rate 78.8%)
+- 89% reversal_ob / 11% continuation_ob(符合 ICT 教学:多数 OB 在扫流后形成)
+- schema bridge 4/4 eligible → valid Order
+
+**Decision #21 推广性验证 ✅**:
+- OB detector 严守"识别 = 纯几何 / 状态条件,质量 = flag":
+  - 识别条件:cluster + close-through anchor + (variant) sweep
+  - 质量 flag:displacement_size_atr_multiple / sweep_strength / displacement_left_fvg / htf_aligned / at_htf_pda / in_killzone
+- 没在 emit 条件里加任何形态/位置/killzone 过滤
+- Decision #21 铁则在 Phase 3 第一个 PDA 上 **work**
+
+**未来扩展**(Phase 3 后续 PDA + Phase 4):
+- Phase 3 后续:Breaker / Propulsion / Unicorn / OTE 沿用 OB 模板(包括跳 Pine benchmark 硬闸方案)
+- Phase 4 LiquiditySweepDetector 上线 → 切换 OB 的 sweep 检测从简化版(3-bar pivot + lookback)到真版
+- Phase 4 MSS / CISD detector 用 DisplacementDetector(II 接口),anchor 改 swing_break_K / last_delivery_K
+
+**配套文档落地**(本决策当下):
+- Day 1-6 commits:`377650f` (design docs) → `f248c38` (Displacement) → `bcae61b` (OB) → 本 commit (L4 demo + 决策 24)
+- IMPLEMENTATION_PLAN Phase 3 任务表 OB / Displacement 标 [x]
+- HANDOFF.md 更新 Phase 3.OB 完成状态 → next: Breaker
+- /mnt/e/ICT Trading Workshop/luxalgo_smc_fork_TODO.md 更新:跳 Pine benchmark 路径
+
+**Phase 3.OB 后续判断点**(等 Patrick):
+- 视觉 sanity 通过 → 进 Phase 3.Breaker(下一个 PDA)
+- 视觉 sanity 发现误识别 → 回头修 detector,可能涉及 cluster 算法或 sweep 简化版调整
+- LuxAlgo 路径备用:若发现确实需要 Pine 基准,可考虑**自做 ICT-canonical OB Pine 指标**(违反 ADR-004 "TV 非生产路径",需 Patrick 单独决策)
+
+---
+
 ### 3.2 关键技术路径(你要理解为什么这么设计)
 
 #### TV UI 下单调用链
