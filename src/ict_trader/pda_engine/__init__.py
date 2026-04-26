@@ -25,7 +25,12 @@ from .models import (
     IFVGState,
     IllegalFVGTransitionError,
     IllegalIFVGTransitionError,
+    IllegalOBTransitionError,
+    OBFormationType,
+    OBState,
+    OrderBlock,
 )
+from .order_block import OrderBlockConfig, OrderBlockDetector
 
 __all__ = [
     "FVG",
@@ -46,6 +51,12 @@ __all__ = [
     "IllegalDisplacementTransitionError",
     "IllegalFVGTransitionError",
     "IllegalIFVGTransitionError",
+    "IllegalOBTransitionError",
+    "OBFormationType",
+    "OBState",
+    "OrderBlock",
+    "OrderBlockConfig",
+    "OrderBlockDetector",
     "PDADetector",
     "PDAError",
     "PDAInputError",
