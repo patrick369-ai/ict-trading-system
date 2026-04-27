@@ -1,10 +1,10 @@
 # Design: Order Block Detector (Phase 3)
 
-**Status**: Draft v1 — Day 1 Phase 3 OB 启动产物
-**Date**: 2026-04-26
+**Status**: v2 — Patrick 2026-04-27 整改(reversal/continuation 分类延后 + state machine 简化 + sweep 改 quality flag + 架构级 quality flag 填充时序)
+**Date**: 2026-04-27 (v2);2026-04-26 (v1)
 **Scope**: Phase 3 任务 #3(IMPLEMENTATION_PLAN v1.4)
-**L2 source**: `knowledge/concepts/pda/order_block.yaml` v1.1 + `knowledge/concepts/structure/cisd.yaml` + `knowledge/concepts/structure/displacement.yaml` v1.2
-**Conflict refs**: #005 (OB ↔ CISD 二元论 lock), #019 (OB validation lock), #022 (Displacement 纯几何 lock)
+**L2 source**: `knowledge/concepts/pda/order_block.yaml` v1.2 + `knowledge/concepts/structure/cisd.yaml` + `knowledge/concepts/structure/displacement.yaml` v1.2
+**Conflict refs**: #005 (OB ↔ CISD 二元论 lock), #019 (OB validation lock), **#019-r1** (reversal/continuation 分类修订 lock), #022 (Displacement 纯几何 lock)
 **Decision refs**: #21(识别/质量分离铁则), #23(OB 三部分定义 + Displacement detector 化)
 
 ---
@@ -50,23 +50,26 @@ from enum import StrEnum
 from datetime import datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, computed_field, model_validator
 
 from .displacement import Direction  # 复用
 
 
 class OBFormationType(StrEnum):
-    REVERSAL = "reversal"        # sweep 必需
-    CONTINUATION = "continuation"  # sweep 非必需(趋势内 OB)
+    UNCLASSIFIED = "unclassified"   # Phase 3 默认 — Phase 4 MSS 上线后回填
+    REVERSAL = "reversal"           # Phase 4 回填(displacement 反向 LTF 趋势)
+    CONTINUATION = "continuation"   # Phase 4 回填(displacement 同向 LTF 趋势)
 
 
 class OBState(StrEnum):
-    ACTIVE    = "active"      # 形成即 active(Q4 = formed 状态省略)
+    ACTIVE    = "active"      # 形成即 active(emit 默认)
     TESTED    = "tested"      # 价格回踩到 OB 区间
-    VALIDATED = "validated"   # 回踩后反应延续 (entry 候选)
-    MITIGATED = "mitigated"   # 回踩到反向边界, OB 完全填充
-    BROKEN    = "broken"      # 实体收盘反向穿越 OB, 失效
-    # NULLIFIED 留 Phase 9 Lec 14 RB tap-back 处理
+    VALIDATED = "validated"   # 回踩后反应延续(entry 候选,Phase 6 用)
+    BROKEN    = "broken"      # 实体收盘反向穿越 OB,失效
+
+    # Phase 3 不实现:
+    # MITIGATED — 真正的 OB 消化判定移到 Phase 5/6(用 OB.state + age 判断)
+    # NULLIFIED — Phase 9 Lec 14 RB tap-back 处理
 
 
 class OrderBlock(BaseModel):
@@ -74,7 +77,9 @@ class OrderBlock(BaseModel):
     symbol: str
     timeframe: Timeframe
     direction: Direction              # bullish / bearish
-    formation_type: OBFormationType   # reversal / continuation
+
+    # Phase 3 默认 UNCLASSIFIED;Phase 4 MSS detector 上线后按 displacement 方向 vs LTF 趋势回填
+    formation_type: OBFormationType = OBFormationType.UNCLASSIFIED
 
     # OB 几何 = cluster 边界
     cluster_first_ts: datetime        # cluster 第一根反向 K 的 ts
@@ -86,8 +91,9 @@ class OrderBlock(BaseModel):
     cluster_last_open: Decimal        # cluster 最后一根 K 的 open (= displacement anchor)
 
     # 关联事件
-    sweep_ts: datetime | None         # liquidity sweep 触发 ts (continuation_ob = None)
-    sweep_swing_price: Decimal | None # 被扫的 swing 极值
+    # 注:swept_liquidity_before=False 时 sweep_ts 与 sweep_swing_price 必须均为 None(validator 强制)
+    sweep_ts: datetime | None = None       # liquidity sweep 触发 ts (无 sweep 时 None)
+    sweep_swing_price: Decimal | None = None   # 被扫的 swing 极值
     displacement_id: UUID             # 关联 Displacement.id (Phase 3 detector 集成)
     displacement_bar_ts: datetime
     displacement_bar_close: Decimal
@@ -96,12 +102,32 @@ class OrderBlock(BaseModel):
     state_history: list[tuple[OBState, datetime]] = []
 
     # Quality flags (Decision #21, 不影响 emit)
+    # 消费方约定 (§3.8 架构级 convention):None = 未知 (尚未由对应 phase 回填),不可当 False 处理
     htf_aligned: bool | None = None        # Phase 7 Bias 填
     at_htf_pda: bool | None = None         # Phase 5 Confluence 填
     in_killzone: bool | None = None        # Phase 5 时间引擎填
     displacement_left_fvg: bool | None = None  # 同帧 FVG detector 检查
-    sweep_strength: Decimal | None = None  # sweep 距离 (信息性)
+    swept_liquidity_before: bool = False   # quality flag (Phase 3 简化检测;True 时 sweep_ts/sweep_swing_price 必有值)
     displacement_size_atr_multiple: Decimal | None = None  # 信息性
+
+    # cluster + state machine quality flags
+    cluster_truncated_at_data_start: bool = False  # cluster 反推到数据窗起点 (§3.2)
+    had_stop_hunt_through_ob: bool = False         # bar 穿底但 close 收回 (§3.5 stop hunt)
+
+    @model_validator(mode='after')
+    def _validate_sweep_consistency(self) -> 'OrderBlock':
+        """整改 4: swept_liquidity_before 与 sweep_ts/sweep_swing_price 必须语义一致."""
+        if self.swept_liquidity_before:
+            if self.sweep_ts is None or self.sweep_swing_price is None:
+                raise ValueError(
+                    "swept_liquidity_before=True requires sweep_ts and sweep_swing_price"
+                )
+        else:
+            if self.sweep_ts is not None or self.sweep_swing_price is not None:
+                raise ValueError(
+                    "swept_liquidity_before=False forbids sweep_ts/sweep_swing_price"
+                )
+        return self
 
     @computed_field
     @property
@@ -125,8 +151,10 @@ class OrderBlock(BaseModel):
 - 用 cluster 边界 `[low, high]` 而不是单根 K 边界(支持 1-N 根 cluster)
 - `cluster_last_open` 单独存(displacement anchor,Phase 6 Entry 也用)
 - `displacement_id` 关联 `Displacement` 实体,审计 / 回放友好
-- `formation_type` 是 emit 时确定的硬属性(reversal vs continuation),不可后续转换
-- 没有 `formed` state(Q4 简化:emit 即 active);没有 `nullified`(Q5 延后)
+- `formation_type` Phase 3 默认 **UNCLASSIFIED**,Phase 4 MSS detector 上线后回填
+- 不可在 Phase 3 内变更(emit 即 UNCLASSIFIED,直到 Phase 4 回填一次性切到 reversal/continuation)
+- 没有 `formed` state(Q4 简化:emit 即 active);没有 `mitigated`(整改 3 删除,移到 Phase 5/6 用 state+age 判断);没有 `nullified`(Q5 延后,Phase 9)
+- Pydantic validator 保证 `swept_liquidity_before` ↔ `sweep_ts`/`sweep_swing_price` 语义一致
 
 ---
 
@@ -139,10 +167,8 @@ class OrderBlock(BaseModel):
   1. 检查 K[i] 是否构成有效 displacement (call DisplacementDetector)
      候选 anchor = 之前的 反向 K cluster
   2. 若 displacement 触发 → 反推识别 cluster (§3.2)
-  3. 检查 sweep 前置 (§3.3)
-     - 找到 → formation_type = REVERSAL
-     - 没找到 → formation_type = CONTINUATION
-  4. emit OrderBlock (state = ACTIVE)
+  3. 检查 sweep 是否前置 (§3.3) — 仅作 quality flag swept_liquidity_before,不影响 formation_type
+  4. emit OrderBlock (state = ACTIVE,formation_type = UNCLASSIFIED)
   5. 后续 bar 推进 state machine (§3.5)
 ```
 
@@ -150,68 +176,113 @@ class OrderBlock(BaseModel):
 
 ### 3.2 Cluster 识别算法
 
-给定 displacement bar `K[i]`,反向追溯 cluster:
+给定 displacement bar `K[i]`,反向追溯 cluster。整改 2:返回 `ClusterResult` NamedTuple,显式标记 `truncated_at_data_start`。
 
 ```python
-def _find_cluster(bars, displacement_idx, direction):
-    """Walk backwards from displacement_bar to find all consecutive
-    opposing-close candles. Returns (first_idx, last_idx, cluster_K_list).
+from typing import NamedTuple
+
+
+class ClusterResult(NamedTuple):
+    first_idx: int
+    last_idx: int
+    cluster_K_list: list[tuple[int, Candle]]
+    truncated_at_data_start: bool   # 反推到 j=0 仍未自然 break (数据窗边缘)
+
+
+def _find_cluster(
+    bars: list[Candle],
+    displacement_idx: int,
+    direction: Direction,
+    cluster_max_size: int = 5,
+) -> ClusterResult | None:
+    """Walk backwards from displacement_bar to find consecutive
+    opposing-close candles.
 
     For bullish OB (direction=BULLISH, displacement = up):
         opposing close = close < open (down-close)
     For bearish OB (direction=BEARISH, displacement = down):
         opposing close = close > open (up-close)
 
-    Stop when:
+    Natural break conditions:
         (a) hit a same-direction-close candle
         (b) hit a doji (close == open) — Decision #21 严格排除
         (c) cluster_size >= cluster_max_size (default 5)
-        (d) hit start of bars
+
+    若 loop 走到 bars[0] 仍没触发任一 break 条件 → cluster 被数据窗截断,
+    返回时设 truncated_at_data_start=True (作 quality flag,仍 emit OB)。
     """
-    cluster_K_list = []
+    cluster_K_list: list[tuple[int, Candle]] = []
+    natural_break = False
+
     for j in range(displacement_idx - 1, -1, -1):
         K = bars[j]
         if direction == Direction.BULLISH:
             is_opposing = K.close < K.open
         else:
             is_opposing = K.close > K.open
-        if not is_opposing or K.close == K.open:
+
+        # Doji exclusion (Decision #21)
+        if K.close == K.open:
+            natural_break = True
             break
+        # Same-direction K break
+        if not is_opposing:
+            natural_break = True
+            break
+
         cluster_K_list.insert(0, (j, K))
+
         if len(cluster_K_list) >= cluster_max_size:
+            natural_break = True
             break
+
     if not cluster_K_list:
         return None
-    return cluster_K_list[0][0], cluster_K_list[-1][0], cluster_K_list
+
+    # If loop completed (j hit 0) without setting natural_break, cluster was truncated
+    truncated = not natural_break
+
+    return ClusterResult(
+        first_idx=cluster_K_list[0][0],
+        last_idx=cluster_K_list[-1][0],
+        cluster_K_list=cluster_K_list,
+        truncated_at_data_start=truncated,
+    )
 ```
 
-**注意**:cluster 必须**全部连续**反向 K — 中间夹一根同向 K 就 break。
+**注意**:cluster 必须**全部连续**反向 K — 中间夹一根同向 K 就 break。`truncated_at_data_start` 写入 OrderBlock 同名 quality flag(§3.6)。
 
-### 3.3 Sweep 简化版判据(Phase 3 内联,Phase 4 切真版)
+### 3.3 Sweep 检测(quality flag,不影响 formation_type)
+
+Phase 3 OB detector **不依赖 sweep 区分 reversal/continuation**(Patrick 2026-04-27 决策,见 conflicts.md #019-r1)。
+Sweep 检测仅用于填 quality flag `swept_liquidity_before: bool`。
 
 ```python
 def _has_sweep_before(
-    bars, cluster_first_idx, direction, lookback=30
+    bars: list[Candle],
+    cluster_first_idx: int,
+    direction: Direction,
+    lookback: int = 30,
 ) -> tuple[bool, datetime | None, Decimal | None]:
     """简化 sweep 检测: cluster 前 lookback 根 bar 内是否有 swing H/L 被穿过.
 
-    Bullish OB scenario (cluster = down-close, displacement up):
-        反向找扫 SSL: 是否有 swing low 被某根 K 的 low 穿过, 然后价格反向?
-    Bearish OB:
-        是否有 swing high 被某根 K 的 high 穿过, 然后反向?
-
     Phase 3 简化算法 (Phase 4 LiquiditySweepDetector 上线后切真版):
-      1. 在 cluster 前 lookback 根 bar 找 swing pivots (3-bar swing)
-      2. 检查是否任一 pivot 在 cluster 之前被 K.low (bullish) / K.high (bearish) 穿越
-      3. 穿越后是否反向 (即 cluster 形成本身就是反向证据)
+      1. 在 cluster 前 lookback 根 bar 找 3-bar swing pivots
+      2. 检查任一 pivot 是否在 cluster 之前被 K.low (bullish) / K.high (bearish) 穿越
+      3. 返回 (有无 sweep, sweep 触发 ts, 被扫的 swing 价位)
+
+    返回 (False, None, None) 表示无 sweep 前置;
+    返回 (True, sweep_ts, swing_price) 表示有 sweep,写入 OB 对应字段。
     """
-    # ... 实现细节略, ~50 行
+    # ... ~30 行实现
 ```
 
-**简化版 vs 真版差异**:
+**Phase 3 简化版 vs 真版差异**:
 - 简化版只看价格穿越 swing pivot;真版还要看流动性"质量"(等量积累、tap-and-reject pattern 等)
-- 简化版可能漏识别复杂 sweep(如 sweep-and-reverse-twice);Phase 4 真版补
-- Phase 3 PILOT 接受简化版的精度(≥ 70% Pine alignment 即可)
+- Phase 4 上线 LiquiditySweepDetector 后,本函数替换为调用真 detector
+- 简化版可能漏识别复杂 sweep(如 sweep-and-reverse-twice);Phase 3 PILOT 接受这个精度
+
+**与 v1 的语义差异**:v1 用 `_has_sweep_before` 决定 `formation_type`(REVERSAL / CONTINUATION),v2 改为只填 `swept_liquidity_before` quality flag,`formation_type` 在 Phase 3 永远是 UNCLASSIFIED,Phase 4 MSS detector 上线后按 displacement 方向 vs LTF 趋势回填(§3.7)。
 
 ### 3.4 Displacement 检测(调用 DisplacementDetector)
 
@@ -240,21 +311,36 @@ self._disp_det = DisplacementDetector(
 4. find_after 返回 Displacement(state DETECTED → 后续 bar 推进 VALIDATED/FADED)
 5. emit OrderBlock(关联 Displacement.id)
 
-### 3.5 OB 状态机
+### 3.5 OB 状态机(Phase 3 简化版)
+
+整改 3:**删除 MITIGATED 状态**(Patrick 2026-04-27 决策)。原因:`bar.low ≤ OB.low → MITIGATED` 把 stop hunt 误标——bar 穿底但 close 反弹回 OB 内是 ICT 视角的 stop hunt(应保留 TESTED),不是"OB 完全消化"。真正的 OB 消化判定移到 Phase 5/6,用 `OB.state + age` 判断("老 OB 还在 TESTED 没转 VALIDATED 也没转 BROKEN" = 已消化)。
 
 ```
-ACTIVE    ──价格触及 [low, high]──> TESTED
-ACTIVE    ──价格直接穿到反向边界──> MITIGATED  (跳过 TESTED)
-TESTED    ──价格从 OB 反应 + 同向延续──> VALIDATED  (Phase 6 Entry 候选)
-TESTED    ──价格继续穿到反向边界──> MITIGATED
-TESTED    ──实体收盘反向穿越 OB──> BROKEN
-ACTIVE    ──实体收盘反向穿越 OB──> BROKEN  (rare, 没 retest 直接破)
+ACTIVE    ──价格触及 [OB.low, OB.high]──> TESTED
+ACTIVE    ──实体收盘反向穿越 OB────────> BROKEN  (rare, 无 retest 直接破)
+TESTED    ──价格沿 OB 方向延续 ≥ continuation_pct──> VALIDATED
+TESTED    ──实体收盘反向穿越 OB────────> BROKEN
 ```
 
-**进入 TESTED**:`bar.low <= OB.high AND bar.high >= OB.low`(任意触及 cluster 范围)
-**进入 VALIDATED**:在 TESTED 后 N 根 bar 内,价格沿原 OB 方向移动 ≥ continuation_pct(类似 Displacement state machine)
-**进入 MITIGATED**:`bar 触及反向边界`(bullish: `bar.low <= OB.low`;bearish: `bar.high >= OB.high`)
-**进入 BROKEN**:`bar.close 反向穿过 OB`(bullish: `bar.close < OB.low`)
+**进入 TESTED**:`bar.low ≤ OB.high AND bar.high ≥ OB.low`(任意触及 cluster 范围内)
+
+**进入 VALIDATED**:在 TESTED 后 N 根 bar(默认 N=3)内,价格沿原 OB 方向延续 ≥ `continuation_pct`(默认 50%)。N / continuation_pct 沿用 displacement.yaml 默认。
+
+**进入 BROKEN**:
+- bullish OB:`bar.close < OB.low`
+- bearish OB:`bar.close > OB.high`
+
+**终态**:VALIDATED / BROKEN(均不再转换)
+
+**注**:Phase 3 不实现 MITIGATED 状态。
+- 触及 OB 底部不立即标 MITIGATED(避免误判 stop hunt)
+- 真正的 OB 消化判定 = `OB.state == TESTED` + age 超过 N 根 bar 仍未 VALIDATED 也未 BROKEN
+- Phase 5 Confluence 引擎 / Phase 6 Entry SOP 自己根据上述判据过滤老 OB
+- Phase 4+ 如需精确 MITIGATED 状态,补 ADR-005 单独决策
+
+**特殊场景**:
+- bar 穿到 OB.low 之下但 close 反弹回 OB 内(stop hunt)→ 保持 TESTED,quality flag `had_stop_hunt_through_ob = True`
+- 一根 bar 同时满足 TESTED + BROKEN(open 在 OB 内,close 反向穿越)→ 优先 BROKEN(close 决定)
 
 VALIDATED 是 Phase 6 Entry Model 的目标 state(说明这条 OB 是真有效 setup)。
 
@@ -266,8 +352,56 @@ VALIDATED 是 Phase 6 Entry Model 的目标 state(说明这条 OB 是真有效 s
 | `at_htf_pda` | None(Phase 5 backfill) | Phase 5 Confluence 引擎 |
 | `in_killzone` | None(Phase 5 backfill) | Phase 5 时间引擎 |
 | `displacement_left_fvg` | 检查 displacement_bar 是否触发 FVG(同帧 FVGDetector 调用) | OB detector inline |
-| `sweep_strength` | sweep 价格距离(`abs(swept_swing - cluster_first.high)`)| OB detector inline(reversal_ob)|
-| `displacement_size_atr_multiple` | `displacement_bar.range / ATR14` | OB detector inline(信息性)|
+| `swept_liquidity_before` | `_has_sweep_before` 返回 bool | OB detector inline |
+| `displacement_size_atr_multiple` | `displacement_bar.range / ATR14` | OB detector inline(信息性) |
+| `cluster_truncated_at_data_start` | `_find_cluster` 返回的 truncated_at_data_start | OB detector inline |
+| `had_stop_hunt_through_ob` | bar.low < OB.low 但 bar.close ≥ OB.low(bullish);镜像 bearish | OB detector inline,state machine 推进时填 |
+
+注:`sweep_strength`(原 v1)已删除,改为 `swept_liquidity_before` bool(整改 4)。`sweep_ts` / `sweep_swing_price` 仍保留作 Phase 5/6 confluence 计算用,与 `swept_liquidity_before` 由 Pydantic validator 强制语义一致(§2)。
+
+### 3.7 Phase 4 formation_type 回填路径
+
+Phase 3 emit OB 时 `formation_type=UNCLASSIFIED`。Phase 4 MSS detector 上线后,反向回填的逻辑:
+
+```
+对每个 OB.state in {ACTIVE, TESTED}:
+  在 OB.displacement_bar_ts 前 N 根 bar 范围内,
+  调用 MSSDetector.find_recent_structure_state(window) 判断:
+    - LTF 当时是 bullish trend, OB.direction = bullish (displacement up) → CONTINUATION
+    - LTF 当时是 bullish trend, OB.direction = bearish (displacement down) → REVERSAL
+    - LTF 当时是 bearish trend, OB.direction = bullish (displacement up) → REVERSAL
+    - LTF 当时是 bearish trend, OB.direction = bearish (displacement down) → CONTINUATION
+  否则保持 UNCLASSIFIED
+```
+
+回填触发时机:Phase 4 上线后,启动时一次性扫所有 ACTIVE/TESTED OB 完成回填,之后新 emit 的 OB 在 Phase 5 NEW_BAR_CLOSED 事件管线里同步分类。
+
+**Phase 6 Entry SOP 约束**:在 Phase 4 MSS 上线之前,Phase 6 Entry Model 不应根据 `formation_type` 区分入场策略(避免 UNCLASSIFIED 状态导致策略漂移)。Phase 4 完成后再启用差异化策略。
+
+### 3.8 Quality flag 填充时序与消费方约定(架构级 convention)
+
+OB 在 Phase 3 emit 时,以下字段为 None / UNCLASSIFIED / False(默认值):
+
+| 字段 | Phase 3 默认 | 谁负责回填 | 何时回填 |
+|---|---|---|---|
+| `formation_type` | UNCLASSIFIED | Phase 4 MSS Detector | MSS detector 启动时一次性 + NEW_BAR_CLOSED 增量 |
+| `htf_aligned` | None | Phase 7 Bias 引擎 | BIAS_UPDATED 事件 |
+| `at_htf_pda` | None | Phase 5 Confluence 引擎 | NEW_BAR_CLOSED 事件 |
+| `in_killzone` | None | Phase 5 时间引擎 | NEW_BAR_CLOSED 事件 |
+
+**回填范围**:每次回填扫描所有 `state in {ACTIVE, TESTED}` 的 OB(终态 VALIDATED/BROKEN 不回填,因为已不影响后续决策)。
+
+**消费方约定(Phase 6 Entry / Phase 10 Risk Manager 等)**:
+
+读到 quality flag 为 None / UNCLASSIFIED 时,**按"未知"处理,不能假设 False/True 或某个具体分类**:
+
+- ✅ 正确:`if ob.htf_aligned is True:`(显式判 True)
+- ❌ 错误:`if ob.htf_aligned:`(None 会被当 False)
+- ❌ 错误:`if not ob.htf_aligned:`(False 和 None 行为不同)
+
+**显式记录在 Pydantic 字段 description 中,让消费方知道 None 是有意义的**(不是 default)。
+
+**架构推广**:本约定适用于 Phase 3 起所有 PDA detector(Breaker / Propulsion / Unicorn / OTE),不只是 OB。Phase 3.Breaker 等后续 detector 沿用此 convention。
 
 ---
 
@@ -298,16 +432,19 @@ VALIDATED 是 Phase 6 Entry Model 的目标 state(说明这条 OB 是真有效 s
 18. lookback 边界:lookback=30 时第 31 根之前的 sweep 不算
 19. swing 检测 3-bar pivot 算法:high[i] > high[i-1] AND high[i] > high[i+1] = bearish swing high
 
-### State machine(8)
+### State machine(整改 3 后:8 case)
 20. ACTIVE → TESTED:bar.low touches OB.high 但没穿 OB.low → TESTED
-21. ACTIVE → MITIGATED:bar.low ≤ OB.low(bullish)→ 跳过 TESTED
+21. ACTIVE → 仍 ACTIVE 或 TESTED(bar.low ≤ OB.low + bar.close < OB.low)→ BROKEN
+    (bar 穿底但 close 反弹回 OB 内 → TESTED + had_stop_hunt_through_ob=True;见 case #28b)
 22. TESTED → VALIDATED:retest 后 3 根 bar 同向延续 ≥ 50%
 23. TESTED → BROKEN:bar.close < OB.low(bullish)→ 失效
-24. MITIGATED 终态:不再转其他 state
+~~24. MITIGATED 终态~~(整改 3 删除:Phase 3 不实现 MITIGATED 状态)
 25. BROKEN 终态
 26. VALIDATED 后价格继续走:不回 BROKEN(VALIDATED 是终态 — 信号已发出)
 27. ACTIVE 直接 BROKEN(罕见,没 retest 直接破)→ 标 quality flag `unusual_break=True`
 28. 同一根 bar 同时满足 TESTED + BROKEN(spike 行为)→ 优先 BROKEN(close 决定)
+28b. bar 穿到 OB.low 之下但 close 反弹回 OB 内(bullish stop hunt)→ TESTED + had_stop_hunt_through_ob=True
+     (镜像:bar 穿到 OB.high 之上但 close 回到 OB 内,bearish stop hunt → TESTED + had_stop_hunt_through_ob=True)
 
 ### 通用(1)
 29. ATR 不可用(前 14 根)→ `displacement_size_atr_multiple = None`,OB 仍 emit
@@ -331,12 +468,21 @@ src/ict_trader/pda_engine/
 
 ## 6. 测试矩阵
 
-### 6.1 Unit(目标 30 case,对应 §4)
+### 6.1 Unit(目标 32 case,对应 §4)
 
 每条 edge case 一个测试。测试结构借鉴 `tests/unit/pda/test_fvg.py`:
 - `_bar()` helper 构造 Candle
 - `_setup_bullish_ob_series()` / `_setup_bearish_ob_series()` 模板序列
 - 每 case 用最小输入(3-10 根 bar)
+
+**整改后增删**(v1 30 → v2 32):
+- **新增 T31**:cluster 反推到 `bars[0]` 仍未自然 break → emit OB,quality flag `cluster_truncated_at_data_start=True`(整改 2)
+- **新增 T32**:Pydantic validator 强制 sweep 字段一致性 — `swept_liquidity_before=True` 但 `sweep_ts=None` → ValidationError;`swept_liquidity_before=False` 但 `sweep_swing_price` 有值 → ValidationError(整改 4)
+- **修改 T20**:加 stop hunt 子 case
+- **新增 T20b**:bar 穿底但 close 反弹 → TESTED + `had_stop_hunt_through_ob=True`(整改 3)
+- **删除 T21**:ACTIVE → MITIGATED 测试(MITIGATED 状态已删除)
+
+净增:+1(T31)+1(T32)+1(T20b)-1(T21)= **+2,共 32 case**。具体测试编号请实施时整理保持顺序。
 
 ### 6.2 集成测试(OB ↔ Displacement)
 
@@ -369,6 +515,8 @@ src/ict_trader/pda_engine/
 
 ## 8. Out-of-bounds(Phase 3 不做)
 
+- ❌ Reversal vs Continuation `formation_type` 实际分类 — Phase 4(MSS detector 上线后回填,§3.7)
+- ❌ `mitigated` 状态(整改 3:Phase 3 删除,真正 OB 消化判定移到 Phase 5/6 用 state+age)
 - ❌ `nullified` 状态(Lec 14 RB tap-back)— Phase 9 处理
 - ❌ `formed` 候选状态(Q4 简化,emit 即 active)
 - ❌ Validated OB / Mitigation Block / Rejection Block / Reclaimed OB / Vacuum Block — tier2 / Phase 9
@@ -403,7 +551,7 @@ src/ict_trader/pda_engine/
 | D4 | TESTED → VALIDATED 阈值 | 沿用 displacement 的 `validation_lookahead=3 / continuation_pct=0.5` |
 | D5 | open_entry_offset_ticks 默认 | **3**(yaml v1.1,Phase 6 Entry SOP 用)|
 | D6 | sl_buffer_ticks 默认 | **2**(yaml v1.1,Phase 6 Entry SOP 用)|
-| D7 | reversal vs continuation 区分关键 | **sweep 是否存在**(§3.3 简化版判定)|
+| D7 | reversal vs continuation 区分关键 | **Phase 3 不分类**(全部 UNCLASSIFIED),Phase 4 MSS detector 上线后按 LTF 趋势 vs displacement 方向回填(§3.7,conflicts.md #019-r1) |
 | D8 | doji-cluster 处理 | **截断**(Decision #21 严格,不算 cluster 一部分)|
 
 D1-D3 默认值会在 Pine benchmark 验证后微调。
@@ -435,10 +583,17 @@ Order
 | Consumer | 用什么字段 | 何时 |
 |---|---|---|
 | Phase 5 HTF_PDA_DETECTION_SOP | OrderBlock 全字段 + state | 每 NEW_BAR_CLOSED |
-| Phase 5 Confluence Engine | mt / state / quality flags | 计算入场点 confluence 分 |
-| Phase 6 Unicorn Entry | OB + Breaker overlap 检测 | trigger validation |
-| Phase 6 OTE Entry | mt / displacement_size_atr_multiple | OTE zone 锚定 |
+| Phase 5 Confluence Engine | mt / state / quality flags(读时按 None=未知,§3.8) | 计算入场点 confluence 分 |
+| Phase 6 Unicorn Entry | OB + Breaker overlap 检测,formation_type 必须非 UNCLASSIFIED | trigger validation |
+| Phase 6 OTE Entry | mt / displacement_size_atr_multiple,显式判 None | OTE zone 锚定 |
 | Phase 10 Risk Manager | high / low / mt / open_entry_price / cluster_last_open | SL/TP 计算 |
+
+**Phase 6 Entry 的额外约束**(§3.7 重申):
+
+```
+Phase 4 MSS detector 上线之前,Phase 6 Entry SOP 不应根据 formation_type 区分入场策略
+(因 Phase 3 emit 全部 UNCLASSIFIED)。Phase 4 完成后再启用差异化策略。
+```
 
 ### 11.3 Phase 3 L4 闭环(Day 6)
 
@@ -508,9 +663,10 @@ D1-D8 定调后,按顺序实施:
 ## 13. Patrick 视觉 sanity check(软 gate)
 
 L4 demo 输出后,Patrick 看一份 6 TF HTML(类比 Phase 2 viz_pda)— 重点看:
-- 真 reversal_ob 是否都被识别(图上"扫流后反向"位置)
-- continuation_ob 是否被合理识别(趋势内)
+
+- 所有图上明显的 OB 形态(反向 K cluster + displacement)是否被识别
 - 有无明显误识别(显然不是 OB 的位置)
+- `formation_type` 全部为 `UNCLASSIFIED` 是预期行为(Phase 3 不分类,见 §3.7)
 
 这是 Phase 3.OB 收口的最后软 gate(类比 Phase 2 视觉 sanity check)。
 
@@ -519,3 +675,9 @@ L4 demo 输出后,Patrick 看一份 6 TF HTML(类比 Phase 2 viz_pda)— 重点�
 ## 版本历史
 
 - v1 (2026-04-26): 初版,Day 1 Phase 3 启动产物
+- v2 (2026-04-27): Patrick OB 整体 review 整改产物
+  - 整改 1(CRITICAL):reversal/continuation 分类延后 Phase 4(formation_type 默认 UNCLASSIFIED,sweep 改 quality flag)— §2/3.1/3.3/3.7/8/10/11.2/13;关联 conflicts.md #019-r1
+  - 整改 2(CRITICAL):`_find_cluster` 加 `truncated_at_data_start` 显式标记,返回 NamedTuple — §2/3.2/3.6/6.1
+  - 整改 3(WARNING):删除 MITIGATED 状态,Phase 5/6 用 state+age 判断;新增 `had_stop_hunt_through_ob` quality flag — §2/3.5/3.6/4/6.1
+  - 整改 4(WARNING):`sweep_strength` 改为 `swept_liquidity_before` bool;Pydantic validator 强制与 sweep_ts/sweep_swing_price 一致 — §2/3.6/6.1
+  - 整改 5(架构):新增 §3.8 quality flag 填充时序与消费方约定(None = 未知,显式判 True;架构推广至所有 PDA detector)
