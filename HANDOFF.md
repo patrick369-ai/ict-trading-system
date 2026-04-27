@@ -2,28 +2,30 @@
 
 > **For the next agent picking up this project**: read this file first, then follow `CLAUDE.md` MANDATORY FIRST READ.
 
-## Current state (2026-04-28 — OB v2 整改完成,等 Patrick final pass + 选定代码漂移路径)
+## Current state (2026-04-28 — OB v2 整改 + 代码追改完成,等 Patrick 视觉 sanity + Phase 3.Breaker 启动)
 
-- **Phase**: 3 — Order Block detector 实施完成,Patrick OB 整体 review 完成 → v2 整改产出(Decision #25 / conflicts #019-r1)
+- **Phase**: 3 — Order Block detector v2 spec 全栈完成(doc/yaml/conflicts/code/tests/tools);代码漂移已对齐
 - **Phase 2 PILOT**: ✅ Pine alignment 92.75%, Decision #21 锁定(commit `d2e10cc`)
 - **Phase 3 progress**:
   - ✅ Displacement detector (commit `f248c38`) — 19 tests + (II) anchor-parametrized
-  - ✅ Order Block detector (commit `bcae61b`) — 30 tests + 4 variants + state machine(基于 v1 spec)
-  - ✅ L4 demo schema bridge — 4/4 eligible OB → valid Order
-  - ✅ Patrick OB 整体 review(2026-04-27)→ v2 整改产出:doc/yaml/conflicts.md 三件套 + 修改清单(uncommitted)
-  - ⏳ **Patrick final pass v2 doc + 选定代码漂移处理路径(A/B/C)**
-  - ⏳ Patrick 视觉 sanity check(原 v1 输出仍可用,整改不动几何识别)
-  - ⏳ **Phase 3 next**: Breaker → Propulsion → Unicorn → OTE(等 OB v2 final pass)
-- **OB v2 整改要点**(Decision #25 / conflicts #019-r1):
-  - reversal/continuation 分类延后 Phase 4(formation_type=UNCLASSIFIED 默认)
-  - `_find_cluster` 加 `truncated_at_data_start`
-  - 删除 OBState.MITIGATED(stop hunt 误判)+ 新增 `had_stop_hunt_through_ob` quality flag
-  - `sweep_strength: Decimal` → `swept_liquidity_before: bool` + Pydantic validator
-  - 架构级 quality flag 填充时序 convention(§3.8,推广所有 PDA)
-  - 测试矩阵 30 → 32(+T31 +T32 +T20b -T21,T20 修)
-- **代码漂移**:v2 spec 与现 commit 已经领先,未追改 `models.py` / `order_block.py` / `test_order_block.py` / `visualize_ob.py`
+  - ✅ Order Block detector (commit `bcae61b` v1 → `3dbe692` v2) — 32 tests(v2)+ state machine v2
+  - ✅ L4 demo schema bridge — 待 T5 重出验证
+  - ✅ Patrick OB 整体 review(2026-04-27)→ v2 整改全栈产出
+  - ✅ T1-T4 代码追改 (commit `3dbe692`) — pda_engine + tests + tools/scripts 切到 v2 spec
+  - ⏳ T5 重出视觉 sanity 资产(viz_ob HTML + ob_review_*.md)— 进行中
+  - ⏳ T6 CHANGELOG + 全套回归 + 收口
+  - ⏳ Patrick 视觉 sanity check(用 T5 输出验"几何识别对错")
+  - ⏳ **Phase 3 next**: Breaker → Propulsion → Unicorn → OTE
+- **OB v2 全栈状态**(Decision #25 / conflicts #019-r1):
+  - reversal/continuation 分类延后 Phase 4 ✅(formation_type=UNCLASSIFIED 默认)
+  - `_find_cluster` 加 `truncated_at_data_start` ✅
+  - 删除 OBState.MITIGATED + 新增 `had_stop_hunt_through_ob` ✅
+  - `sweep_strength` 删 → `swept_liquidity_before: bool` + Pydantic validator ✅
+  - 架构级 quality flag 填充时序 convention(§3.8)✅
+  - 测试矩阵 30 → **32**(+T31 +T32 +T20b -T21,T20 修)— 全绿
 - **Pine benchmark 路径调整**(Decision #24):LuxAlgo SMC 口径不匹配 ICT-canonical candle-OB,Phase 3 跳 Pine benchmark 70% 硬闸,改 L4 + 视觉 sanity
 - **Sync channel**: `E:\ICT Trading Workshop\` (WSL `/mnt/e/ICT Trading Workshop/`)
+- **No git remote**:本项目无 GitHub origin;L3 灾备走 tarball (`/mnt/c/Users/Patrick/Desktop/ICT_Backup/`)
 
 ## Where to look for identity + context
 
@@ -67,17 +69,17 @@
 
 ## Open loop items
 
-1. **★ Patrick OB v2 final pass + 选定代码漂移路径**(本次 session 阻塞项)
-   - Review:`/mnt/e/ICT Trading Workshop/{order_block_design.md, order_block.yaml, conflicts.md, OB_Remediation_v2_Checklist.md}`
-   - 决定:(A) doc-only follow-up / (B) 立即代码层一并改 / (C) 先用现 v1 视觉 sanity 通过再切代码 → 我倾向 C → A
-   - 决定:commit 拆 2 份(doc + yaml/conflicts.md)还是 3 份(分 design 多次 commit)
-2. **Patrick 视觉 sanity check** — Phase 3.OB L4 demo 输出 + OB 6 TF HTML(整改不动几何识别,v1 输出仍有效)
-3. Phase 3 next:**Breaker detector**(下一 PDA)— 等 OB v2 final pass + 代码漂移处理后启动;起点是 `knowledge/concepts/pda/breaker_block.yaml` 可翻译性诊断
+1. **★ T5 / T6 收口**(进行中 — Patrick 选定 B 路径后接续):
+   - T5: 跑 `tools/visualize_ob.py` 重出 v2 spec 下的 HTML + review.md;旧 `ob_review_MNQ1_5m_20260426_200432.md` 标 `_v1_OBSOLETE`
+   - T6: `docs/CHANGELOG.md` 加 v1.4.1 段;全套回归(`pytest tests/` + mypy + ruff);最后归档
+2. **Patrick 视觉 sanity check** — 用 T5 重出的 HTML + review.md 看 OB 几何识别对错(整改不动几何识别)
+3. Phase 3 next:**Breaker detector** — 等 T6 收口 + 视觉 sanity 通过后启动;起点 `knowledge/concepts/pda/breaker_block.yaml` 可翻译性诊断
 4. (备用)若视觉 sanity 不过 → 回 Phase 3.OB 修 detector(主要可能是 cluster 算法 / sweep 简化版调整)
 5. Phase 4 上线后回头切 OB sweep 真版(简化版替换);Phase 4 MSS 上线后做 formation_type 回填(Decision #25 / #019-r1 §3.7)
-6. M3 数据漂移(可选追溯) — TV 图表合约月份 vs MCP 拉取的 `MNQ1!` 是否同一月,1.25 tick 差从哪来
-7. Patrick review #5 ★ Daily Bias 80%+ 硬闸 → Phase 7 知识 base 已沉淀(commit `7d5ab82`),3 项 OPEN_QUESTIONS 待答(`/mnt/e/ICT Trading Workshop/知识沉淀_OPEN_QUESTIONS.md`)
-8. Observer Batch 1 五条:O-1.1/O-1.5 待 Patrick 决策是否升 ADR-011/012
+6. **`tests/unit/test_sanity.py::test_knowledge_base_loaded` 期望计数 drift**:期望 34 个 yaml 实有 36(commit `7d5ab82` Daily Bias 沉淀加了 weekly_profile + daily_candle_theory + bias/README)。1 行 fix(`assert len(concepts) == 36`),低风险 — 等 Patrick 确认后顺手改
+7. M3 数据漂移(可选追溯) — TV 图表合约月份 vs MCP 拉取的 `MNQ1!` 是否同一月,1.25 tick 差从哪来
+8. Patrick review #5 ★ Daily Bias 80%+ 硬闸 → Phase 7 知识 base 已沉淀(commit `7d5ab82`),3 项 OPEN_QUESTIONS 待答(`/mnt/e/ICT Trading Workshop/知识沉淀_OPEN_QUESTIONS.md`)
+9. Observer Batch 1 五条:O-1.1/O-1.5 待 Patrick 决策是否升 ADR-011/012
 
 ## Last known-good environment
 
