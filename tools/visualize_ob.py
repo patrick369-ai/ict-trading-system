@@ -33,7 +33,6 @@ from ict_trader.data_pipeline import (
 from ict_trader.data_pipeline.models import Candle
 from ict_trader.pda_engine import (
     FVGDirection,
-    OBFormationType,
     OBState,
     OrderBlock,
     OrderBlockDetector,
@@ -91,29 +90,36 @@ def _read_parquet(root: Path, symbol: str, tf: Timeframe) -> list[Candle]:
 
 
 def _ob_color(ob: OrderBlock) -> tuple[str, str]:
-    """Return (fill_rgba, border_color) per state + direction."""
+    """Return (fill_rgba, border_color) per state + direction.
+
+    v2: MITIGATED state was removed (Decision #25 整改 3); dict no longer
+    references it. State machine now: ACTIVE / TESTED / VALIDATED / BROKEN.
+    """
     base = "34,197,94" if ob.direction == FVGDirection.BULLISH else "239,68,68"
     state_alpha = {
         OBState.ACTIVE: 0.18,
         OBState.TESTED: 0.30,
         OBState.VALIDATED: 0.45,
-        OBState.MITIGATED: 0.10,
         OBState.BROKEN: 0.05,
     }
     border_color = {
         OBState.ACTIVE: f"rgb({base})",
         OBState.TESTED: f"rgb({base})",
         OBState.VALIDATED: "rgb(59,130,246)",  # blue — entry candidate
-        OBState.MITIGATED: f"rgba({base},0.3)",
         OBState.BROKEN: f"rgba({base},0.2)",
     }
     return f"rgba({base},{state_alpha[ob.state]})", border_color[ob.state]
 
 
 def _ob_rect(fig: go.Figure, ob: OrderBlock, end_ts: datetime) -> None:
-    """Draw OB as a horizontal band from cluster_first_ts to end_ts."""
+    """Draw OB as a horizontal band from cluster_first_ts to end_ts.
+
+    v2 (#019-r1): formation_type all UNCLASSIFIED in Phase 3 (Phase 4 backfill).
+    Border style now reflects ``swept_liquidity_before`` quality flag instead:
+    solid = swept (stronger Smart Money signature) / dot = no sweep.
+    """
     fill, border = _ob_color(ob)
-    dash = "solid" if ob.formation_type == OBFormationType.REVERSAL else "dot"
+    dash = "solid" if ob.swept_liquidity_before else "dot"
     fig.add_shape(
         type="rect",
         x0=_to_ny(ob.cluster_first_ts),
@@ -144,13 +150,15 @@ def _build_chart(
 ) -> go.Figure:
     xs = [_to_ny(b.ts_utc) for b in bars]
     state_counts = {s.value: sum(1 for o in obs if o.state == s) for s in OBState}
-    type_counts = {t.value: sum(1 for o in obs if o.formation_type == t) for t in OBFormationType}
+    swept_count = sum(1 for o in obs if o.swept_liquidity_before)
 
+    # v2 (#019-r1): formation_type all UNCLASSIFIED in Phase 3 (Phase 4 MSS backfill).
+    # Title now surfaces sweep prevalence as the meaningful split.
     title = (
         f"{symbol} {tf.value} — {len(obs)} OB "
         f"({state_counts['validated']} validated, "
         f"{state_counts['active'] + state_counts['tested']} eligible) · "
-        f"{type_counts['reversal']} reversal / {type_counts['continuation']} continuation · NY ET"
+        f"{swept_count} swept-liq / {len(obs) - swept_count} no-sweep · NY ET"
     )
 
     fig = make_subplots(
@@ -216,14 +224,16 @@ def _write_review_md(
         f"{_to_ny(bars[-1].ts_utc).strftime('%Y-%m-%d %H:%M')}"
     )
     state_counts = {s.value: sum(1 for o in obs if o.state == s) for s in OBState}
-    type_counts = {t.value: sum(1 for o in obs if o.formation_type == t) for t in OBFormationType}
     direction_counts = {d.value: sum(1 for o in obs if o.direction == d) for d in FVGDirection}
+    swept_count = sum(1 for o in obs if o.swept_liquidity_before)
     eligible = state_counts["active"] + state_counts["tested"]
     validated_rate = state_counts["validated"] / max(len(obs), 1) if obs else 0.0
+    # v2 (#019-r1): formation_type all UNCLASSIFIED in Phase 3 — replace
+    # reversal/continuation split with swept-liquidity quality split.
     lines.append(
         f"\n**Counts**: total={len(obs)} · "
         f"bullish={direction_counts['bullish']} bearish={direction_counts['bearish']} · "
-        f"reversal={type_counts['reversal']} continuation={type_counts['continuation']} · "
+        f"swept-liq={swept_count} no-sweep={len(obs) - swept_count} · "
         f"validated_rate={validated_rate:.1%} · eligible={eligible}"
     )
 
@@ -234,25 +244,29 @@ def _write_review_md(
     # Dimension 1: 比例分布
     lines.append("### 1. 比例分布(直接读 counts)")
     bull_pct = direction_counts["bullish"] / max(len(obs), 1)
-    rev_pct = type_counts["reversal"] / max(len(obs), 1)
+    swept_pct = swept_count / max(len(obs), 1)
     bull_pct_ok = "✓" if 0.3 < bull_pct < 0.7 else "⚠"
-    rev_pct_ok = "✓" if rev_pct > 0.5 else "⚠ continuation 偏多?"
+    # v2: 验"swept_liq 比例"代替原 reversal 比例;ICT 教学多数 OB 应在 sweep 后形成
+    swept_pct_ok = "✓" if swept_pct > 0.4 else "⚠ swept 比例偏低?"
     lines.append(
         f"- {bull_pct_ok} bullish={bull_pct:.0%} (健康范围 30-70%)\n"
-        f"- {rev_pct_ok} reversal={rev_pct:.0%} (ICT 教学 reversal 应占多数 >50%)\n"
-        f"- ✓ validated_rate={validated_rate:.1%} (Phase 2 FVG inversion 78.8%, OB 应较低,40-50% 合理)"
+        f"- {swept_pct_ok} swept_liquidity_before={swept_pct:.0%} (ICT 教学 sweep 后 OB 应占多数 >40%)\n"
+        f"- ✓ validated_rate={validated_rate:.1%} (Phase 2 FVG inversion 78.8%, OB 应较低,40-50% 合理)\n"
+        f"- 注:formation_type 全为 UNCLASSIFIED (Phase 3 不分类,Phase 4 MSS 回填,#019-r1)"
     )
 
     # Dimension 2: VALIDATED OBs (Phase 6 entry 候选)
     lines.append("\n### 2. VALIDATED OB(Phase 6 Entry 直接候选)")
-    lines.append("\n| # | NY ET (cluster_last) | dir | type | mt | size | sweep_strength |")
+    lines.append("\n| # | NY ET (cluster_last) | dir | swept_liq | mt | size | sweep_swing_px |")
     lines.append("|---|---|---|---|---|---|---|")
     validated = [o for o in obs if o.state == OBState.VALIDATED][:15]
     for i, ob in enumerate(validated, 1):
         ts = _to_ny(ob.cluster_last_ts).strftime("%Y-%m-%d %H:%M")
+        swept_str = "Y" if ob.swept_liquidity_before else "—"
+        sweep_px = ob.sweep_swing_price if ob.sweep_swing_price is not None else "—"
         lines.append(
-            f"| {i} | {ts} | {ob.direction.value} | {ob.formation_type.value} | "
-            f"{ob.mt} | {ob.size:.2f} | {ob.sweep_strength or '—'} |"
+            f"| {i} | {ts} | {ob.direction.value} | {swept_str} | "
+            f"{ob.mt} | {ob.size:.2f} | {sweep_px} |"
         )
 
     # Dimension 3: ACTIVE/TESTED (live entry 候选)

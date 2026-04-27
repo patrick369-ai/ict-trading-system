@@ -41,7 +41,6 @@ from ict_trader.data_pipeline import (
 from ict_trader.data_pipeline.models import Candle
 from ict_trader.pda_engine import (
     FVGDirection,
-    OBFormationType,
     OBState,
     OrderBlock,
     OrderBlockDetector,
@@ -138,7 +137,9 @@ def _print_table(obs: list[OrderBlock]) -> None:
     print(header)
     print("-" * len(header))
     for ob in obs:
-        sweep_str = "Y" if ob.formation_type == OBFormationType.REVERSAL else "—"
+        # v2 (#019-r1): formation_type all UNCLASSIFIED in Phase 3.
+        # Sweep column reads ``swept_liquidity_before`` quality flag directly.
+        sweep_str = "Y" if ob.swept_liquidity_before else "—"
         print(
             f"{ob.cluster_last_ts.isoformat():<25} "
             f"{ob.direction.value:<8} {ob.formation_type.value:<13} {ob.state.value:<10} "
@@ -169,11 +170,16 @@ def _summary(bars: list[Candle], obs: list[OrderBlock]) -> dict[str, int | str]:
     state_counts: dict[str, int] = {}
     type_counts: dict[str, int] = {}
     direction_counts: dict[str, int] = {}
+    swept_count = 0
     for ob in obs:
         state_counts[ob.state.value] = state_counts.get(ob.state.value, 0) + 1
         type_counts[ob.formation_type.value] = type_counts.get(ob.formation_type.value, 0) + 1
         direction_counts[ob.direction.value] = direction_counts.get(ob.direction.value, 0) + 1
+        if ob.swept_liquidity_before:
+            swept_count += 1
     validated_rate = state_counts.get("validated", 0) / max(len(obs), 1)
+    # v2 (#025): MITIGATED state removed; type_counts will mostly show
+    # UNCLASSIFIED in Phase 3 (Phase 4 MSS detector backfills REVERSAL/CONTINUATION).
     return {
         "bars": len(bars),
         "window_start": bars[0].ts_utc.isoformat() if bars else "(empty)",
@@ -182,9 +188,10 @@ def _summary(bars: list[Candle], obs: list[OrderBlock]) -> dict[str, int | str]:
         "ob_active": state_counts.get("active", 0),
         "ob_tested": state_counts.get("tested", 0),
         "ob_validated": state_counts.get("validated", 0),
-        "ob_mitigated": state_counts.get("mitigated", 0),
         "ob_broken": state_counts.get("broken", 0),
         "validated_rate": f"{validated_rate:.1%}",
+        "swept_liquidity_before_count": swept_count,
+        "unclassified_obs": type_counts.get("unclassified", 0),
         "reversal_obs": type_counts.get("reversal", 0),
         "continuation_obs": type_counts.get("continuation", 0),
         "bullish": direction_counts.get("bullish", 0),

@@ -75,9 +75,11 @@ async def main_async(args: argparse.Namespace) -> int:
     print(
         f"  displacement_bar_ts/close : {ob.displacement_bar_ts.astimezone(NY)}  close={ob.displacement_bar_close}"
     )
+    # v2 (#025): sweep_strength removed; swept_liquidity_before bool now the source of truth.
     print(
-        f"  sweep_ts / px / strength  : {ob.sweep_ts.astimezone(NY) if ob.sweep_ts else '—'}  "
-        f"swing={ob.sweep_swing_price}  strength={ob.sweep_strength}"
+        f"  sweep:  swept_liq_before={ob.swept_liquidity_before}  "
+        f"ts={ob.sweep_ts.astimezone(NY) if ob.sweep_ts else '—'}  "
+        f"swing={ob.sweep_swing_price}"
     )
 
     # Locate indices
