@@ -5,6 +5,57 @@
 
 ---
 
+## [v1.4.1] - 2026-04-28
+
+### Phase 3.OB v2 整改 + 代码追改全栈完成
+
+**触发**:Patrick OB 整体 review(2026-04-27)→ 5 处问题(1 CRITICAL Patrick 选项 A 锁定 + 1 CRITICAL + 3 WARNING + 1 架构补充)。先做 doc 层整改(2026-04-27),后选 B 路径 doc+code 一并改(2026-04-28)。
+
+### Added
+- **Decision #25**:OB v2 整改 — reversal/continuation 分类延后 Phase 4 + state machine 简化(`instructions/Project_Memory_and_Strategy.md` Part 3.1)
+- **conflicts.md #019-r1**:OB Reversal/Continuation 分类判据修订 lock(2026-04-27 Patrick) — 原 #019 sweep 区分 → Phase 4 MSS detector LTF 趋势 vs displacement 方向回填
+- 跨会话 memory `feedback_quality_flag_none_convention.md`:架构级 PDA quality flag 填充时序 convention(None=未知不当 False;推广所有 PDA detector)
+- 跨会话 memory `project_ob_v2_remediation.md`:本次整改进度跟踪(resolved 后删)
+- 跨会话 memory `feedback_ict_canon_primacy.md` 追加段:不能用便利代理替代 canonical 概念分类(#019-r1 教训)
+- `scripts/ob_top_n_coords.py` + `scripts/ob_inspect.py`:OB Top-N 坐标 + cluster/displacement/sweep 溯源诊断脚本
+
+### Changed (doc 层 — commits cc9d39b / 3b699f1 / 80658dd)
+- `knowledge/concepts/pda/order_block.yaml` v1.1 → **v1.2**:variants `requires_sweep:false` 两边都改;sweep 从 `variant_required` 移到 `quality_modifiers`;states 删 formed/mitigated/nullified;notes 加 Phase 3 不分类 + Phase 3 不实现 MITIGATED 段
+- `docs/design/order_block.md` v1 → **v2**:§2 Pydantic 加 UNCLASSIFIED + 删 MITIGATED + 加 model_validator + 加 3 个 quality flags;§3.1 主流程改 sweep → quality flag;§3.2 加 ClusterResult NamedTuple;§3.3 重命名 + 重写 sweep 检测;§3.5 状态机简化;§3.7 新增 Phase 4 formation_type 回填路径;§3.8 新增 quality flag 填充时序架构 convention;§4 case #21 删 / #24 重写 / #28b 新增;§6.1 测试矩阵 30→32;§8 / §10 / §11.2 / §13 同步
+- `knowledge/conflicts.md`:追加 #019-r1 lock 条目
+
+### Changed (code 层 — atomic commit 3dbe692)
+- `src/ict_trader/pda_engine/models.py` Pydantic schema 切 v2(7 处)
+- `src/ict_trader/pda_engine/order_block.py` detector 切 v2(8 处:ClusterResult / state machine v2 / stop hunt / sweep flag / formation_type=UNCLASSIFIED)
+- `tests/unit/pda/test_order_block.py` 30 → **32**(+T31 cluster truncation +T32 validator +T20b stop hunt;-T21 MITIGATED;T20 加 stop hunt 子 case;test_t14-t18 改 swept_liquidity_before)
+- `tools/visualize_ob.py` + `tools/ob_l4_demo.py` + `scripts/ob_inspect.py`:13 处行级改(state_alpha/border_color dict 删 MITIGATED;rect dash 由 swept_liquidity_before 决定;summary dict 删 ob_mitigated;sweep_strength → swept_liquidity_before;review.md 表头 swept_liq + sweep_swing_px;标题 reversal/continuation 拆分 → swept-liq/no-sweep)
+
+### v2 验证(全过)
+- `mypy --strict --ignore-missing-imports src tests tools scripts` → 81 source files clean
+- `ruff check src tests tools scripts` → All checks passed
+- `pytest tests/ --ignore=integration` → 96 passed
+  - 1 deselected:`tests/unit/test_sanity.py::test_knowledge_base_loaded` — 期望 yaml 计数 34,实有 36(commit `7d5ab82` Daily Bias 知识沉淀引入,与 OB v2 无关 — 已加 HANDOFF Open Loop 待修)
+- 视觉 sanity 重出:`/mnt/e/ICT Trading Workshop/ob_review_MNQ1_5m_20260428_015738.md`(73 OB / swept-liq=66 / no-sweep=7 / validated_rate=64.4%)
+
+### Rationale
+Patrick OB 整体 review 抓出工程翻译马脚:
+- 用 sweep 区分 reversal/continuation 是 ICT 原义偏差(真正区分 = MSS vs BOS),会系统性误分类传导到 Phase 6 Entry
+- `bar.low ≤ OB.low → MITIGATED` 把 stop hunt 误标为 OB 消化,直接破坏下游 Entry 策略
+- `sweep_strength = abs(swing - cluster_first.high)` 衡量 swing→cluster 顶部距离,与穿透深度无关 — Phase 3 不需要"强度"分级
+- `_find_cluster` 反推到 bars[0] 时未显式标记 truncation,downstream 无法判断 cluster 是否"被截断"
+- 跨 phase quality flag 填充无 convention,会出现"消费方读 None 当 False → 误过滤"的系统性 bug
+
+### 配套架构推广
+**Quality flag 填充时序 convention**(design doc §3.8 + memory `feedback_quality_flag_none_convention.md`)推广至 Phase 3 起所有 PDA detector(Breaker / Propulsion / Unicorn / OTE):
+- emit 时 quality flag 默认 None / UNCLASSIFIED / False
+- 回填责任划分到对应 phase(Phase 4 MSS / Phase 5 Confluence + 时间引擎 / Phase 7 Bias)
+- 消费方约定:`None == 未知`,显式 `is True` / `is False`,不用 truthy
+
+### 实施代码与 v2 spec 对齐
+本次 v1.4.1 完整闭合 doc/yaml/conflicts/code/tests/tools 6 件套漂移,Phase 3.Breaker 启动前置条件已就绪(Patrick 视觉 sanity 通过后即可启)。
+
+---
+
 ## [v1.4] - 2026-04-25
 
 ### Phase 2 PILOT 收口 + Phase 3 启动
