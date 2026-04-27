@@ -45,18 +45,20 @@ variants:
     role: resistance
     identification: "向下 displacement 前的反向 K cluster (1-N 根 up-close)"
 
-  # ----- formation_type (形成类型变体, 冲突 #019 lock) -----
+  # ----- formation_type (形成类型变体, 冲突 #019-r1 修订) -----
+  # 注:Phase 4 MSS detector 上线后由 detector 回填分类。
+  # Phase 3 detector emit 时不区分,formation_type=UNCLASSIFIED。
   - id: REVERSAL_OB
     name_cn: 反转型 OB
     formation_type: reversal
-    requires_sweep: true
-    description: "扫流后反转;sweep + 反向 K + displacement 三部分齐全"
+    requires_sweep: false   # 修订 (#019-r1):sweep 不再是判据,变 quality flag swept_liquidity_before
+    description: "displacement 反向 LTF 趋势(MSS,Phase 4 由 MSSDetector 判定)"
 
   - id: CONTINUATION_OB
     name_cn: 延续型 OB
     formation_type: continuation
-    requires_sweep: false
-    description: "趋势内 OB, 无 sweep 前置;仅反向 K + displacement 两部分"
+    requires_sweep: false   # 修订 (#019-r1):同上
+    description: "displacement 同向 LTF 趋势(BOS,Phase 4 由 MSSDetector 判定)"
 
 # ========== 形成条件 ==========
 # 重要原则 (Patrick 2026-04-26 锁定, 关联 Decision #21 + 冲突 #019/#022 lock):
@@ -70,19 +72,20 @@ variants:
 formation_conditions:
   required:
     - "反向 K cluster (1-N 根连续同色 close, 方向与后续 displacement 反向)"
-    - "Cluster 后跟随 displacement: displacement_bar.close 穿过 cluster 最后一根 K 的 open (纯几何, 见 DISPLACEMENT v1.1 + 冲突 #022 lock)"
-    - "Cluster 内 K 线开-收形成实体 (doji 排除: |close - open| > 0)"
+    - "Cluster 后跟随 displacement: displacement_bar.close 穿过 cluster 最后一根 K 的 open (纯几何, 见 DISPLACEMENT v1.2 + 冲突 #022 lock)"
+    - "Cluster 内 K 线开-收形成实体 (doji 排除: |close - open| > 0, 因方向未定)"
   variant_required:
+    # Phase 4 MSS detector 上线后启用. Phase 3 emit 全部 UNCLASSIFIED.
     reversal_ob:
-      - "Liquidity sweep 前置 (扫前期 swing H 或 L) — 关联 LIQUIDITY_SWEEP detector"
+      - "Phase 4: displacement 方向与 LTF 趋势方向相反 (由 MSSDetector 判定)"
     continuation_ob:
-      - "无 sweep 要求, 趋势内 OB"
+      - "Phase 4: displacement 方向与 LTF 趋势方向相同 (由 MSSDetector 判定)"
   quality_modifiers:  # 不影响 emit, 只决定 confidence / 是否值得交易
-    - "Displacement 留下 FVG → quality flag `displacement_left_fvg=True` (Playbook 偏好)"
-    - "与 HTF narrative 方向一致 → `htf_aligned=True`"
-    - "位于 HTF PD Array (上一级 OB/FVG/Breaker) 附近 → `at_htf_pda=True`"
-    - "在 Killzone 或 Macro 时间窗内 → `in_killzone=True`"
-    - "Sweep 强度 (扫除前 N 根 swing 距离) → quality 评级"
+    - "Liquidity sweep 前置 → quality flag swept_liquidity_before (Phase 3 简化检测, Phase 4 切 LiquiditySweepDetector)"
+    - "Displacement 留下 FVG → quality flag displacement_left_fvg (Playbook 偏好)"
+    - "与 HTF narrative 方向一致 → htf_aligned (Phase 7 填)"
+    - "位于 HTF PD Array (上一级 OB/FVG/Breaker) 附近 → at_htf_pda (Phase 5 填)"
+    - "在 Killzone 或 Macro 时间窗内 → in_killzone (Phase 5 填)"
 
 # ========== 关键水平 ==========
 key_levels:
@@ -101,46 +104,38 @@ key_levels:
     definition: "(OB.high + OB.low) / 2 = OB 50%"
     significance: "最重要的反应位;参见 MEAN_THRESHOLD"
 
-# ========== 状态机 ==========
+# ========== 状态机 (Phase 3 简化版,#019-r1 整改 3 删除 mitigated) ==========
 states:
-  - id: formed
-    cn: 已形成
-    description: "displacement 后 OB 候选蜡烛已识别"
   - id: active
     cn: 活跃
-    description: "OB 已验证 (displacement 留下 FVG),尚未被回测"
+    description: "OB 已识别 (emit 默认), 价格尚未回踩"
   - id: tested
     cn: 被测试
-    description: "价格回踩到 OB 区间"
+    description: "价格回踩到 OB 区间内"
   - id: validated
     cn: 已验证
-    description: "价格从 OB 反应后延续原方向 (含 displacement 跟随)"
-  - id: mitigated
-    cn: 已再平衡
-    description: "价格完全填充 OB 实体"
+    description: "价格从 OB 反应并延续原方向 (Phase 6 Entry 候选)"
   - id: broken
     cn: 已破坏
-    description: "价格实体收盘反向穿越 OB,OB 失效"
-  - id: nullified
-    cn: 已作废
-    description: "Rejection Block 条件触发:价格 tap 回 RB 导致 OB 失效 (参考 mentorship-2024-lec-1-15 Lec 14)"
+    description: "价格实体收盘反向穿越 OB, OB 失效"
+  # Phase 3 删除: mitigated (Phase 5/6 用 OB.state == TESTED + age 判断 OB 是否消化)
+  # Phase 9 处理: nullified (RB tap-back, mentorship-2024-lec-1-15 Lec 14)
 
 state_transitions:
-  - from: formed
-    to: active
-    condition: "displacement 质量满足要求且留下 FVG"
   - from: active
     to: tested
-    condition: "价格回踩到 OB 高低之间"
+    condition: "价格触及 OB 区间 [low, high]"
+  - from: active
+    to: broken
+    condition: "实体收盘反向穿越 OB (rare, 无 retest 直接破)"
   - from: tested
     to: validated
-    condition: "价格从 OB 反应并延续原方向"
+    condition: "价格沿 OB 方向延续 >= continuation_pct (默认 0.5)"
   - from: tested
     to: broken
-    condition: "价格实体收盘反向穿过 OB"
-  - from: active
-    to: nullified
-    condition: "RB + CISD 组合中价格 tap 回 RB,OB 被 nullify"
+    condition: "实体收盘反向穿越 OB"
+  # Phase 3 删除 mitigated 转换 (移到 Phase 5/6 用 state+age 判断)
+  # Phase 9 处理 nullified
 
 # ========== 使用规则 ==========
 usage:
@@ -223,8 +218,20 @@ notes: |
       * OB 的 displacement = 识别条件 (没 displacement 就不是 OB, 因为机构脚印不存在)
     这是 Decision #21 的 *合理扩展*: 当某个属性是概念定义本身的一部分 (而不是质量加成) 时, 它属于识别条件.
   - "Validated OB" / "imbalance_follows" / "breakout_validated" 三种 validation_mode 因 Patrick 2026-04-26 简化判据已 deprecated, 不在 detector 实现
+  - **Phase 3 OB detector 不做 reversal/continuation 分类** (Patrick 2026-04-27 决策, 关联 conflicts.md #019-r1):
+    Phase 3 emit 时 formation_type=UNCLASSIFIED。Phase 4 MSS detector 上线后回填:
+    LTF 趋势 vs displacement 方向 → 同向=continuation / 反向=reversal。
+    在 Phase 4 上线之前, Phase 6 Entry SOP 不应根据 formation_type 区分入场策略。
+  - 历史教训 (#019-r1 lock 修正): 早期 yaml v1.1 用 "sweep 是否存在" 作为
+    reversal/continuation 分类判据, 这是 ICT 原义偏差。
+    真正分类是 displacement 是否反转 LTF 趋势 (MSS vs BOS)。Sweep 改为 quality flag。
+  - **Phase 3 不实现 MITIGATED 状态** (Patrick 2026-04-27 决策, 整改 3):
+    避免 "bar 触及 OB 底部 = MITIGATED" 的误判 (此场景常见为 stop hunt, 应保留 TESTED)。
+    真正的 OB 消化判定移到 Phase 5/6: OB.state == TESTED + age > N bars 仍未 VALIDATED/BROKEN。
+    新增 quality flag had_stop_hunt_through_ob 标记 stop hunt 穿底但 close 收回的场景。
 
-version: "1.1"
+version: "1.2"
 version_history:
   - "1.0 (2026-04-23): 初版"
   - "1.1 (2026-04-26): Patrick 锁定 OB 三部分定义, validation_mode 三选项 deprecated, formation_type variant 区分 reversal_ob/continuation_ob, 关联冲突 #019/#022 lock"
+  - "1.2 (2026-04-27): Patrick 修订 reversal/continuation 分类判据 — Phase 3 不分类, formation_type=UNCLASSIFIED, Phase 4 MSS 上线后按 LTF 趋势 vs displacement 方向回填; sweep 从 variant_required 移到 quality_modifiers; 删除 mitigated/formed 状态 (整改 3); sweep_strength → swept_liquidity_before bool (整改 4); 关联冲突 #019-r1"

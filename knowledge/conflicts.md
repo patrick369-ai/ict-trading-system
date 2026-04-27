@@ -743,3 +743,40 @@
 - `knowledge/concepts/time/nwog.yaml` + `ndog.yaml`
 - `instructions/Project_Memory_and_Strategy.md` 决策 21
 - 跨会话 memory:`feedback_fvg_identification_vs_quality.md`
+
+---
+
+## #019-r1: OB Reversal/Continuation 分类判据修订(2026-04-27 lock)
+
+**修订前 (#019)**:reversal_ob 必需 sweep 前置,continuation_ob 不必需。
+**修订后 (#019-r1)**:Phase 3 OB detector 不分类(formation_type=UNCLASSIFIED),
+Phase 4 MSS detector 上线后按 displacement 方向 vs LTF 趋势方向回填。
+
+**修订理由**:
+- ICT 原义里 reversal vs continuation 的核心区分是 displacement 是否伴随结构反转
+  (MSS vs BOS),不是 sweep 有无
+- continuation OB 经常带 minor sweep,reversal OB 也可能不带 sweep
+- 用 sweep 区分会系统性误分类,传导到 Phase 6 Entry 策略偏移
+
+**Phase 4 回填逻辑**(详见 `docs/design/order_block.md` v2 §3.7):
+- LTF 当时 bullish trend, OB.direction = bullish (displacement up) → CONTINUATION
+- LTF 当时 bullish trend, OB.direction = bearish (displacement down) → REVERSAL
+- LTF 当时 bearish trend, OB.direction = bullish (displacement up) → REVERSAL
+- LTF 当时 bearish trend, OB.direction = bearish (displacement down) → CONTINUATION
+- 否则保持 UNCLASSIFIED
+
+**Phase 6 约束**:在 Phase 4 MSS 上线之前, Phase 6 Entry Model 不应根据 formation_type 区分入场策略
+(避免 UNCLASSIFIED 状态导致策略漂移)。
+
+**裁决**:Patrick 2026-04-27
+**Lock 状态**:**locked**
+**影响范围**:
+- `knowledge/concepts/pda/order_block.yaml` v1.1 → v1.2(variant `requires_sweep` 改 false,sweep 从 `variant_required` 移到 `quality_modifiers`,新增"Phase 3 不分类"备注)
+- `docs/design/order_block.md` v1 → v2(§2 OBFormationType 加 UNCLASSIFIED,§3.1 主流程改写,§3.3 sweep 改 quality flag,§3.7 Phase 4 回填路径,§3.8 quality flag 填充时序架构 convention,§8 / §10 / §11.2 / §13 同步)
+- Phase 4 MSS detector 设计(尚未启动)— 必须实现 `find_recent_structure_state(window)` 接口供 OB 回填调用
+
+**配套整改**(同次决策):
+- 整改 2:`_find_cluster` 加 `truncated_at_data_start` 显式标记
+- 整改 3:删除 OBState.MITIGATED(误判 stop hunt;真消化判定移到 Phase 5/6 用 state+age),新增 `had_stop_hunt_through_ob` quality flag
+- 整改 4:`sweep_strength` Decimal 改为 `swept_liquidity_before` bool;Pydantic validator 强制与 sweep_ts/sweep_swing_price 一致
+- 整改 5:架构级 quality flag 填充时序 convention(`docs/design/order_block.md` §3.8)— None=未知不当 False,推广至所有 PDA detector
