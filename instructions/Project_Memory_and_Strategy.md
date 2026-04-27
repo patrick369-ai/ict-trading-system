@@ -750,6 +750,84 @@ LuxAlgo SMC 在 MNQ1! 5m × 300 bars 输出 5 个 zones(size 8-50 点),口径是
 
 ---
 
+#### 决策 25:OB v2 整改 — reversal/continuation 分类延后 + state machine 简化(2026-04-27,Patrick OB 整体 review 后下发)
+
+**触发**:Patrick 完成 OB 整体 review(对照 yaml + design doc 抓 ICT canonical 翻译马脚),在 `E:\ICT Trading Workshop\OB_Remediation_Prompt.md` 下发 5 处问题(1 CRITICAL Patrick 选项 A 锁定 + 1 CRITICAL + 3 WARNING + 1 架构补充)。
+
+**核心修订 #019 → #019-r1**:
+- 原 #019(2026-04-26 lock):reversal_ob 必需 sweep 前置,continuation_ob 不必需(用 sweep 区分)
+- 修订 #019-r1(2026-04-27 lock):Phase 3 OB detector **不分类**(formation_type=UNCLASSIFIED),Phase 4 MSS detector 上线后按 displacement 方向 vs LTF 趋势(MSS vs BOS)回填
+- 修订理由:ICT 原义 reversal vs continuation = displacement 是否伴随 MSS,不是 sweep 有无;continuation OB 经常带 minor sweep,reversal OB 也可能不带;用 sweep 区分会系统性误分类,传导到 Phase 6 Entry 策略偏移
+
+**5 处整改逐项**:
+
+1. **reversal/continuation 分类延后**(整改 1,与 #019-r1 同决策):
+   - `OBFormationType` 加 `UNCLASSIFIED` 作 Phase 3 默认
+   - design §2 / §3.1 / §3.3 / §3.7(新增 Phase 4 回填路径)/ §8 / §10 D7 / §11.2 / §13(视觉 sanity 标准更新)
+   - yaml v1.1 → v1.2:variants `requires_sweep:false` 两边都改,sweep 从 `variant_required` 移到 `quality_modifiers`,notes 加"Phase 3 不分类"段
+   - Phase 6 Entry 在 Phase 4 完成前禁用 formation_type 差异化策略
+
+2. **`_find_cluster` truncation 标记**(整改 2 CRITICAL):
+   - 返回 `ClusterResult` NamedTuple,新增 `truncated_at_data_start: bool`(loop 走到 `j=0` 仍未自然 break)
+   - emit 时写入 OrderBlock 同名 quality flag
+   - 新增 T31 单测
+
+3. **删除 MITIGATED 状态**(整改 3 WARNING):
+   - 原判据 "bar.low ≤ OB.low → MITIGATED" 把 stop hunt 误标(bar 穿底但 close 反弹回 OB 内是 ICT 视角的 stop hunt,应保留 TESTED 而非"OB 完全消化")
+   - 真正消化判定移到 Phase 5/6,用 `state==TESTED + age` 判断("老 OB 未 VALIDATED 也未 BROKEN" = 已消化)
+   - OBState 4 个状态:ACTIVE / TESTED / VALIDATED / BROKEN
+   - 新增 quality flag `had_stop_hunt_through_ob`(穿底但 close 收回的场景)
+   - 新增 T20b(stop hunt 子 case),删除 T21(原 ACTIVE→MITIGATED)
+
+4. **sweep_strength → swept_liquidity_before bool**(整改 4 WARNING):
+   - 原 `sweep_strength = abs(swept_swing - cluster_first.high)` 衡量 swing 到 cluster 顶部距离,与穿透深度无关 — Phase 3 不需要"强度"分级
+   - 改为 `swept_liquidity_before: bool` quality flag
+   - `sweep_ts` / `sweep_swing_price` 保留(Phase 5/6 confluence 用),Pydantic `model_validator` 强制三者语义一致
+   - 新增 T32 验证 validator
+
+5. **架构级 Quality flag 填充时序 convention**(整改 5 架构):
+   - design §3.8 新增章,推广至所有 PDA detector(Breaker / Propulsion / Unicorn / OTE)
+   - **消费方约定**:`None == 未知`(尚未由对应 phase 回填),不当 False;显式 `is True` / `is False` 不用 truthy
+   - 回填范围:仅 `state in {ACTIVE, TESTED}` 的 OB(终态不回填,因不影响后续决策)
+   - 回填责任表:formation_type→Phase 4 MSS / htf_aligned→Phase 7 Bias / at_htf_pda→Phase 5 Confluence / in_killzone→Phase 5 时间引擎
+
+**测试矩阵**:30 → **32**(+T31 +T32 +T20b -T21,T20 修)
+
+**配套文档落地**(本决策当下完成):
+- `docs/design/order_block.md` v1 → v2
+- `knowledge/concepts/pda/order_block.yaml` v1.1 → v1.2
+- `knowledge/conflicts.md` 追加 **#019-r1** lock 条目
+- review 通道副本:`/mnt/e/ICT Trading Workshop/{order_block_design.md, order_block.yaml, conflicts.md, OB_Remediation_v2_Checklist.md}`
+
+**⚠️ 本决策的最大遗留 — 实施代码漂移**:
+
+`OB_Remediation_Prompt.md` 假设的工作流前提是"整改完成前不开始任何代码实现",但 Phase 3.OB Day 1-6 已经全部 commit(`f248c38` Displacement / `bcae61b` OrderBlock / `50ce720` L4 demo / `bd9927b` viz)。**v2 spec 与实施代码出现漂移**:
+
+| 文件 | 漂移 |
+|---|---|
+| `pda_engine/models.py` | OBFormationType 缺 UNCLASSIFIED;OBState 含 MITIGATED;字段是 `sweep_strength: Decimal` 不是 `swept_liquidity_before: bool`;缺 truncated/stop_hunt flag;无 model_validator |
+| `pda_engine/order_block.py` | `_find_cluster` 不返 truncated;state machine 含 MITIGATED 转换;`formation_type` 由 sweep 决定 |
+| `tests/unit/pda/test_order_block.py` | 30 测试基于 v1(含 T21 MITIGATED);需 +T31 +T32 +T20b -T21 |
+| `tools/visualize_ob.py` + `data/viz_ob/...html` + `/mnt/e/...ob_review_*.md` | v1 输出 89% reversal / 11% continuation;v2 下应全 UNCLASSIFIED — 视觉 sanity 数字需重跑 |
+
+**Patrick 待决处理路径**(写在 `OB_Remediation_v2_Checklist.md`):
+- (A) doc-only:本次锁文档/yaml,代码层 follow-up 单开 Day 7+
+- (B) doc + code 一并改:本次扩展到代码层
+- (C) 先用现 v1 视觉 sanity 验"几何识别对错"(整改 1-5 都不动几何识别本身)→ 通过后再切代码到 v2
+
+倾向 **(C → A)**:Patrick 先用现 v1 输出验 OB 几何识别对错(整改 1-5 不动几何 emit 条件,只动 quality flag / state 语义 / 分类延后),通过后单开 Day 7 切代码 + 重跑测试 + 重出 L4/视觉 sanity。
+
+**永久教训**(自己用):
+
+1. **文档/Spec 与 implementation 在 active 项目中永远会漂移** — prompt 里"整改完成前不开始代码实现"的工作流假设只适用于 doc-first 启动阶段;ongoing 项目要假设任何 doc 整改一定带代码 follow-up,要在 prompt 里就把代码层路径写明
+2. **ICT canonical 概念分类不能用便利代理替代,即使看起来等价** — reversal vs continuation = MSS vs BOS,不是 sweep 有无;前者是结构语义,后者是观察现象。便利代理在表层数据上看起来 work,在边缘 case 系统性翻车
+3. **架构级 convention 要在第一个 detector 立规矩** — `None == 未知` 不当 False / 显式 `is True` 不用 truthy / 回填责任划分到 Phase。OB 是 Phase 3 第一个 PDA(Phase 2 FVG 是 PILOT),适合立 convention 推广至 Breaker/Propulsion/Unicorn/OTE
+4. **状态机的"完全填充" / "再平衡"概念要小心 stop hunt 误判** — wick 触反向边 ≠ 实体收盘穿越 ≠ "OB 已消化";简化的 `bar.low ≤ OB.low → MITIGATED` 把 stop hunt 当消化,直接破坏下游 Entry 策略
+
+**Phase 3 后续启动前置条件**:Patrick 选定路径 A/B/C + final review v2 doc/yaml/conflicts.md/checklist。Phase 3.Breaker 开工等这两条都过。
+
+---
+
 ### 3.2 关键技术路径(你要理解为什么这么设计)
 
 #### TV UI 下单调用链

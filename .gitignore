@@ -40,4 +40,5 @@ data/logs/*
 
 # generated viz / reports (do not commit)
 data/viz/
+data/viz_ob/
 data/reports/
