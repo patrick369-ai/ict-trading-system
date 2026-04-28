@@ -149,3 +149,26 @@ notes: |
   - Session 级别的 EQL 常在 London Open KZ 被 sweep (Daily Profile #1 前置条件之一)
 
 version: "1.0"
+
+# ========== Sprint 2.4 (2026-04-29) implementation 锁定 ==========
+implementation_strategy_v2:
+  policy: composition  # 自构 — 在 LiquidityPool 实体集合上做聚类
+  status: implemented_sprint_2_4
+  python_file: src/ict_trader/pda_engine/equal_levels.py
+  python_test: tests/unit/pda/test_equal_levels.py
+  schema_retained: true  # 单一 EqualLevels Pydantic + levels_type enum (EQH/EQL) + cluster validator
+  ict_canon_primacy: true
+  patrick_atom_minimalism_lock:
+    composition_over_pools: true  # detector 输入是 LiquidityPool 实体集合,不重新扫 swings
+    states_simplified: ["active", "swept"]  # yaml forming/active/swept/invalidated → 2 状态
+    smooth_inline_quality_flag: true  # is_smooth: bool | None 在 emit 时填充(detector inline)
+    explicit_separation_from_bsl_ssl: true  # Patrick BSL/SSL #038 lock 显式要求 EQH/EQL 不嵌入 BSL 几何
+  algorithm_summary: |
+    1. 按 pool_type 分(BSL→EQH 候选,SSL→EQL 候选)
+    2. 价格升序排,greedy cluster:price - first.price <= price_tolerance
+    3. cluster size >= 2 + 所有 pairwise swing_idx gap >= min_gap_bars → emit
+    4. spread <= smooth_tolerance → is_smooth=True(否则 False)
+    5. 后续 bar 扫 SWEPT:bar.high > price_max(EQH)/ bar.low < price_min(EQL)
+  divergence_from_canon: |
+    yaml §states 4 状态 → 实施 2 状态(atom_minimalism)。smooth vs jagged 的
+    DOL 推断(yaml §smooth_vs_jagged.application)推后到 Phase 7 Bias Engine。

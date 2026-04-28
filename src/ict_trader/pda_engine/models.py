@@ -824,3 +824,701 @@ class LiquidityPool(BaseModel):
             data["swept_ts"] = swept_ts if swept_ts is not None else ts
             data["swept_by_bar_close"] = swept_by_bar_close
         return LiquidityPool(**data)
+
+
+# ---------------------------------------------------------------------------
+# Balanced Price Range (Sprint 2.1 — bullish FVG ∩ bearish FVG overlap)
+# Per knowledge/concepts/gap/bpr.yaml + atom_minimalism rule:
+#     1:1 (bullish_fvg, bearish_fvg) pair → 1 BPR (no aggregation across pairs)
+#     2-state machine ACTIVE → TESTED (yaml's validated/broken deferred)
+#     direction-agnostic (BPR is a reaction zone, not a directional setup)
+# ---------------------------------------------------------------------------
+
+
+class BPRState(StrEnum):
+    """BPR lifecycle (per atom_minimalism: minimal subset, quality flags for richer info).
+
+    ACTIVE  — overlap zone identified; no bar has tested the region.
+    TESTED  — a bar's price range overlapped [bottom, top] (terminal); the
+              ``test_body_inside`` quality flag distinguishes clean reaction
+              (body stayed in zone) vs piercing (body crossed through).
+
+    Note vs bpr.yaml §states (active / tested / validated / broken): the
+    validated/broken subdivisions deferred — Phase 5+ Confluence Engine reads
+    ``test_body_inside`` flag to discriminate continuation vs failure context.
+    """
+
+    ACTIVE = "active"
+    TESTED = "tested"
+
+
+_BPR_TRANSITIONS: dict[BPRState, frozenset[BPRState]] = {
+    BPRState.ACTIVE: frozenset({BPRState.TESTED}),
+    BPRState.TESTED: frozenset(),
+}
+
+
+class IllegalBPRTransitionError(ValueError):
+    """Tried to advance a BPR past terminal TESTED or skip."""
+
+
+class BPR(BaseModel):
+    """Balanced Price Range — bullish FVG ∩ bearish FVG geometric overlap.
+
+    Per knowledge/concepts/gap/bpr.yaml definition (region variant):
+        BPR_top    = min(bull_fvg.top, bear_fvg.top)
+        BPR_bottom = max(bull_fvg.bottom, bear_fvg.bottom)
+        Valid when top > bottom (positive overlap)
+
+    Atom minimalism (Patrick lock):
+        - 1:1 (bullish FVG, bearish FVG) pair → 1 BPR entity (NO cluster)
+        - direction-agnostic (zone, not directional setup)
+        - 2-state machine ACTIVE → TESTED only
+
+    BPR_4_CANDLE micro variant deferred (yaml §variants) — current detector
+    only emits region-overlap BPR.
+
+    Quality flags:
+        - test_body_inside: bool | None
+            On TESTED: True if test bar's body close is inside [bottom, top]
+            (clean reaction) / False if body crossed through (potential
+            break). None until TESTED.
+        - htf_aligned: Phase 7 Bias backfill
+        - in_killzone: Phase 5 time engine backfill
+        - at_htf_pda:  Phase 5 Confluence backfill
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    symbol: str
+    timeframe: Timeframe
+
+    # Parent FVG references.
+    parent_bullish_fvg_id: UUID
+    parent_bearish_fvg_id: UUID
+
+    # Geometric bounds — always top > bottom.
+    top: Decimal
+    bottom: Decimal
+
+    # Formation: the later of the two parent FVG right_ts.
+    formed_ts: datetime
+
+    state: BPRState = BPRState.ACTIVE
+    state_history: list[tuple[BPRState, datetime]] = Field(default_factory=list)
+
+    # Sweep / test evidence (None until TESTED).
+    tested_ts: datetime | None = None
+    test_body_inside: bool | None = None  # True = body close inside zone (clean reaction)
+
+    # Phase backfill flags.
+    htf_aligned: bool | None = None
+    in_killzone: bool | None = None
+    at_htf_pda: bool | None = None
+
+    @model_validator(mode="after")
+    def _validate_geometry(self) -> BPR:
+        if self.top <= self.bottom:
+            raise ValueError(f"BPR top ({self.top}) must be > bottom ({self.bottom})")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_tested_consistency(self) -> BPR:
+        if self.state == BPRState.TESTED:
+            if self.tested_ts is None:
+                raise ValueError("state=TESTED requires tested_ts to be set")
+        else:
+            if self.tested_ts is not None:
+                raise ValueError("state=ACTIVE forbids tested_ts")
+            if self.test_body_inside is not None:
+                raise ValueError("state=ACTIVE forbids test_body_inside")
+        return self
+
+    @property
+    def ce(self) -> Decimal:
+        """Mean Threshold — primary reaction level."""
+        return (self.top + self.bottom) / Decimal(2)
+
+    @property
+    def size(self) -> Decimal:
+        return self.top - self.bottom
+
+    @staticmethod
+    def check_transition(old: BPRState, new: BPRState) -> None:
+        if old == new:
+            return
+        allowed = _BPR_TRANSITIONS[old]
+        if new not in allowed:
+            raise IllegalBPRTransitionError(
+                f"illegal BPR transition {old.value} -> {new.value}; "
+                f"allowed from {old.value}: {sorted(s.value for s in allowed)}"
+            )
+
+    def transition(
+        self,
+        new: BPRState,
+        ts: datetime,
+        *,
+        tested_ts: datetime | None = None,
+        test_body_inside: bool | None = None,
+    ) -> BPR:
+        self.check_transition(self.state, new)
+        if new == self.state:
+            return self
+        data = self.model_dump()
+        data["state"] = new
+        data["state_history"] = [*self.state_history, (new, ts)]
+        if new == BPRState.TESTED:
+            data["tested_ts"] = tested_ts if tested_ts is not None else ts
+            data["test_body_inside"] = test_body_inside
+        return BPR(**data)
+
+
+# ---------------------------------------------------------------------------
+# Opening Gap (Sprint 2.2 — NWOG / NDOG via session-break gap detection)
+# Per knowledge/concepts/gap/{nwog,ndog}.yaml + atom_minimalism rule.
+# ---------------------------------------------------------------------------
+
+
+class OpeningGapType(StrEnum):
+    """Session-break opening gap classification.
+
+    NWOG = New Week Opening Gap (Fri ~16:59 ET close → Sun 18:00 ET open;
+           gap ≥ 24h between consecutive bars)
+    NDOG = New Day Opening Gap (17:00 ET close → 18:00 ET open; gap < 24h
+           but exceeds intra-session bar interval, typically ~1h)
+    """
+
+    NWOG = "nwog"
+    NDOG = "ndog"
+
+
+class OpeningGapState(StrEnum):
+    """Gap lifecycle (atom_minimalism: 2 states only).
+
+    ACTIVE  — gap identified; no later bar has entered [bottom, top]
+    FILLED  — a later bar's price range overlapped the gap zone (terminal)
+
+    yaml's partially_filled / expired subdivisions deferred — Phase 5+
+    Confluence reads ``filled_by_bar_close`` quality flag for richer info.
+    """
+
+    ACTIVE = "active"
+    FILLED = "filled"
+
+
+_OPENING_GAP_TRANSITIONS: dict[OpeningGapState, frozenset[OpeningGapState]] = {
+    OpeningGapState.ACTIVE: frozenset({OpeningGapState.FILLED}),
+    OpeningGapState.FILLED: frozenset(),
+}
+
+
+class IllegalOpeningGapTransitionError(ValueError):
+    """Tried to advance an OpeningGap past terminal FILLED or skip."""
+
+
+class OpeningGap(BaseModel):
+    """Session-break opening gap (NWOG / NDOG).
+
+    Geometry (per nwog.yaml / ndog.yaml §key_levels):
+        gap_top    = max(prev_close, next_open)
+        gap_bottom = min(prev_close, next_open)
+        ce         = (gap_top + gap_bottom) / 2
+
+    Direction:
+        BULLISH (gap up):   next_open > prev_close
+        BEARISH (gap down): next_open < prev_close
+        Equal close/open does not emit (zero gap → not a PDA).
+
+    Atom minimalism (Patrick lock):
+        - 1:1 (prev_close, next_open) pair → 1 OpeningGap
+        - 2-state machine ACTIVE → FILLED only
+        - retention lifecycle (NWOG ~5w, NDOG ~5d) deferred to Phase 5+
+
+    Quality flags:
+        - filled_by_bar_close: bool | None
+            On FILLED: True if test bar's close inside [bottom, top].
+        - htf_aligned / in_killzone / at_htf_pda: Phase 5/7 backfill.
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    symbol: str
+    timeframe: Timeframe
+    gap_type: OpeningGapType
+    direction: FVGDirection  # BULLISH = gap up, BEARISH = gap down
+
+    # Geometry: anchors at the two session-boundary bars.
+    prev_close_ts: datetime
+    prev_close_price: Decimal
+    next_open_ts: datetime
+    next_open_price: Decimal
+
+    top: Decimal  # = max(prev_close_price, next_open_price)
+    bottom: Decimal  # = min(prev_close_price, next_open_price)
+
+    state: OpeningGapState = OpeningGapState.ACTIVE
+    state_history: list[tuple[OpeningGapState, datetime]] = Field(default_factory=list)
+
+    # Fill evidence (None until FILLED).
+    filled_ts: datetime | None = None
+    filled_by_bar_close: bool | None = None
+
+    # Phase backfill flags.
+    htf_aligned: bool | None = None
+    in_killzone: bool | None = None
+    at_htf_pda: bool | None = None
+
+    @model_validator(mode="after")
+    def _validate_geometry_and_direction(self) -> OpeningGap:
+        if self.top <= self.bottom:
+            raise ValueError(f"OpeningGap top ({self.top}) must be > bottom ({self.bottom})")
+        # Direction must agree with gap sign.
+        gap_up = self.next_open_price > self.prev_close_price
+        expected = FVGDirection.BULLISH if gap_up else FVGDirection.BEARISH
+        if self.direction != expected:
+            raise ValueError(
+                f"direction={self.direction.value} inconsistent with prev_close="
+                f"{self.prev_close_price} vs next_open={self.next_open_price};"
+                f" expected {expected.value}"
+            )
+        # top/bottom must equal max/min of the two anchor prices.
+        expected_top = max(self.prev_close_price, self.next_open_price)
+        expected_bottom = min(self.prev_close_price, self.next_open_price)
+        if self.top != expected_top or self.bottom != expected_bottom:
+            raise ValueError(
+                f"top/bottom mismatch: expected ({expected_top}, {expected_bottom}), "
+                f"got ({self.top}, {self.bottom})"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_filled_consistency(self) -> OpeningGap:
+        if self.state == OpeningGapState.FILLED:
+            if self.filled_ts is None:
+                raise ValueError("state=FILLED requires filled_ts to be set")
+        else:
+            if self.filled_ts is not None:
+                raise ValueError("state=ACTIVE forbids filled_ts")
+            if self.filled_by_bar_close is not None:
+                raise ValueError("state=ACTIVE forbids filled_by_bar_close")
+        return self
+
+    @property
+    def ce(self) -> Decimal:
+        return (self.top + self.bottom) / Decimal(2)
+
+    @property
+    def size(self) -> Decimal:
+        return self.top - self.bottom
+
+    @staticmethod
+    def check_transition(old: OpeningGapState, new: OpeningGapState) -> None:
+        if old == new:
+            return
+        allowed = _OPENING_GAP_TRANSITIONS[old]
+        if new not in allowed:
+            raise IllegalOpeningGapTransitionError(
+                f"illegal OpeningGap transition {old.value} -> {new.value}; "
+                f"allowed from {old.value}: {sorted(s.value for s in allowed)}"
+            )
+
+    def transition(
+        self,
+        new: OpeningGapState,
+        ts: datetime,
+        *,
+        filled_ts: datetime | None = None,
+        filled_by_bar_close: bool | None = None,
+    ) -> OpeningGap:
+        self.check_transition(self.state, new)
+        if new == self.state:
+            return self
+        data = self.model_dump()
+        data["state"] = new
+        data["state_history"] = [*self.state_history, (new, ts)]
+        if new == OpeningGapState.FILLED:
+            data["filled_ts"] = filled_ts if filled_ts is not None else ts
+            data["filled_by_bar_close"] = filled_by_bar_close
+        return OpeningGap(**data)
+
+
+# ---------------------------------------------------------------------------
+# OTE Zone (Sprint 2.3 — Optimal Trade Entry Fib retracement zone)
+# Per knowledge/concepts/key_level/ote_zone.yaml + atom_minimalism rule.
+# Patrick lock (ote_zone.yaml fib_layers): emit_trigger = ICT canonical
+# 0.62 / 0.705 / 0.79 (NOT LuxAlgo's 6-tier set).
+# ---------------------------------------------------------------------------
+
+
+class OTEZoneState(StrEnum):
+    """OTE lifecycle (atom_minimalism: 2 states only).
+
+    ACTIVE   — zone identified at leg-end swing; no bar has entered [bottom, top]
+    ENTERED  — bar's price range overlapped the zone (terminal); the
+               ``entered_at_sweet_spot`` quality flag indicates whether the
+               entry bar's range also covered the 0.705 sweet spot.
+
+    yaml's setup_pending / retracing / entry_window / validated / invalidated
+    deferred — Phase 5+ Confluence Engine reads:
+      - ``entered_at_sweet_spot`` (precise entry quality)
+      - state machine timing (entered fast vs slow)
+      - downstream displacement events (validation context)
+    """
+
+    ACTIVE = "active"
+    ENTERED = "entered"
+
+
+_OTE_ZONE_TRANSITIONS: dict[OTEZoneState, frozenset[OTEZoneState]] = {
+    OTEZoneState.ACTIVE: frozenset({OTEZoneState.ENTERED}),
+    OTEZoneState.ENTERED: frozenset(),
+}
+
+
+class IllegalOTEZoneTransitionError(ValueError):
+    """Tried to advance OTEZone past terminal ENTERED or skip."""
+
+
+class OTEZone(BaseModel):
+    """Optimal Trade Entry Fib retracement zone — 62%-79% retracement of a leg.
+
+    Per ote_zone.yaml + Patrick fib_layers lock (2026-04-29):
+        emit_trigger: ICT canonical 0.62 / 0.705 / 0.79 (NOT LuxAlgo's 6-tier)
+        visualization (Phase 5+ chart layer): 0.5 / 0.618 / 0.786 (LuxAlgo)
+        quality_flag (Phase 5+): above 0.5 (Premium/Discount equilibrium)
+
+    Geometry — bullish OTE (after swing low → swing high leg):
+        leg_size  = leg_end_price - leg_start_price
+        top       = leg_end_price - 0.62 * leg_size  (less retraced, closer to high)
+        bottom    = leg_end_price - 0.79 * leg_size  (deeper retracement)
+        sweet_spot = leg_end_price - 0.705 * leg_size
+
+    Geometry — bearish OTE (after swing high → swing low leg, mirror):
+        leg_size  = leg_start_price - leg_end_price
+        top       = leg_end_price + 0.79 * leg_size
+        bottom    = leg_end_price + 0.62 * leg_size
+        sweet_spot = leg_end_price + 0.705 * leg_size
+
+    Direction:
+        BULLISH OTE → after up-leg → setup for LONG entries (price retraces down into zone)
+        BEARISH OTE → after down-leg → setup for SHORT entries (price retraces up into zone)
+
+    Atom minimalism (Patrick lock):
+        - 1:1 (leg_start_swing, leg_end_swing) pair → 1 OTEZone
+        - 2-state machine ACTIVE → ENTERED only
+        - Invalidation (price closes past leg_start = swing extreme) handled in
+          detector loop (no separate INVALIDATED state — if invalidated before
+          ENTERED, state stays ACTIVE forever; consumers read leg_start_price
+          to verify zone is still in scope).
+
+    Quality flags:
+        entered_at_sweet_spot: bool | None
+            On ENTERED: True if entry bar's range covered ``sweet_spot_price``;
+            useful for high-precision entries (cpm_01 70.5% authoritative point).
+        htf_aligned / in_killzone / at_htf_pda: Phase 5/7 backfill.
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    symbol: str
+    timeframe: Timeframe
+    direction: FVGDirection  # BULLISH = up-leg → long-setup; BEARISH = down-leg → short-setup
+
+    # Source leg (swing pair).
+    leg_start_swing_idx: int  # bar index of the leg's anchor swing
+    leg_start_ts: datetime
+    leg_start_price: Decimal  # swing low (bullish OTE) or swing high (bearish OTE)
+    leg_end_swing_idx: int
+    leg_end_ts: datetime
+    leg_end_price: Decimal  # swing high (bullish OTE) or swing low (bearish OTE)
+
+    # OTE Fib bounds (62%-79% retracement of leg).
+    top: Decimal
+    bottom: Decimal
+    sweet_spot_price: Decimal  # 0.705 retracement (cpm_01 authoritative entry)
+
+    state: OTEZoneState = OTEZoneState.ACTIVE
+    state_history: list[tuple[OTEZoneState, datetime]] = Field(default_factory=list)
+
+    # Entry evidence (None until ENTERED).
+    entered_ts: datetime | None = None
+    entered_at_sweet_spot: bool | None = None
+
+    # Phase backfill flags.
+    htf_aligned: bool | None = None
+    in_killzone: bool | None = None
+    at_htf_pda: bool | None = None
+
+    @model_validator(mode="after")
+    def _validate_geometry(self) -> OTEZone:
+        if self.top <= self.bottom:
+            raise ValueError(f"OTEZone top ({self.top}) must be > bottom ({self.bottom})")
+        if not (self.bottom <= self.sweet_spot_price <= self.top):
+            raise ValueError(
+                f"sweet_spot_price ({self.sweet_spot_price}) must be within "
+                f"[{self.bottom}, {self.top}]"
+            )
+        # Direction-leg consistency:
+        # bullish OTE: leg_start (swing low) < leg_end (swing high)
+        # bearish OTE: leg_start (swing high) > leg_end (swing low)
+        if self.direction == FVGDirection.BULLISH:
+            if self.leg_start_price >= self.leg_end_price:
+                raise ValueError(
+                    f"BULLISH OTE requires leg_start_price ({self.leg_start_price}) "
+                    f"< leg_end_price ({self.leg_end_price})"
+                )
+        else:
+            if self.leg_start_price <= self.leg_end_price:
+                raise ValueError(
+                    f"BEARISH OTE requires leg_start_price ({self.leg_start_price}) "
+                    f"> leg_end_price ({self.leg_end_price})"
+                )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_entered_consistency(self) -> OTEZone:
+        if self.state == OTEZoneState.ENTERED:
+            if self.entered_ts is None:
+                raise ValueError("state=ENTERED requires entered_ts to be set")
+        else:
+            if self.entered_ts is not None:
+                raise ValueError("state=ACTIVE forbids entered_ts")
+            if self.entered_at_sweet_spot is not None:
+                raise ValueError("state=ACTIVE forbids entered_at_sweet_spot")
+        return self
+
+    @property
+    def ce(self) -> Decimal:
+        """Mean Threshold = (top + bottom) / 2 — approx 70.5% retracement zone center."""
+        return (self.top + self.bottom) / Decimal(2)
+
+    @property
+    def size(self) -> Decimal:
+        return self.top - self.bottom
+
+    @staticmethod
+    def check_transition(old: OTEZoneState, new: OTEZoneState) -> None:
+        if old == new:
+            return
+        allowed = _OTE_ZONE_TRANSITIONS[old]
+        if new not in allowed:
+            raise IllegalOTEZoneTransitionError(
+                f"illegal OTEZone transition {old.value} -> {new.value}; "
+                f"allowed from {old.value}: {sorted(s.value for s in allowed)}"
+            )
+
+    def transition(
+        self,
+        new: OTEZoneState,
+        ts: datetime,
+        *,
+        entered_ts: datetime | None = None,
+        entered_at_sweet_spot: bool | None = None,
+    ) -> OTEZone:
+        self.check_transition(self.state, new)
+        if new == self.state:
+            return self
+        data = self.model_dump()
+        data["state"] = new
+        data["state_history"] = [*self.state_history, (new, ts)]
+        if new == OTEZoneState.ENTERED:
+            data["entered_ts"] = entered_ts if entered_ts is not None else ts
+            data["entered_at_sweet_spot"] = entered_at_sweet_spot
+        return OTEZone(**data)
+
+
+# ---------------------------------------------------------------------------
+# Equal Levels (Sprint 2.4 — EQH / EQL clustering over LiquidityPool entities)
+# Per knowledge/concepts/external_liq/equal_highs_lows.yaml + atom_minimalism rule:
+#     EQH/EQL is a SEPARATE atom from BSL/SSL — operates OVER the LiquidityPool
+#     entity set, not embedded in pool geometry. Patrick BSL/SSL lock (#038)
+#     explicitly required this separation.
+# ---------------------------------------------------------------------------
+
+
+class EqualLevelsType(StrEnum):
+    """Equal-highs vs equal-lows classification.
+
+    EQH = ≥2 BSL pools (swing highs) clustered within tick_tolerance (above market;
+          DOL for shorts; sweep target).
+    EQL = ≥2 SSL pools (swing lows) clustered within tick_tolerance (below market;
+          DOL for longs; sweep target).
+    """
+
+    EQH = "eqh"
+    EQL = "eql"
+
+
+class EqualLevelsState(StrEnum):
+    """Atom-minimalism 2-state lifecycle (yaml's forming/active/swept/invalidated → simplified).
+
+    ACTIVE  — cluster identified; no bar has crossed the cluster price band
+    SWEPT   — bar wick exceeded the band:
+                EQH: bar.high > cluster.price_max
+                EQL: bar.low  < cluster.price_min
+              (the ``forming`` and ``invalidated`` substates collapsed; this
+              detector emits only fully-formed clusters of ≥2 pools)
+    """
+
+    ACTIVE = "active"
+    SWEPT = "swept"
+
+
+_EQUAL_LEVELS_TRANSITIONS: dict[EqualLevelsState, frozenset[EqualLevelsState]] = {
+    EqualLevelsState.ACTIVE: frozenset({EqualLevelsState.SWEPT}),
+    EqualLevelsState.SWEPT: frozenset(),
+}
+
+
+class IllegalEqualLevelsTransitionError(ValueError):
+    """Tried to advance EqualLevels past terminal SWEPT or skip."""
+
+
+class EqualLevels(BaseModel):
+    """Equal Highs / Equal Lows cluster — composed over LiquidityPool entities.
+
+    Per equal_highs_lows.yaml + atom_minimalism rule (`feedback_atom_minimalism`):
+        - This atom OPERATES OVER the LiquidityPool entity set; it does NOT
+          re-detect swings (composition over upstream output)
+        - 1 cluster = ≥2 same-direction pools within tick_tolerance + respecting
+          min_gap_bars between any pair of swing indices
+        - 2-state lifecycle ACTIVE → SWEPT (yaml subdivisions deferred)
+
+    Direction convention:
+        EQH → BULLISH (above market; buy-stop cluster)
+        EQL → BEARISH (below market; sell-stop cluster)
+
+    Cluster band:
+        price_min = min(constituent.price)
+        price_max = max(constituent.price)
+        price_avg = arithmetic mean (representative DOL anchor)
+        Spread (price_max - price_min) bounded by tick_tolerance at detection.
+
+    Quality flags:
+        is_smooth: bool | None
+            yaml's "smooth vs jagged" distinction (m05a / 2024 Lec 1):
+                spread <= smooth_tolerance_ticks → smooth (DOL candidate)
+                spread > smooth_tolerance_ticks → jagged (lesser DOL)
+            Detector inline (compares spread to smooth_tolerance config).
+        swept_by_bar_close: bool | None
+            On SWEPT: True if test bar's body close also outside the band.
+        htf_aligned / in_killzone: Phase 5/7 backfill.
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    symbol: str
+    timeframe: Timeframe
+    levels_type: EqualLevelsType
+    direction: FVGDirection  # BULLISH for EQH, BEARISH for EQL
+
+    # Cluster geometry.
+    constituent_pool_ids: list[UUID]  # source LiquidityPool entity IDs (≥2)
+    constituent_count: int
+    price_min: Decimal
+    price_max: Decimal
+    price_avg: Decimal
+
+    # Time anchors — earliest and latest constituent swing.
+    swing_idx_first: int
+    swing_idx_last: int
+    formed_ts: datetime  # ts of the latest constituent swing (cluster confirmed)
+
+    state: EqualLevelsState = EqualLevelsState.ACTIVE
+    state_history: list[tuple[EqualLevelsState, datetime]] = Field(default_factory=list)
+
+    # Sweep evidence (None until SWEPT).
+    swept_ts: datetime | None = None
+    swept_by_bar_close: bool | None = None
+
+    # Quality flags.
+    is_smooth: bool | None = None  # detector-inline (smooth_tolerance config)
+    htf_aligned: bool | None = None
+    in_killzone: bool | None = None
+
+    @model_validator(mode="after")
+    def _validate_cluster(self) -> EqualLevels:
+        if self.constituent_count < 2:
+            raise ValueError(f"EqualLevels requires ≥2 constituents, got {self.constituent_count}")
+        if len(self.constituent_pool_ids) != self.constituent_count:
+            raise ValueError(
+                f"constituent_pool_ids length ({len(self.constituent_pool_ids)}) "
+                f"!= constituent_count ({self.constituent_count})"
+            )
+        if self.price_min > self.price_max:
+            raise ValueError(
+                f"price_min ({self.price_min}) must be <= price_max ({self.price_max})"
+            )
+        if not (self.price_min <= self.price_avg <= self.price_max):
+            raise ValueError(
+                f"price_avg ({self.price_avg}) must be within "
+                f"[{self.price_min}, {self.price_max}]"
+            )
+        # Direction-type lock.
+        expected = (
+            FVGDirection.BULLISH
+            if self.levels_type == EqualLevelsType.EQH
+            else FVGDirection.BEARISH
+        )
+        if self.direction != expected:
+            raise ValueError(
+                f"levels_type={self.levels_type.value} requires direction={expected.value}, "
+                f"got {self.direction.value}"
+            )
+        if self.swing_idx_last < self.swing_idx_first:
+            raise ValueError(
+                f"swing_idx_last ({self.swing_idx_last}) must be >= "
+                f"swing_idx_first ({self.swing_idx_first})"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_swept_consistency(self) -> EqualLevels:
+        if self.state == EqualLevelsState.SWEPT:
+            if self.swept_ts is None:
+                raise ValueError("state=SWEPT requires swept_ts to be set")
+        else:
+            if self.swept_ts is not None:
+                raise ValueError("state=ACTIVE forbids swept_ts")
+            if self.swept_by_bar_close is not None:
+                raise ValueError("state=ACTIVE forbids swept_by_bar_close")
+        return self
+
+    @property
+    def spread(self) -> Decimal:
+        return self.price_max - self.price_min
+
+    @staticmethod
+    def check_transition(old: EqualLevelsState, new: EqualLevelsState) -> None:
+        if old == new:
+            return
+        allowed = _EQUAL_LEVELS_TRANSITIONS[old]
+        if new not in allowed:
+            raise IllegalEqualLevelsTransitionError(
+                f"illegal EqualLevels transition {old.value} -> {new.value}; "
+                f"allowed from {old.value}: {sorted(s.value for s in allowed)}"
+            )
+
+    def transition(
+        self,
+        new: EqualLevelsState,
+        ts: datetime,
+        *,
+        swept_ts: datetime | None = None,
+        swept_by_bar_close: bool | None = None,
+    ) -> EqualLevels:
+        self.check_transition(self.state, new)
+        if new == self.state:
+            return self
+        data = self.model_dump()
+        data["state"] = new
+        data["state_history"] = [*self.state_history, (new, ts)]
+        if new == EqualLevelsState.SWEPT:
+            data["swept_ts"] = swept_ts if swept_ts is not None else ts
+            data["swept_by_bar_close"] = swept_by_bar_close
+        return EqualLevels(**data)

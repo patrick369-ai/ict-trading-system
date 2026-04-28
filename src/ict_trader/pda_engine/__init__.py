@@ -14,6 +14,7 @@ Displacement detector pulled forward from Phase 4 (Decision #23).
 """
 
 from .base import PDADetector, PDAError, PDAInputError
+from .bpr import BPRConfig, BPRDetector
 from .breaker import BreakerConfig, BreakerDetector
 from .displacement import (
     Displacement,
@@ -23,35 +24,52 @@ from .displacement import (
     DisplacementState,
     IllegalDisplacementTransitionError,
 )
+from .equal_levels import EqualLevelsConfig, EqualLevelsDetector
 from .fvg import FVGConfig, FVGDetector
 from .ifvg import IFVGConfig, IFVGDetector
 from .liquidity_pool import LiquidityPoolConfig, LiquidityPoolDetector
 from .models import (
+    BPR,
     FVG,
     IFVG,
+    BPRState,
     BreakerBlock,
     BreakerState,
+    EqualLevels,
+    EqualLevelsState,
+    EqualLevelsType,
     FVGDirection,
     FVGState,
     FVGStrength,
     IFVGState,
+    IllegalBPRTransitionError,
     IllegalBreakerTransitionError,
+    IllegalEqualLevelsTransitionError,
     IllegalFVGTransitionError,
     IllegalIFVGTransitionError,
     IllegalLiquidityPoolTransitionError,
     IllegalOBTransitionError,
+    IllegalOpeningGapTransitionError,
+    IllegalOTEZoneTransitionError,
     IllegalStructureEventTransitionError,
     LiquidityPool,
     LiquidityPoolState,
     LiquidityPoolType,
     OBFormationType,
     OBState,
+    OpeningGap,
+    OpeningGapState,
+    OpeningGapType,
     OrderBlock,
+    OTEZone,
+    OTEZoneState,
     StructureEvent,
     StructureEventState,
     StructureEventType,
 )
+from .opening_gap import OpeningGapConfig, OpeningGapDetector
 from .order_block import OrderBlockConfig, OrderBlockDetector
+from .ote_zone import OTEZoneConfig, OTEZoneDetector
 from .structure_event import (
     StructureEventConfig,
     StructureEventDetector,
@@ -60,8 +78,12 @@ from .structure_event import (
 )
 
 __all__ = [
+    "BPR",
     "FVG",
     "IFVG",
+    "BPRConfig",
+    "BPRDetector",
+    "BPRState",
     "BreakerBlock",
     "BreakerConfig",
     "BreakerDetector",
@@ -71,6 +93,11 @@ __all__ = [
     "DisplacementConfig",
     "DisplacementDetector",
     "DisplacementState",
+    "EqualLevels",
+    "EqualLevelsConfig",
+    "EqualLevelsDetector",
+    "EqualLevelsState",
+    "EqualLevelsType",
     "FVGConfig",
     "FVGDetector",
     "FVGDirection",
@@ -79,12 +106,16 @@ __all__ = [
     "IFVGConfig",
     "IFVGDetector",
     "IFVGState",
+    "IllegalBPRTransitionError",
     "IllegalBreakerTransitionError",
     "IllegalDisplacementTransitionError",
+    "IllegalEqualLevelsTransitionError",
     "IllegalFVGTransitionError",
     "IllegalIFVGTransitionError",
     "IllegalLiquidityPoolTransitionError",
     "IllegalOBTransitionError",
+    "IllegalOTEZoneTransitionError",
+    "IllegalOpeningGapTransitionError",
     "IllegalStructureEventTransitionError",
     "LiquidityPool",
     "LiquidityPoolConfig",
@@ -93,6 +124,15 @@ __all__ = [
     "LiquidityPoolType",
     "OBFormationType",
     "OBState",
+    "OTEZone",
+    "OTEZoneConfig",
+    "OTEZoneDetector",
+    "OTEZoneState",
+    "OpeningGap",
+    "OpeningGapConfig",
+    "OpeningGapDetector",
+    "OpeningGapState",
+    "OpeningGapType",
     "OrderBlock",
     "OrderBlockConfig",
     "OrderBlockDetector",

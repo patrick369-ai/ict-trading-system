@@ -36,9 +36,18 @@
 |---|---|---|---|---|---|
 | `src/ict_trader/pda_engine/order_block.py` v3 | `ORDER_BLOCK` | 2026-04-29 | line ~750-840 | 测试 18/18 通过 | candle-based(Decision #24 悖论解除)commit 75d5068 |
 | `src/ict_trader/pda_engine/breaker.py` | `BREAKER_BLOCK` | 2026-04-29 | line ~810 (element.breaker:=true) | 测试 21/21 通过 | OB 派生路径 → BROKEN ts emit BreakerBlock(direction 反色) |
-| `src/ict_trader/pda_engine/_swings.py` | (shared util) | 2026-04-29 | line ~155-170 (swings function) | reused by OB + StructureEvent + LiquidityPool | Pine `swings(length)` 翻译,共享 swing detection 避免重复扫 |
+| `src/ict_trader/pda_engine/_swings.py` | (shared util) | 2026-04-29 | line ~155-170 (swings function) | reused by OB + StructureEvent + LiquidityPool + OTEZone | Pine `swings(length)` 翻译,共享 swing detection 避免重复扫 |
 | `src/ict_trader/pda_engine/structure_event.py` | `MSS` `BOS` | 2026-04-29 | line ~340-380 (combined dir state) | 测试 21/21 通过 | combined detector + 2 backfill API(OB.formation_type / Breaker.mss_confirmed) |
 | `src/ict_trader/pda_engine/liquidity_pool.py` | `BSL` `SSL` | 2026-04-29 | reuses _swings (NOT Pine cluster) | 测试 20/20 通过 | 1:1 swing→pool mapping(Patrick lock,反 cluster);ACTIVE/SWEPT 仅 2 状态 |
+| `src/ict_trader/pda_engine/ote_zone.py` | `OTE_ZONE` | 2026-04-29 | reuses _swings(无 Pine line ref;Fib 几何自构)| 测试 20/20 通过 | 1:1 swing-pair → 1 OTEZone;ICT canonical 0.62/0.705/0.79 锁(NOT LuxAlgo 6-tier)|
+
+### 项目自构 detector(无 Pine 派生,license 项目默认)
+
+| Python 文件 | atom | 实施日期 | 备注 |
+|---|---|---|---|
+| `src/ict_trader/pda_engine/bpr.py` | `BPR` | 2026-04-29 | 1:1 (bullish FVG, bearish FVG) overlap 几何;20/20 测试通过 |
+| `src/ict_trader/pda_engine/opening_gap.py` | `NWOG` `NDOG` | 2026-04-29 | 共享 detector;ts gap 分类(>=24h NWOG / <24h NDOG);20/20 测试通过 |
+| `src/ict_trader/pda_engine/equal_levels.py` | `EQH` `EQL` | 2026-04-29 | 在 LiquidityPool 集合上做聚类(Patrick BSL/SSL 锁:EQH/EQL 独立 atom);23/23 测试通过 |
 | (TBD — Sprint 1.A.4 MSS+BOS) | `MSS` `BOS` | TBD | line ~340-380 | TBD | combined detector |
 | (TBD — Sprint 1.A.5 BSL/SSL) | `BSL` `SSL` | TBD | line ~440 | TBD | swing cluster |
 | (TBD — Sprint 2 BPR) | `BPR` | TBD | line ~570 | TBD | FVG bull ∩ FVG bear overlap |

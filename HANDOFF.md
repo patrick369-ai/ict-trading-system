@@ -2,7 +2,7 @@
 
 > **For the next agent picking up this project**: read this file first, then follow `CLAUDE.md` MANDATORY FIRST READ.
 
-## Current state (2026-04-29 — Sprint 1.A 全收口 + Sprint 1.B Phase 7 Daily Bias LLM v0 完成)
+## Current state (2026-04-29 — Sprint 1.A + 1.B + 2 全收口;atom 库存满,259/259 测试)
 
 > **两个连续战略调整**:
 > - **Decision #26**(2026-04-28):Pine→Python 全栈替代 from-scratch detector
@@ -99,10 +99,15 @@
    - 单一 `LiquidityPool` model + `pool_type: BSL|SSL` enum + direction lock validator
    - `swept_by_bar_close: bool | None` quality flag 区分 wick-only-sweep vs body-close-through
    - EQH/EQL 留作独立 atom 后续 sprint(不嵌入 BSL 几何)
-6. **★ 串行下一步 — Sprint 2(BPR / NWOG / NDOG / OTE Fib + EQH/EQL)** 或 **Sprint 1.B Phase 7 Daily Bias LLM** 启动 — Patrick 决策走向
-6. **Sprint 2**:BPR / NWOG / NDOG / OTE Fib(各 0.5-1 天)
-7. ✅ **Sprint 1.B 完成**:Phase 7 Daily Bias LLM v0 — `LLMClient`(Anthropic 主+备 key + Gemini fallback,Pydantic v2 yaml config,prompt cache `cache_control` ephemeral,30s timeout × 3 retry,模型 tier 路由 daily_bias→sonnet)+ `DailyBiasEngine`(input/output Pydantic v2 模型 + Decision #21 trigger/quality 分离 + JSON-schema strict prompt + fail-safe NEUTRAL parsing)+ prompt v0(`prompts/daily_bias_v0.md`)+ 25 单测 mock 路径(NO real API);commit ⟨pending⟩。**v1 deferred**:keep_alive 4-min 轮询、weekly/session/intraday bias engines、80% 硬闸 backtest harness、Redis caching。
-8. Sprint 3:Phase 4 全部 detectors + Phase 5 Confluence Engine v0 — ~1 周
+6. ✅ **Sprint 2 全收口**(本 commit,2026-04-29)— atom 库存 4 个新原子全部落地:
+   - 2.1 BPR(FVG bullish ∩ FVG bearish overlap;`bpr.py`,20/20 测试)
+   - 2.2 NWOG/NDOG(共享 OpeningGapDetector,timestamp gap 分类 24h 边界;`opening_gap.py`,20/20 测试)
+   - 2.3 OTE Fib zone(swing-pair 62%-79% Fib 几何;ICT canonical Fib 锁;`ote_zone.py`,20/20 测试)
+   - 2.4 EQH/EQL(LiquidityPool 集合上做聚类;Patrick BSL/SSL 锁要求独立 atom;`equal_levels.py`,23/23 测试)
+   - **全部遵循 atom_minimalism**:1:1 entity per source unit;状态机 ≤ 2 状态;quality flag 暗记 subdivisions
+7. ✅ **Sprint 1.B 完成**:Phase 7 Daily Bias LLM v0 — `LLMClient`(Anthropic 主+备 key + Gemini fallback,Pydantic v2 yaml config,prompt cache `cache_control` ephemeral,30s timeout × 3 retry,模型 tier 路由 daily_bias→sonnet)+ `DailyBiasEngine`(input/output Pydantic v2 模型 + Decision #21 trigger/quality 分离 + JSON-schema strict prompt + fail-safe NEUTRAL parsing)+ prompt v0(`prompts/daily_bias_v0.md`)+ 25 单测 mock 路径(NO real API);commit `6e413fb`。**v1 deferred**:keep_alive 4-min 轮询、weekly/session/intraday bias engines、80% 硬闸 backtest harness、Redis caching、飞书通知、prev-day stale fallback。
+8. **★ 串行下一步 — Sprint 3 自构层**:Phase 4 余下 detector(LiquiditySweep / CISD)+ Phase 5 Confluence Engine v0 — ~1 周
+9. Sprint 3:Phase 4 全部 detectors + Phase 5 Confluence Engine v0 — ~1 周
 9. Sprint 4:Phase 6 Entry Models + Phase 5 v1 + Phase 7 完善 — ~2 周
 10. Sprint 5+:Phase 10 Risk Manager + Phase 11+ 上线 + Paper Trading — ~5 周
 11. ✅ **test_sanity yaml 计数 drift 修复**(本 commit):exact match → ≥ floor (49 concepts / 31 SOPs at present);Decision #27 corpus growth 友好

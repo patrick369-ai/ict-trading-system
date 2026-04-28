@@ -188,16 +188,20 @@ version: "1.0"
 # 详见 docs/PINE_TO_PYTHON_METHODOLOGY.md + docs/PINE_INDICATOR_INVENTORY.md。
 # 本概念待 Sprint 1+ 通过 Pine→Python 翻译实施(Pine 候选见 inventory)。
 implementation_strategy_v2:
-  policy: pine_to_python  # Decision #26 / ADR-005
-  status: pending_sprint_2_or_later
-  pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
-  methodology_ref: docs/PINE_TO_PYTHON_METHODOLOGY.md
-  schema_retained: true  # state machine + quality flags + validator + None convention
+  policy: composition  # 自构 — Fib 几何 over swing pairs(共享 _swings)
+  status: implemented_sprint_2_3  # 2026-04-29
+  python_file: src/ict_trader/pda_engine/ote_zone.py
+  python_test: tests/unit/pda/test_ote_zone.py
+  schema_retained: true  # 自有 OTEZone Pydantic + 2-state machine + sweet_spot validator
   ict_canon_primacy: true  # OTE Fib 比例锁 ICT canonical (0.62/0.705/0.79),不用 LuxAlgo 标准 6 档
-  # Patrick 2026-04-29 lock — OTE entry trigger 用 ICT canonical 0.62/0.705/0.79;
-  # LuxAlgo Fib 标准 6 档 (0.236/0.382/0.5/0.618/0.786/1.618) 仅作可视化层 (visualize_ote.py
-  # 多画几条线给 Patrick 视觉参考),不作 emit 触发条件
   fib_layers:
     emit_trigger:    [0.62, 0.705, 0.79]   # ICT canonical OTE entry 三档(锁)
     visualization:   [0.5, 0.618, 0.786]   # LuxAlgo Fib 通用 6 档可视化辅助(0.5 中线 = quality flag)
     quality_flag:    above_0_5             # 0.5 中线 = premium-discount equilibrium 增强 quality flag
+  patrick_atom_minimalism_lock:
+    one_to_one: true  # 1 (leg_start_swing, leg_end_swing) → 1 OTEZone
+    states_simplified: ["active", "entered"]  # yaml setup_pending/retracing/entry_window/validated 推后
+    invalidation_inline: true  # 价格穿越 leg_start swing 极值 → 终止 advance,zone 留 ACTIVE
+  divergence_from_canon: |
+    yaml §states 5 状态 → 实施 2 状态(atom_minimalism)。entered_at_sweet_spot: bool | None
+    quality flag 标识入场是否覆盖 0.705 cpm_01 sweet spot。

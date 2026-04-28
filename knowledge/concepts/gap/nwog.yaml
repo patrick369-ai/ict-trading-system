@@ -139,3 +139,19 @@ notes: |
   - "Rocket Fuel" 是对不填补 NWOG 的比喻描述,不是独立概念
 
 version: "1.0"
+
+# ========== Sprint 2.2 (2026-04-29) implementation 锁定 ==========
+implementation_strategy_v2:
+  policy: composition  # 自构 — calendar-based gap detection,not Pine derivative
+  status: implemented_sprint_2_2
+  python_file: src/ict_trader/pda_engine/opening_gap.py
+  python_test: tests/unit/pda/test_opening_gap.py
+  schema_retained: true  # 单一 OpeningGap Pydantic + gap_type enum (NWOG/NDOG)
+  ict_canon_primacy: true
+  patrick_atom_minimalism_lock:
+    one_to_one: true  # 1 (prev_close, next_open) pair → 1 OpeningGap
+    states_simplified: ["active", "filled"]  # yaml retention/expiry 推后
+    classification_rule: "gap_seconds >= 24h → NWOG, else NDOG"
+  divergence_from_canon: |
+    生命周期 5 周(retention)/Event Horizon / Rocket Fuel 等 yaml 高级语义
+    全部推后到 Phase 5+ Confluence 层。atom 层只发射 ACTIVE / FILLED 二元状态。

@@ -140,3 +140,18 @@ notes: |
   - ETH (Electronic Trading Hours) 的 18:00 开盘对应 Globex 重开
 
 version: "1.0"
+
+# ========== Sprint 2.2 (2026-04-29) implementation 锁定 ==========
+implementation_strategy_v2:
+  policy: composition  # 自构 — NWOG/NDOG 共享 OpeningGapDetector
+  status: implemented_sprint_2_2
+  python_file: src/ict_trader/pda_engine/opening_gap.py
+  python_test: tests/unit/pda/test_opening_gap.py
+  schema_retained: true
+  ict_canon_primacy: true
+  patrick_atom_minimalism_lock:
+    one_to_one: true
+    states_simplified: ["active", "filled"]
+    classification_rule: "30min < gap_seconds < 24h → NDOG"
+  divergence_from_canon: |
+    生命周期 5 天(retention)推后到 Phase 5+ Confluence。详见 nwog.yaml。

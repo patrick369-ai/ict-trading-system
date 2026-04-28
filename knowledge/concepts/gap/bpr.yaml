@@ -107,3 +107,19 @@ notes: |
 version: "1.0"
 version_history:
   - "1.0 (2026-04-28): 初版,Decision #27 / Taxonomy v2.1 新建"
+
+# ========== Sprint 2.1 (2026-04-29) implementation 锁定 ==========
+implementation_strategy_v2:
+  policy: composition  # 自构 — 复用 FVG 上游输出做 overlap 几何
+  status: implemented_sprint_2_1
+  python_file: src/ict_trader/pda_engine/bpr.py
+  python_test: tests/unit/pda/test_bpr.py
+  schema_retained: true  # 自有 BPR Pydantic + 2-state machine
+  ict_canon_primacy: true
+  patrick_atom_minimalism_lock:
+    one_to_one: true  # 1 (bullish FVG, bearish FVG) → 1 BPR
+    states_simplified: ["active", "tested"]  # yaml validated/broken 推后
+    direction_agnostic: true  # BPR 是反应区,无方向 setup
+  divergence_from_canon: |
+    yaml §states 4 状态 → 实施 2 状态(atom_minimalism)。BPR_4_CANDLE 微观变体推后。
+    test_body_inside: bool | None quality flag 区分 wick test vs body pierce。
