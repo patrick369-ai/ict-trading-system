@@ -2,7 +2,7 @@
 
 > **For the next agent picking up this project**: read this file first, then follow `CLAUDE.md` MANDATORY FIRST READ.
 
-## Current state (2026-04-29 — Sprint 1.A.5 BSL/SSL 完成,Sprint 1.A 全 5 任务收口)
+## Current state (2026-04-29 — Sprint 1.A 全收口 + Sprint 1.B Phase 7 Daily Bias LLM v0 完成)
 
 > **两个连续战略调整**:
 > - **Decision #26**(2026-04-28):Pine→Python 全栈替代 from-scratch detector
@@ -101,7 +101,7 @@
    - EQH/EQL 留作独立 atom 后续 sprint(不嵌入 BSL 几何)
 6. **★ 串行下一步 — Sprint 2(BPR / NWOG / NDOG / OTE Fib + EQH/EQL)** 或 **Sprint 1.B Phase 7 Daily Bias LLM** 启动 — Patrick 决策走向
 6. **Sprint 2**:BPR / NWOG / NDOG / OTE Fib(各 0.5-1 天)
-7. **Sprint 1.B 并行启动**(独立):Phase 7 Daily Bias LLM(provider wire-up + bias_engine 骨架 + prompt v0)— ~3 天
+7. ✅ **Sprint 1.B 完成**:Phase 7 Daily Bias LLM v0 — `LLMClient`(Anthropic 主+备 key + Gemini fallback,Pydantic v2 yaml config,prompt cache `cache_control` ephemeral,30s timeout × 3 retry,模型 tier 路由 daily_bias→sonnet)+ `DailyBiasEngine`(input/output Pydantic v2 模型 + Decision #21 trigger/quality 分离 + JSON-schema strict prompt + fail-safe NEUTRAL parsing)+ prompt v0(`prompts/daily_bias_v0.md`)+ 25 单测 mock 路径(NO real API);commit ⟨pending⟩。**v1 deferred**:keep_alive 4-min 轮询、weekly/session/intraday bias engines、80% 硬闸 backtest harness、Redis caching。
 8. Sprint 3:Phase 4 全部 detectors + Phase 5 Confluence Engine v0 — ~1 周
 9. Sprint 4:Phase 6 Entry Models + Phase 5 v1 + Phase 7 完善 — ~2 周
 10. Sprint 5+:Phase 10 Risk Manager + Phase 11+ 上线 + Paper Trading — ~5 周
