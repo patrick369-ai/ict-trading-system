@@ -24,12 +24,17 @@
 
 **每次新对话开始时,你必须先读以下文档,否则不能开始干活**:
 
-1. `docs/IMPLEMENTATION_PLAN.md` — 项目 baseline,所有工作依据
-2. `docs/L2_TO_L3_METHODOLOGY.md` — 代码翻译方法论(实现 detector 必读)
-3. `knowledge/README.md` — 知识库说明
-4. `knowledge/GLOSSARY.md` — 术语表
-5. `knowledge/conflicts.md` — 冲突裁决记录(锁定参数 / 歧义处理)
-6. `docs/ADR/` 下的所有文件(架构决策记录,如存在)
+1. `docs/IMPLEMENTATION_PLAN.md` v1.5 — 项目 baseline,所有工作依据
+2. **`docs/PINE_TO_PYTHON_METHODOLOGY.md`** — **detector 主路径方法论**(Phase 2-4 全部 detector 实施必读;Decision #26 / ADR-005)
+3. **`docs/PINE_INDICATOR_INVENTORY.md`** — Pine 候选清单(detector 启动前查)
+4. `docs/L2_TO_L3_METHODOLOGY.md` — from-scratch 方法论(**仅** Phase 5+ 自构层用:SOP / Entry Model / Confluence / Risk Manager)
+5. `knowledge/README.md` — 知识库说明
+6. `knowledge/GLOSSARY.md` — 术语表
+7. `knowledge/conflicts.md` — 冲突裁决记录(锁定参数 / 歧义处理)
+8. `docs/ADR/` 下的所有文件(尤其 **ADR-005 Pine→Python translation policy**)
+9. **`/mnt/e/ICT Trading Workshop/Decision_26_Strategic_Pivot_Master.md`** — 战略 pivot 主文档(决策点 + Sprint 时间表 + propagation checklist)
+
+> ⚠️ **2026-04-28 战略 pivot(Decision #26)**:detector 实施切到 Pine→Python 翻译路径。Phase 2 FVG/IFVG + Phase 3.OB/Displacement v3 redo via Pine(Sprint 1.A);Phase 7 LLM Daily Bias Sprint 1.B 即启动并行;Phase 5/6 加速到 Sprint 3-4。**不要回到 from-scratch detector 路径**(已完成的也要 redo via Pine,Patrick 拒绝沉没成本)。
 
 **读完后给用户一份"上下文确认"摘要,列出:**
 - 当前项目处于哪个阶段

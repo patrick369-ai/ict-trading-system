@@ -780,3 +780,54 @@ Phase 4 MSS detector 上线后按 displacement 方向 vs LTF 趋势方向回填�
 - 整改 3:删除 OBState.MITIGATED(误判 stop hunt;真消化判定移到 Phase 5/6 用 state+age),新增 `had_stop_hunt_through_ob` quality flag
 - 整改 4:`sweep_strength` Decimal 改为 `swept_liquidity_before` bool;Pydantic validator 强制与 sweep_ts/sweep_swing_price 一致
 - 整改 5:架构级 quality flag 填充时序 convention(`docs/design/order_block.md` §3.8)— None=未知不当 False,推广至所有 PDA detector
+
+---
+
+## #033: 战略 pivot — Pine→Python 全栈替代 from-scratch detector(2026-04-28 lock,Decision #26 / ADR-005)
+
+**位置**:`/mnt/e/ICT Trading Workshop/Decision_26_Strategic_Pivot_Master.md`(主文档)+ `docs/ADR/005-pine-to-python-translation-policy.md`(ADR)+ `instructions/Project_Memory_and_Strategy.md` Decision #26 + `docs/IMPLEMENTATION_PLAN.md` v1.5
+
+**冲突内容**:detector 实施方法论的根本性方向调整 — 从 from-scratch design doc + 30+ 单测 + benchmark 流程,切换到 Pine 社区指标翻译 + adapter 包装 + 视觉 sanity 流程。
+
+**Patrick 权威裁决**(2026-04-28):**所有 detector(包括已完成的 Phase 2 FVG/IFVG + Phase 3.OB/Displacement)切换 Pine→Python 翻译路径**。**不接受沉没成本**(Patrick 明确语)。
+
+**修订理由**:
+- Phase 2 用 twingall(Pine 社区指标)作 benchmark + 92.75% 通过 → 已默认 Pine 是 ground truth
+- Phase 3.OB 因 LuxAlgo SMC 口径不匹配 → Decision #24 跳 Pine benchmark 硬闸 → 产出"既不对齐 Pine 也无 canonical 验证"的 detector
+- Phase 3.OB v2 整改是错路径上的精装修(根因没解决)
+- 经济账:from-scratch ~9 周 vs Pine→Python ~2-3 周(节省 6-7 周差异化预算)
+- 真差异化在 Phase 5/6/7(Confluence + Entry Models + Daily Bias LLM),不是 detector 几何精度
+
+**保留资产**:
+- Pydantic schema(state machine + quality flags + validator + None convention)
+- 62 单测 black-box behavioral specs
+- 知识库 yaml 概念定义
+- L4 schema bridge
+
+**实施**(详见 ADR-005 + IMPLEMENTATION_PLAN v1.5):
+- Sprint 1.A:Phase 2/3 redo via Pine
+- Sprint 1.B 并行:Phase 7 Daily Bias LLM 启动
+- Sprint 2-5+:Phase 3 后续 + Phase 4 + Phase 5/6/7 + Phase 10+
+
+**Lock 状态**:**locked** (Patrick 2026-04-28)
+**影响范围**:全项目所有 detector 实施路径 + 全 detector 知识 yaml + 全 detector 设计文档 + 全 detector 代码 module docstring + 跨会话 memory + IMPLEMENTATION_PLAN v1.5 + ADR-005 + CHANGELOG v1.5
+
+---
+
+## #034: OB Pine 候选风险 — swing-based vs candle-based(2026-04-28 lock 部分,Decision #26 / #034)
+
+**位置**:`docs/PINE_INDICATOR_INVENTORY.md` OB 段 + Decision #24(LuxAlgo SMC 不匹配)
+
+**冲突内容**:Decision #26 锁定 Pine→Python 翻译路径,但 OB 概念在 Pine 社区**没有 ICT-canonical 候选**:
+- LuxAlgo SMC OB 是 **swing-based**(swing high/low 失败后翻转 zone)
+- ICT canonical OB 是 **candle-based**(反向收盘 K cluster + close-through anchor.open)
+- 两者口径根本不一致(Decision #24 已确认)
+
+**Patrick 权威裁决**(2026-04-28 部分 lock):
+- (a) **优先**:Patrick 在 TV 上挑更接近 ICT canon 的 Pine fork(候选关键词:Drevax / +ts / ICT mentor 私推 / candle-based OB 实现)— **协助 ~30 分钟,Sprint 1.A 启动前完成**
+- (b) **次选**:若没有 ICT-canonical Pine 候选,adapter 层修正 swing→candle 转换 + 写本 conflict 子条目记录
+- (c) **底线**:OB v3 标 deferred,等 Phase 5 启动后再回头 — 但**不阻塞** Phase 3 后续 + Phase 5/6/7 主线
+- **不要**:回到 from-scratch 路径(违反 Decision #26 战略 pivot)
+
+**Lock 状态**:**部分 locked**(决策路径 lock,具体 Pine 候选待 Patrick TV 协助选)
+**关联**:Decision #24 / Decision #26 / Decision #26.B

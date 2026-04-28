@@ -2,11 +2,19 @@
 
 > **本文档是 ICT Trading System 实施计划书 Part 11 的完整独立版本。**
 > **存放位置:`docs/L2_TO_L3_METHODOLOGY.md`**
-> **适用对象:本项目所有 PDA / Structure / Entry / SOP 的代码实现**
+> **适用对象**(**Decision #26 / ADR-005 / 2026-04-28 调整**):
+>   - ✅ Phase 5 Confluence Engine / SOP 编排
+>   - ✅ Phase 6 Entry Models(SL/TP/qty 决策)
+>   - ✅ Phase 7 Daily Bias LLM(narrative)
+>   - ✅ Phase 10 Risk Manager / Position Manager
+>   - ✅ Phase 1 BrokerAdapter / DataPipeline / TV MCP(已完成)
+>   - ❌ **Phase 2-4 detector 不再适用 from-scratch 路径** — 改用 `docs/PINE_TO_PYTHON_METHODOLOGY.md`(Pine→Python 翻译为 detector 主路径)
+>
+> **本文为自构层(SOP / Entry Model / Confluence / Risk / Position 等)主路径**;detector 切到 Pine→Python 后,本文 detector 部分(7 步流程)概念依然适用,只是被新方法论 supersede。
 
-**版本**:v1.0
+**版本**:v1.1(2026-04-28 — Decision #26 战略 pivot 后 scope 收窄)
 **创建日期**:2026-04-23
-**重要级别**:★★★★★(项目核心方法论)
+**重要级别**:★★★★(自构层主方法论;detector 主路径让位 PINE_TO_PYTHON_METHODOLOGY)
 
 ---
 

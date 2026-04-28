@@ -826,6 +826,86 @@ LuxAlgo SMC 在 MNQ1! 5m × 300 bars 输出 5 个 zones(size 8-50 点),口径是
 
 **Phase 3 后续启动前置条件**:Patrick 选定路径 A/B/C + final review v2 doc/yaml/conflicts.md/checklist。Phase 3.Breaker 开工等这两条都过。
 
+**注(2026-04-28 Decision #26 之后)**:Decision #25 的 OB v2 整改产物(schema / 状态机 / quality flag / validator / 测试套)**作为设计资产保留**,但 detector 内部判据将在 Sprint 1 通过 Pine→Python 翻译 redo(v3)。本 v2 整改成果不浪费 — schema 是真正有价值的部分,detector internal 是 commodity。
+
+---
+
+#### 决策 26:战略 pivot — Pine→Python 翻译路径全栈替代 from-scratch(2026-04-28,Patrick 拒绝沉没成本)
+
+**触发**:Patrick 在完成 OB v2 整改全栈 propagation 后,做战略层 review 时识别出 from-scratch detector 路径与 Pine benchmark 体系存在战略级悖论。**这是项目级最重大的方向调整**。
+
+**驱动悖论**:
+- Phase 2 用 twingall(Pine 社区指标)作 benchmark + 92.75% 通过 → 项目已默认 Pine 是 ground truth
+- Phase 3.OB 因 LuxAlgo SMC 口径不匹配 → Decision #24 跳 Pine benchmark 硬闸 → 产出"既不对齐 Pine 也无 canonical 验证手段"的 detector
+- Phase 3.OB v2 整改是错路径上的精装修(Decision #25 6 commit / 6 件套整改),**根因没解决**
+- 时间账(全栈 redo):Phase 2/3 redo ~3-4 天 + Phase 3 后续 + Phase 4 ~10 天 = **~2 周** 完成全部 detector 体系
+- 真差异化在 Phase 5/6/7(Confluence + Entry Models + Daily Bias LLM),不是 detector 几何精度
+
+**核心决策**:**所有 detector(包括已完成的 FVG / IFVG / Displacement / OrderBlock)** 切换为 Pine 社区指标翻译 + adapter 包装 + 视觉 sanity 流程。**不再保留 from-scratch detector**(避免双轨维护成本)。Patrick 明确"不接受沉没成本",历史从 scratch 写的 detector 内部判据全部 redo。
+
+**保留资产**(有真实价值,不浪费):
+- **Pydantic schema**:OrderBlock / FVG / IFVG / Displacement / OBState / OBFormationType / state machine / quality flags / model_validator / None convention(Decision #25 整改产物)
+- **测试 suite**:62 个单测(Phase 2 30 + Phase 3.OB v2 32)作 black-box behavioral specs,Pine 版重建后大部分应继续 pass
+- **知识库 yaml**:概念定义 + ICT canonical reference 不变;`implementation_strategy` 段加 `pine_to_python` 注
+- **L4 schema bridge**:`tools/ob_l4_demo.py` `_build_order_from_ob` 等映射逻辑保留
+
+**重做范围**(detector 内部判据,Sprint 1 完成):
+- `pda_engine/fvg.py` v3 — Pine twingall(workshop 已有 pinescript)→ Python
+- `pda_engine/ifvg.py` v3 — Pine FVG inversion 派生
+- `pda_engine/order_block.py` v3 — 待 Patrick 在 TV 选 ICT-canonical 较近的 Pine fork
+- `pda_engine/displacement.py` v3 — 可能 absorb 进 OB / MSS 的 Pine 内部判据,或独立 Pine
+
+**Sub-decisions 全景**(详见 `/mnt/e/ICT Trading Workshop/Decision_26_Strategic_Pivot_Master.md`):
+- **#26.A** Phase 2 (FVG / IFVG) 全栈 redo via Pine→Python(~1 天)
+- **#26.B** Phase 3.OB + Displacement 全栈 redo(~3 天,需 Patrick 协助挑 OB Pine 候选)
+- **#26.C** Phase 3 后续 4 个(Breaker / Propulsion / Unicorn / OTE)走 Pine→Python(~5 天)
+- **#26.D** Phase 4 全部 5 个(MSS / CISD / Sweep / DealingRange / PremiumDiscount)走 Pine→Python(~7 天)
+- **#26.E** Phase 5/6/7 主线加速 + 与 detector 翻译并行(Phase 7 LLM Daily Bias **Sprint 1 立即启动**,与 Phase 2/3 redo 并行)
+- **#26.F** Pine→Python translation methodology 锁定(详见 `docs/PINE_TO_PYTHON_METHODOLOGY.md`)
+- **#26.G** Decision #21/#23/#25 锁定原则在 Pine 翻译版仍 100% 适用
+- **#26.H** ICT canon primacy(`feedback_ict_canon_primacy.md`)仍是最高约束;Pine 偏离 ICT canon 时以 canon 为准 + adapter 层修正
+
+**Sprint 时间表**(原 baseline v1.4 vs pivot 后 v1.5):
+
+| 路径 | Phase 5 启动 | Phase 7 启动 | Paper Trading | 节省 |
+|---|---|---|---|---|
+| 原 v1.4 | +6 周 | +9 周 | +14 周 | — |
+| pivot v1.5 | +3-4 周 | **即时(Sprint 1)** | +9-10 周 | 4-5 周 |
+
+**关键节奏**:Phase 7 LLM Daily Bias 本周 Sprint 1 即启动(独立于 detector 进度),与 Phase 2/3 redo 并行。这是真差异化层最早触水的关键。
+
+**配套文档落地**(本决策当下完成):
+- 主文档:`/mnt/e/ICT Trading Workshop/Decision_26_Strategic_Pivot_Master.md`
+- ADR:`docs/ADR/005-pine-to-python-translation-policy.md`
+- baseline:`docs/IMPLEMENTATION_PLAN.md` v1.4 → v1.5(Phase 2-3-4-5-6-7 重排)
+- methodology:`docs/PINE_TO_PYTHON_METHODOLOGY.md` + `docs/PINE_INDICATOR_INVENTORY.md`(NEW)
+- conflicts.md:#033 战略 pivot lock + #034 OB Pine 候选风险
+- 跨会话 memory:`project_strategic_pivot_pine_to_python.md` + `feedback_strategic_review_periodic.md`(新)
+- 全 detector 知识 yaml `implementation_strategy` 段
+- 全 detector 设计 doc closing note + 代码 module docstring 更新
+
+**与既有 Decision 的关系矩阵**:
+- #21(识别=几何/质量=flag)— 不变,Pine 翻译版仍适用
+- #22(Phase 2 PILOT 收口)— 部分调整:detector 内部 redo,但收口判据继承
+- #23(OB 三部分定义)— schema + 知识档保留;detector 内部 redo
+- #24(跳 Pine benchmark 硬闸)— 被 #26 subsume(Pine 翻译路径下 benchmark 不是问题)
+- #25(OB v2 整改)— schema + 测试套保留;detector 内部 redo via Pine
+
+**永久教训**(memory):
+
+1. **战略 review 必须周期化** — agent 在战术细节里精装修,抓不到 pivot;**必须用户主动 review 战略**。本次 Patrick 触发是模板。
+2. **Benchmark 与产物必须同源** — 用 Pine benchmark 就直接产 Pine→Python,from-scratch 用 ICT canon 自己定义 benchmark。混路最差。
+3. **差异化预算审计常态化** — 每多花 1 天 commodity layer = 少 1 天 differentiation。Phase 进入下一个前必须审 budget 分配。
+4. **沉没成本不要保护** — 当方法论错了,4 天回炉远比维护 2 套 detector 长期成本低。Patrick 拒绝沉没成本是这次 pivot 的关键判断。
+5. **SOUL 是对的,执行偏了** — `instructions/SOUL.md` 工作权重表早写明:资料整理 / 代码设计 / 架构美学 = 小,ICT 理论 → 引擎落地 = 全部。审 SOUL > 审 detector 设计。
+
+**待 Patrick 决定**:
+- OB Pine 候选选优(协助 ~30 分钟 TV 挑 fork)
+- ADR 编号(本次用 ADR-005,Internal Paper Broker 让位 ADR-006)
+- IMPLEMENTATION_PLAN v1.5 升级时机(立即/Sprint 0 末)
+
+**Sprint 1 启动条件**:Decision #26 全局 propagation 完成 + Patrick 选定 OB Pine 候选 → 立即启 Phase 2/3 redo + Phase 7 LLM 并行。
+
 ---
 
 ### 3.2 关键技术路径(你要理解为什么这么设计)

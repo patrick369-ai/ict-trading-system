@@ -2,30 +2,38 @@
 
 > **For the next agent picking up this project**: read this file first, then follow `CLAUDE.md` MANDATORY FIRST READ.
 
-## Current state (2026-04-28 — OB v2 整改 + 代码追改完成,等 Patrick 视觉 sanity + Phase 3.Breaker 启动)
+## Current state (2026-04-28 — ⚠️ Decision #26 战略 pivot 启动,全栈 redo via Pine→Python)
 
-- **Phase**: 3 — Order Block detector v2 spec 全栈完成(doc/yaml/conflicts/code/tests/tools);代码漂移已对齐
-- **Phase 2 PILOT**: ✅ Pine alignment 92.75%, Decision #21 锁定(commit `d2e10cc`)
-- **Phase 3 progress**:
-  - ✅ Displacement detector (commit `f248c38`) — 19 tests + (II) anchor-parametrized
-  - ✅ Order Block detector (commit `bcae61b` v1 → `3dbe692` v2) — 32 tests(v2)+ state machine v2
-  - ✅ L4 demo schema bridge — 待 T5 重出验证
-  - ✅ Patrick OB 整体 review(2026-04-27)→ v2 整改全栈产出
-  - ✅ T1-T4 代码追改 (commit `3dbe692`) — pda_engine + tests + tools/scripts 切到 v2 spec
-  - ⏳ T5 重出视觉 sanity 资产(viz_ob HTML + ob_review_*.md)— 进行中
-  - ⏳ T6 CHANGELOG + 全套回归 + 收口
-  - ⏳ Patrick 视觉 sanity check(用 T5 输出验"几何识别对错")
-  - ⏳ **Phase 3 next**: Breaker → Propulsion → Unicorn → OTE
-- **OB v2 全栈状态**(Decision #25 / conflicts #019-r1):
-  - reversal/continuation 分类延后 Phase 4 ✅(formation_type=UNCLASSIFIED 默认)
-  - `_find_cluster` 加 `truncated_at_data_start` ✅
-  - 删除 OBState.MITIGATED + 新增 `had_stop_hunt_through_ob` ✅
-  - `sweep_strength` 删 → `swept_liquidity_before: bool` + Pydantic validator ✅
-  - 架构级 quality flag 填充时序 convention(§3.8)✅
-  - 测试矩阵 30 → **32**(+T31 +T32 +T20b -T21,T20 修)— 全绿
-- **Pine benchmark 路径调整**(Decision #24):LuxAlgo SMC 口径不匹配 ICT-canonical candle-OB,Phase 3 跳 Pine benchmark 70% 硬闸,改 L4 + 视觉 sanity
+> **重大战略调整**:Patrick 在 OB v2 整改完成后做战略层 review,识别出 from-scratch detector 与 Pine benchmark 体系存在战略级悖论 → 全栈 pivot。详见 `/mnt/e/ICT Trading Workshop/Decision_26_Strategic_Pivot_Master.md` + ADR-005 + IMPLEMENTATION_PLAN v1.5。
+
+- **Phase**: **战略 pivot 进行中**(Sprint 0 propagation + Sprint 1 启动准备)
+- **Decision #26 状态**:Sprint 0 全局 propagation 进行中(本 commit 即落地)
+- **保留资产**(沉没成本不是全部沉没):
+  - Pydantic schema(OrderBlock / FVG / IFVG / Displacement / OBState / OBFormationType / state machine / quality flags / model_validator / None convention)
+  - 62 单测(Phase 2 30 + Phase 3.OB v2 32)作 black-box behavioral specs
+  - 知识库 yaml 概念定义 + ICT canonical reference
+  - L4 schema bridge(`tools/ob_l4_demo.py` `_build_order_from_ob`)
+  - Phase 0/1 全部基础设施(broker / data pipeline / TV MCP)
+- **重做范围**(Sprint 1 启动):
+  - `pda_engine/fvg.py` + `ifvg.py` v3 — Pine twingall(workshop pinescript 已有)
+  - `pda_engine/order_block.py` v3 — 待 Patrick 协助挑 OB Pine 候选 ★
+  - `pda_engine/displacement.py` v3 — 可能 absorb / 独立 Pine
+- **加速计划**:
+  - Sprint 1.A:Phase 2/3 redo + Phase 3 后续起手(~5-6 天)
+  - Sprint 1.B(并行):Phase 7 Daily Bias LLM 启动(~3 天)
+  - Sprint 2:Phase 3 后续 4 detectors + Phase 7 迭代
+  - Sprint 3:Phase 4 全部 + Phase 5 Confluence v0
+  - Sprint 4:Phase 6 Entry Models + Phase 5/7 完善
+  - Sprint 5+:Phase 10 Risk + Paper Trading
+- **Phase 7 LLM Daily Bias 本周启动**(独立于 detector 进度,真差异化层最早触水)
 - **Sync channel**: `E:\ICT Trading Workshop\` (WSL `/mnt/e/ICT Trading Workshop/`)
 - **No git remote**:本项目无 GitHub origin;L3 灾备走 tarball (`/mnt/c/Users/Patrick/Desktop/ICT_Backup/`)
+
+### Pivot 前完成的工作(保留资产 / Sprint 1 redo via Pine)
+- ✅ Phase 2 FVG + IFVG detector (commit `d2e10cc`,Pine alignment 92.75% via twingall)— **schema/test 保留,detector 内部 v3 redo via Pine 翻译 twingall**
+- ✅ Phase 3.OB + Displacement detector (commits `bcae61b` / `3dbe692` v2)— **schema/test 保留,detector 内部 v3 redo via Pine**
+- ✅ Phase 1 broker / data pipeline / TV MCP — **全部保留,Phase 1 是真差异化层**
+- ✅ Phase 0 infrastructure — 全部保留
 
 ## Where to look for identity + context
 
@@ -35,7 +43,11 @@
 4. **`docs/IMPLEMENTATION_PLAN.md` v1.3** — 15-phase roadmap + ADR references
 5. **`docs/design/fvg_detector.md` v4** — current Phase 2 design artifact (with §3.7 铁则 + §15 Pine 矩阵)
 
-## Decision #21/#23/#24/#25 铁则(跨 detector 适用)
+## Decision #21/#23/#24/#25/#26 铁则(跨 detector 适用)
+
+> **Decision #26**(2026-04-28 战略 pivot):所有 detector 走 Pine→Python 翻译路径(包括已完成 Phase 2/3)。Phase 5/6/7 主线加速;Phase 7 LLM Daily Bias Sprint 1 即启动。详见 `/mnt/e/ICT Trading Workshop/Decision_26_Strategic_Pivot_Master.md` + ADR-005 + `docs/PINE_TO_PYTHON_METHODOLOGY.md`。
+
+
 
 > **FVG / PDA 识别 = 纯几何 + session-break。形态 / displacement / killzone / HTF / 位置全部是 quality flag,不是 emit 条件。**
 > NWOG / NDOG 是独立 PDA(Phase 5),不是被 FVG detector "过滤"的 — 跨 session-break 几何空缺归属它们,**不丢失**。
@@ -69,17 +81,19 @@
 
 ## Open loop items
 
-1. **★ T5 / T6 收口**(进行中 — Patrick 选定 B 路径后接续):
-   - T5: 跑 `tools/visualize_ob.py` 重出 v2 spec 下的 HTML + review.md;旧 `ob_review_MNQ1_5m_20260426_200432.md` 标 `_v1_OBSOLETE`
-   - T6: `docs/CHANGELOG.md` 加 v1.4.1 段;全套回归(`pytest tests/` + mypy + ruff);最后归档
-2. **Patrick 视觉 sanity check** — 用 T5 重出的 HTML + review.md 看 OB 几何识别对错(整改不动几何识别)
-3. Phase 3 next:**Breaker detector** — 等 T6 收口 + 视觉 sanity 通过后启动;起点 `knowledge/concepts/pda/breaker_block.yaml` 可翻译性诊断
-4. (备用)若视觉 sanity 不过 → 回 Phase 3.OB 修 detector(主要可能是 cluster 算法 / sweep 简化版调整)
-5. Phase 4 上线后回头切 OB sweep 真版(简化版替换);Phase 4 MSS 上线后做 formation_type 回填(Decision #25 / #019-r1 §3.7)
-6. **`tests/unit/test_sanity.py::test_knowledge_base_loaded` 期望计数 drift**:期望 34 个 yaml 实有 36(commit `7d5ab82` Daily Bias 沉淀加了 weekly_profile + daily_candle_theory + bias/README)。1 行 fix(`assert len(concepts) == 36`),低风险 — 等 Patrick 确认后顺手改
-7. M3 数据漂移(可选追溯) — TV 图表合约月份 vs MCP 拉取的 `MNQ1!` 是否同一月,1.25 tick 差从哪来
-8. Patrick review #5 ★ Daily Bias 80%+ 硬闸 → Phase 7 知识 base 已沉淀(commit `7d5ab82`),3 项 OPEN_QUESTIONS 待答(`/mnt/e/ICT Trading Workshop/知识沉淀_OPEN_QUESTIONS.md`)
-9. Observer Batch 1 五条:O-1.1/O-1.5 待 Patrick 决策是否升 ADR-011/012
+1. **★ Patrick 战略 pivot 主文档审阅 + OB Pine 候选挑选**(Sprint 1 启动阻塞项)
+   - Review:`/mnt/e/ICT Trading Workshop/Decision_26_Strategic_Pivot_Master.md`(决策点 + 任务项 + 加速计划 + propagation checklist)
+   - 协助:在 TV 上挑 1-2 个 OB Pine 候选(候选关键词:Drevax / +ts / ICT mentor / candle-based;**LuxAlgo SMC 是 swing-based 不优先**,Decision #24 已确认)→ ~30 分钟
+2. **★ Sprint 1.A 启动**:Phase 2 (FVG/IFVG) + Phase 3 (OB/Displacement) v3 redo via Pine→Python — ~5-6 天
+3. **★ Sprint 1.B 并行启动**:Phase 7 Daily Bias LLM(LLM provider wire-up + bias_engine 骨架 + prompt v0)— ~3 天
+4. Sprint 2:Phase 3 后续 4 detectors(Breaker / Propulsion / Unicorn / OTE)Pine 翻译 — ~5 天
+5. Sprint 3:Phase 4 全部 5 detectors + Phase 5 Confluence Engine v0 启动 — ~1 周
+6. Sprint 4:Phase 6 Entry Models + Phase 5 v1 + Phase 7 完善 — ~2 周
+7. Sprint 5+:Phase 10 Risk Manager + Phase 11+ 上线 + Paper Trading — ~5 周
+8. **`tests/unit/test_sanity.py::test_knowledge_base_loaded` 期望计数 drift**:期望 34 个 yaml 实有 36(commit `7d5ab82` Daily Bias 沉淀加了 weekly_profile + daily_candle_theory + bias/README)。Sprint 1 顺手 fix(1 行 assert)
+9. M3 数据漂移(可选追溯) — TV 图表合约月份 vs MCP 拉取的 `MNQ1!` 是否同一月,1.25 tick 差从哪来
+10. Patrick review #5 ★ Daily Bias 80%+ 硬闸 — **本 pivot 的 Phase 7 路径直接 cover**;Sprint 1.B 启动后,3 项 OPEN_QUESTIONS 走 LLM prompt 验证
+11. Observer Batch 1 五条:O-1.1/O-1.5 待 Patrick 决策是否升 ADR-011/012
 
 ## Last known-good environment
 

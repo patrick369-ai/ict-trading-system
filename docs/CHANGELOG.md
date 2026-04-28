@@ -5,6 +5,69 @@
 
 ---
 
+## [v1.5] - 2026-04-28
+
+### ⚠️ 战略 pivot — Pine→Python 全栈替代 from-scratch detector(Decision #26 / ADR-005)
+
+**触发**:Patrick 在 OB v2 整改完成后做战略层 review,识别出 from-scratch detector 路径与 Pine benchmark 体系存在战略级悖论(Phase 2 用 twingall 作 ground truth + 92.75% 通过 → Phase 3.OB 因 LuxAlgo SMC 不匹配 → Decision #24 跳硬闸 → Phase 3.OB v2 整改在错路径上精装修)。
+
+### Added
+- **Decision #26**:战略 pivot — Pine→Python 全栈替代 from-scratch(`instructions/Project_Memory_and_Strategy.md` Part 3.1)
+- **ADR-005**:Pine→Python translation policy(`docs/ADR/005-pine-to-python-translation-policy.md`)— 替代之前预占的 Internal Paper Broker(让位 ADR-006)
+- **NEW** `docs/PINE_TO_PYTHON_METHODOLOGY.md`:7 步翻译流程 + adapter wrap 模板 + ICT canon 偏离 SOP
+- **NEW** `docs/PINE_INDICATOR_INVENTORY.md`:每概念 Pine 候选清单(Sprint 1 起逐 detector 填充)
+- **NEW** Master propagation doc:`/mnt/e/ICT Trading Workshop/Decision_26_Strategic_Pivot_Master.md`(决策点列表 + 任务项目 + 加速计划 + propagation checklist)
+- **NEW** 跨会话 memory:`feedback_strategic_review_periodic.md`(战略 review 周期化 + 不要保护沉没成本)+ `project_strategic_pivot_pine_to_python.md`(current state)
+- `knowledge/conflicts.md` #033:战略 pivot lock(Pine→Python 全栈)
+- `knowledge/conflicts.md` #034:OB Pine 候选风险(swing-based vs candle-based,与 Decision #24 关联)
+
+### Changed
+- `docs/IMPLEMENTATION_PLAN.md` v1.4 → **v1.5** — Phase 3 / Phase 4 任务清单全部改 Pine→Python 路径;OB / Displacement 标 v3 redo;Phase 11(L2→L3)章节双轨化;经验时长 -50% 缩减
+- `docs/L2_TO_L3_METHODOLOGY.md`:加 reference 段引 `PINE_TO_PYTHON_METHODOLOGY.md`;detector 部分标 deprecated for new detectors;自构层(SOP / Entry Model / Confluence)继续用本文
+- `docs/ADR/`:Internal Paper Broker 让位 ADR-006(原占 ADR-005,无实文)
+- 全 detector 知识 yaml `implementation_strategy` 段加 `pine_to_python` 注:
+  - `knowledge/concepts/pda/{breaker_block,propulsion_block,unicorn_model,ote_zone,fair_value_gap,order_block}.yaml`
+  - `knowledge/concepts/structure/{mss,cisd,dealing_range,premium_discount,displacement}.yaml`
+  - `knowledge/concepts/liquidity/liquidity_sweep.yaml`
+- 全 detector 设计文档加 Decision #26 closing note:
+  - `docs/design/{order_block,fvg_detector,displacement,order_block_diagnosis}.md`
+- 全 detector 代码 module docstring 加 v3 redo 段:
+  - `src/ict_trader/pda_engine/{__init__,fvg,order_block,ifvg,displacement}.py`
+- `HANDOFF.md`:Current state 推 2026-04-28 战略 pivot;Open Loop 重排
+- 跨会话 memory `feedback_ict_canon_primacy.md`:追加 #26.H 段(Pine 翻译版仍以 ICT canon 为准)
+- `MEMORY.md` 索引:11 → 13 条(新增 2,删除 2 stale)
+
+### Deprecated / Sunset
+- ~~Phase 2 FVG/IFVG from-scratch detector(commits `d2e10cc` 及之前)~~ — Sprint 1.A v3 redo via twingall pinescript
+- ~~Phase 3.OB v2 from-scratch detector(commits `bcae61b` / `3dbe692`)~~ — Sprint 1.A v3 redo via Pine 候选(待 Patrick 选)
+- ~~Phase 3.Displacement from-scratch detector(commit `f248c38`)~~ — Sprint 1.A v3 redo or absorb 进 OB / MSS
+- 跨会话 memory `project_ob_v2_remediation.md` + `project_pine_benchmark_phase3.md`:被 Decision #26 subsume,删除
+
+### Strategic Rationale
+- **真差异化在 Phase 5/6/7**(Confluence + Entry Models + Daily Bias LLM),不是 detector 几何精度
+- **节省 6-7 周差异化预算** → Phase 7 Sprint 1 即启动(独立于 detector 进度)
+- **保留资产**:Pydantic schema(state machine + quality flags + validator + None convention,Decision #25 整改产物)+ 测试套(62 单测作 black-box specs)+ 知识库 yaml + L4 schema bridge — 是真有价值的部分
+- **抛弃**:detector 内部判据(commodity layer,Pine 社区已有更成熟实现)
+
+### 与既有 Decision 的关系
+- Decision #21/#23/#25 锁定原则在 Pine 翻译版仍 100% 适用
+- Decision #22(Phase 2 PILOT 收口)部分调整:Phase 2 detector 内部 redo,但收口判据继承
+- Decision #24(Phase 3.OB 跳 Pine benchmark 硬闸)被 Decision #26 subsume
+
+### Sprint 时间表(全栈 redo + 加速)
+- Sprint 1 (本周):Phase 2/3 redo via Pine + Phase 7 LLM Daily Bias 启动(并行)
+- Sprint 2:Phase 3 后续 4 detectors(Breaker/Propulsion/Unicorn/OTE)+ Phase 7 迭代
+- Sprint 3:Phase 4 全部 5 detectors + Phase 5 Confluence v0
+- Sprint 4:Phase 6 Entry Models + Phase 5 v1 + Phase 7 完善
+- Sprint 5+:Phase 10 Risk + Phase 11+ 上线 + Paper Trading
+
+**Phase 5 启动从 +6 周缩到 +3-4 周;Phase 7 启动从 +9 周缩到即时;Paper Trading 从 +14 周缩到 +9-10 周。**
+
+### Patrick Lock
+**完整决策签字**:2026-04-28(Patrick 拒绝沉没成本,Phase 2/3 detector 也 redo via Pine)
+
+---
+
 ## [v1.4.1] - 2026-04-28
 
 ### Phase 3.OB v2 整改 + 代码追改全栈完成

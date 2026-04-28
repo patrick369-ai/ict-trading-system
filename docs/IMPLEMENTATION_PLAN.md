@@ -1,12 +1,30 @@
-# ICT Trading System 实施计划书 v1.4
+# ICT Trading System 实施计划书 v1.5
 
 > **本文档作为项目 baseline,后续所有开发工作以此为准。**
 > **如有需求变更,先改本文档,再改代码。**
 
-**版本**:v1.4
+**版本**:**v1.5(战略 pivot 后)**
 **创建日期**:2026-04-23
-**最后更新**:2026-04-25(Phase 2 PILOT 收口 + Decision #21 / #22 落地)
+**最后更新**:**2026-04-28(Decision #26 战略 pivot 落地 — Pine→Python 全栈替代 from-scratch detector)**
 **状态**:ACTIVE BASELINE
+
+---
+
+## ⚠️ v1.5 核心变更 — Decision #26 战略 pivot(2026-04-28)
+
+**Patrick 在 OB v2 review 后期识别出 from-scratch detector 路径与 Pine benchmark 体系存在战略级悖论 → 全栈 pivot 到 Pine→Python 翻译路径**。
+
+**核心调整**:
+1. **所有 detector**(Phase 2 FVG/IFVG + Phase 3.OB/Displacement + Phase 3 后续 4 个 + Phase 4 全部 5 个)切换为 Pine→Python 翻译路径
+2. **Phase 2/3 已完成 detector v3 redo via Pine**(Patrick 拒绝沉没成本;schema/test/L4 bridge 资产保留)
+3. **Phase 5/6/7 主线加速** + 与 detector 翻译并行;**Phase 7 LLM Daily Bias Sprint 1 即启动**(独立 track,真差异化层最早触水)
+4. 节省 ~6-7 周差异化预算,直接投入 Phase 5/6/7
+5. 新方法论:`docs/PINE_TO_PYTHON_METHODOLOGY.md` + `docs/PINE_INDICATOR_INVENTORY.md`(NEW)
+6. 配套:ADR-005 Pine→Python policy / Decision #26 写入 Project_Memory_and_Strategy / conflicts #033 战略 pivot lock + #034 OB Pine 候选风险
+
+**详见**:`/mnt/e/ICT Trading Workshop/Decision_26_Strategic_Pivot_Master.md`(全局 propagation 主文档)
+
+**保留的 v1.3/v1.4 决策**:Decision #21(识别=几何/质量=flag)/ Decision #23(OB 三部分定义)/ Decision #25(quality flag fill convention)— 在 Pine 翻译版仍 100% 适用
 
 ---
 
@@ -729,49 +747,61 @@ Step 8: DoD 通过,进入下一个
 
 **前置条件**:阶段 2 PILOT 通过,方法论已验证
 
-**任务清单**(每个 PDA 都走完整流程):
+> ⚠️ **v1.5 战略调整(Decision #26 / ADR-005)**:Phase 3 全部 detector(包括已完成的 OB / Displacement)切换为 Pine→Python 翻译路径。每个 detector ~1-2 天(对比 from-scratch ~5-6 天),节省 ~3-4 周。详见 `docs/PINE_TO_PYTHON_METHODOLOGY.md` 7 步流程 + `docs/PINE_INDICATOR_INVENTORY.md` 候选清单。
+
+**任务清单**(每个 PDA 走 Pine→Python 7 步流程):
 
 - [ ] **Internal Paper Broker 实现(纯代码撮合)** — 新增任务(v1.1,参见 ADR-001 v2)
   - 新增 `adapters/broker/internal_paper.py`,按 BrokerAdapter interface 实现
   - 撮合参数(滑点、延迟等)参考 Phase 1-2 PILOT 的真实 TV UI 数据校准
   - Phase 4 切入生产路径,TV UI Adapter 降级为可选验证工具
-  - 需补写 ADR-005 记录撮合算法决策
-- [x] **Displacement detector**(v1.4 调整,从 Phase 4 提前) — 关联 Decision #23 + 冲突 #022 lock — **完成 (2026-04-26, commits `377650f`+`f248c38`)**
-  - `pda_engine/displacement.py` + `pda_engine/_geometry.py::crosses_candle_open()`
-  - 接口设计:**(II) anchor-parametrized** — `find_after(start_ts, anchor_resolver, direction)`
-  - state machine:detected → validated / faded
-  - 19/19 单测绿
-- [x] Order Block(`order_block.yaml` → `order_block.py`) — 4 variant: bullish/bearish × reversal/continuation — **完成 (2026-04-26, commits `bcae61b`+ Day 6)**
-  - 形成 = sweep(reversal_ob 必需)+ 反向 K cluster + displacement(close 穿 cluster 最后 K open)
-  - 调用 Displacement detector 而非内联判据
-  - sweep 简化版(扫前 N 根 swing H/L);Phase 4 sweep detector 上线后切真版
-  - 30/30 单测绿 + L4 demo schema bridge 4/4 eligible → valid Order
-  - Pine benchmark 路径调整(LuxAlgo SMC 口径不匹配,跳硬闸,详见 Decision #24)
-- [ ] Breaker Block(`breaker_block.yaml` → `breaker.py`)
-- [ ] Propulsion Block(`propulsion_block.yaml` → `propulsion_block.py`)
-  - 注意:mean_threshold = 0.5(YAML 已锁定)
-- [ ] Unicorn Model(`unicorn_model.yaml` → `unicorn.py`)
-  - 复合概念,依赖 Breaker + FVG
-- [ ] OTE Zone(`ote_zone.yaml` → `ote_zone.py`)
+  - **ADR 编号调整**:本任务 ADR 编号从 ADR-005 改为 **ADR-006**(ADR-005 让位 Pine→Python translation policy / Decision #26)
+- [⏳] **OB Pine→Python redo (v3)** — Sprint 1.A,Decision #26 全栈 redo
+  - 当前 v2 (commit `3dbe692`) detector 内部判据 v3 redo via Pine
+  - **Patrick 协助挑 OB Pine 候选**(候选:Drevax / +ts / ICT mentor;LuxAlgo SMC 是 swing-based 不优先,Decision #24 已确认)
+  - schema (Pydantic OrderBlock + state machine + quality flags + validator) 保留,internal 替换
+  - 测试套(32 单测)作 black-box behavioral specs,legitimate 差异走对齐
+  - 工时:~2 天(若 Pine 候选好);3+ 天(若需 adapter 层修正)
+- [⏳] **Displacement Pine→Python redo (v3)** — Sprint 1.A
+  - 当前 v2 (commit `f248c38`) detector 内部 redo via Pine
+  - 可能 absorb 进 OB / MSS 的 Pine 内部判据,或独立 Pine
+  - 工时:~0.5-1 天
+- [ ] **Breaker Block** — Pine→Python(`breaker_block.yaml` → `breaker.py`)Sprint 2
+  - 候选:LuxAlgo SMC Breaker / +ts ICT Breaker / Drevax
+  - 工时:~1.5 天
+- [ ] **Propulsion Block** — Pine→Python(`propulsion_block.yaml` → `propulsion_block.py`)Sprint 2
+  - 候选:LuxAlgo SMC Premium/Discount + ICT 社区 PB
+  - mean_threshold = 0.5(YAML 已锁定)
+  - 工时:~1 天
+- [ ] **Unicorn Model** — Pine→Python(`unicorn_model.yaml` → `unicorn.py`)Sprint 2
+  - 复合概念,可能多 Pine 输出组合(Breaker + FVG)
+  - 工时:~2 天
+- [ ] **OTE Zone** — Pine→Python(`ote_zone.yaml` → `ote_zone.py`)Sprint 2
+  - 候选:LuxAlgo SMC OTE / Drevax Fibonacci
+  - 0.62 / 0.705 / 0.79 三档(锁)
+  - 工时:~1 天
 
-> **v1.3 调整**:Inversion FVG(`inversion_fvg.yaml` → `ifvg.py`)**已移至 Phase 2**,和 FVG 一起聚焦完整实现(Patrick 节奏偏好:每个概念一次做完,不拆散)。见 memory 决策 15 / CHANGELOG v1.3。
-
-> **v1.4 调整**:Displacement detector 从 Phase 4 提前到 Phase 3(在 OB 之前实施)。理由:Phase 6 Entry Model 需要 displacement 事件流接口,detector 化必要性已经在 Phase 3 显现。Phase 4 任务表里的"Displacement Detector"项相应移除(已并入 Phase 3)。见 memory 决策 23 + conflicts #022 lock。
-
-**每个 PDA 必须**:
-- `/plan-eng-review` → design doc
-- 单元测试 ≥ 20 个边界
-- Sanity check(历史数据可视化)
-- `/review` 通过
-- 性能 < 10ms 单次检测
+**每个 PDA Pine→Python 7 步**(详见 `docs/PINE_TO_PYTHON_METHODOLOGY.md`):
+1. Pine 选优(Patrick TV 协助挑)
+2. +ts label fork 暴露 ground truth
+3. Python translation
+4. 与 +ts fork 输出对齐 ≥ 95%
+5. Adapter wrap(套用既有 Pydantic schema)
+6. 视觉 sanity(L4 demo + viz)
+7. Commit + 归档
 
 **DoD**:
-- 5 个核心 PDA 全部实现(OB / Breaker / Propulsion / Unicorn / OTE;IFVG 在 Phase 2 已完成)
-- 所有 sanity check 一致率 ≥ 85%
-- `/review` 全部通过
+- 5 个核心 PDA 全部 Pine→Python 翻译完成(OB v3 / Breaker / Propulsion / Unicorn / OTE)
+- IFVG 在 Phase 2 已 redo(同 Sprint 1.A)
+- 所有 +ts fork 对齐 ≥ 95%
+- 视觉 sanity Patrick pass
 - 整体性能:6 个 PDA 并行检测 < 50ms
 
-**经验时长**:3-4 周(每个 PDA 约 3-5 天)
+**经验时长**:**Sprint 1-2 ≈ 1.5-2 周**(对比原 v1.4 baseline 3-4 周;节省 ~50%)
+
+> **v1.3 调整(保留)**:Inversion FVG → Phase 2(Patrick 节奏偏好:每概念一次做完)
+> **v1.4 调整(保留)**:Displacement → Phase 3 提前(Decision #23)
+> **v1.5 调整**:全部 detector Pine→Python(Decision #26 / ADR-005);Phase 2/3 已完成 detector v3 redo
 
 ---
 
@@ -779,18 +809,34 @@ Step 8: DoD 通过,进入下一个
 
 **前置条件**:阶段 3 通过
 
-**任务清单**(同 PDA 流程):
+> ⚠️ **v1.5 战略调整(Decision #26 / ADR-005)**:Phase 4 全部 detector 走 Pine→Python 翻译路径。每个 ~1-2 天,合计 ~1-2 周(对比 from-scratch 路径 2-3 周;节省 ~30-40%)。
 
-- [ ] MSS Detector(5 步硬序)—— 最复杂,注意状态机
-- [ ] CISD Detector(Change in State of Delivery)
-- [x] ~~Displacement Detector(ATR 倍数 1.5 阈值)~~ — **v1.4 已移至 Phase 3**(纯几何 close-through-anchor 判据,与 Decision #21 + 冲突 #022 lock 关联;见 Phase 3 任务表 + Decision #23)
-- [ ] Liquidity Sweep Detector(BSL / SSL sweep)
-- [ ] Dealing Range 识别
-- [ ] Premium / Discount / Equilibrium 区分
+**任务清单**(每个 detector 走 Pine→Python 7 步流程):
 
-**DoD**:同 PDA 流程
+- [ ] **MSS Detector** — Pine→Python — Sprint 3,**最高优先**
+  - 理由:OB v3 的 formation_type 回填依赖此 detector(#019-r1)
+  - 候选:LuxAlgo SMC MSS / Drevax MSS
+  - 工时:~1.5 天
+- [ ] **Liquidity Sweep Detector**(BSL / SSL sweep) — Pine→Python — Sprint 3,**次高优先**
+  - 理由:OB v3 简化 sweep 切真版(Decision #24 留扩展点)
+  - 候选:LuxAlgo SMC Liquidity Sweep / Drevax Stop Hunt
+  - 工时:~1.5 天
+- [ ] **CISD Detector**(Change in State of Delivery) — Pine→Python — Sprint 3
+  - 关联:OB ↔ CISD 二元论(冲突 #005)
+  - 候选:LuxAlgo SMC + ICT 2022 mentorship 衍生
+  - 工时:~1.5 天
+- [ ] **Dealing Range** 识别 — Pine→Python — Sprint 3
+  - 候选少,可能要项目自构(若 Pine 不足)
+  - 工时:~1 天
+- [ ] **Premium / Discount / Equilibrium** 区分 — Pine→Python — Sprint 3
+  - 候选:LuxAlgo SMC Premium-Discount
+  - 简单几何(50% 中线)
+  - 工时:~1 天
+- [x] ~~Displacement Detector~~ — **v1.4 已移至 Phase 3**(v1.5 redo via Pine 同步)
 
-**经验时长**:2-3 周
+**DoD**:同 PDA 流程(Pine→Python 7 步 + +ts fork ≥ 95% 对齐 + 视觉 sanity)
+
+**经验时长**:**Sprint 3 ≈ 1-1.5 周**(对比原 v1.4 baseline 2-3 周;节省 ~50%)
 
 ---
 
@@ -1431,14 +1477,27 @@ ict-trader pause
 
 ---
 
-## Part 11: L2 → L3 代码翻译方法论
+## Part 11: 翻译方法论(双轨)
 
-**本章是本计划书最关键章节。内容独立产出到 `docs/L2_TO_L3_METHODOLOGY.md`**。
+> ⚠️ **v1.5 调整(Decision #26)**:Pine→Python 是 detector 主路径;L2→L3 from-scratch 是 Phase 5+ 自构层主路径。
 
-详见配套文件:`L2_to_L3_Code_Translation_Methodology.md`。
+### 11.1 Pine→Python(detector 主路径)
+**适用**:Phase 2-4 全部 PDA / Structure detector(包括已完成的 FVG / IFVG / OB / Displacement v3 redo)
+**详见**:`docs/PINE_TO_PYTHON_METHODOLOGY.md` 7 步流程
+**配套**:`docs/PINE_INDICATOR_INVENTORY.md` 候选清单
 
-核心要点:
-1. 每个 PDA/Structure/Entry 检测器都走标准 7 步翻译流程
+### 11.2 L2→L3 from-scratch(自构层主路径)
+**适用**:
+- Phase 5 Confluence Engine(SOP 编排)
+- Phase 6 Entry Models(SL/TP/qty 决策)
+- Phase 7 Daily Bias LLM(narrative 推理)
+- Phase 10 Risk Manager / Position Manager
+- Phase 1 BrokerAdapter / DataPipeline / TV MCP(基础设施 — 已完成)
+
+**详见配套文件**:`docs/L2_TO_L3_METHODOLOGY.md`
+
+核心要点(自构层适用):
+1. 每个 SOP / Entry Model / Engine 走标准 7 步翻译流程
 2. 视觉化 Sanity Check 是硬性要求,不能跳过
 3. gstack `/plan-eng-review` 在实现前运行
 4. gstack `/review` 在实现后运行
@@ -1455,6 +1514,11 @@ ict-trader pause
 
 **版本历史**:
 - v1.0(2026-04-23):初始版本
+- v1.1(2026-04-24):Phase 2 启动 + IFVG 并入 Phase 2(决策 15)
+- v1.2(2026-04-24):IFVG / Displacement Phase 调整
+- v1.3(2026-04-24):baseline 升级(决策 14)
+- v1.4(2026-04-25):Phase 2 PILOT 收口 + Phase 3 启动 + Decision #21/#22 落地
+- **v1.5(2026-04-28):Decision #26 战略 pivot — Pine→Python 全栈替代 from-scratch detector;Phase 5/6/7 主线加速;Phase 7 Sprint 1 即启动;新方法论 PINE_TO_PYTHON_METHODOLOGY + PINE_INDICATOR_INVENTORY;ADR-005 改 Pine policy(Internal Paper Broker 让位 ADR-006);保留 Decision #21/#23/#25 锁定原则**
 - v1.1(2026-04-24):ADR-001 升级到 v2(TV UI Paper → Internal Paper → Tradovate 三段式),新增 ADR-004(TradingView MCP 使用边界)。Part 4 Phase 1/3 任务表相应调整,Part 5 ADR-006 标记为 SUPERSEDED。
 - v1.2(2026-04-24):Part 2.3.2 Broker Abstraction code block 改为精简说明 + 指向 ADR-001 v2 / `adapters/broker/base.py` 权威源,对齐 9 方法 contract + `BrokerCapabilities` + 状态机。原 6 方法 code block(含 `connect` / `get_market_data`)移除,市场数据脱钩到 `DataSource`(ADR-002 v2)。遵循 Part 5 ADR-006 的 supersede 处理 pattern,避免 baseline 与实现双份维护。
 - v1.3(2026-04-24):Phase 2 scope 扩展到 **FVG + IFVG 完整实现**(原 v1.0-v1.2 把 IFVG 归到 Phase 3),Phase 3 任务表移除 "Inversion FVG" 项并把 DoD 从 6 个 PDA 改为 5 个。触发自 Patrick 节奏偏好 "每个概念聚焦解决,不拆散"。Phase 2 任务表同步增加:可翻译性诊断前置步骤、Pine benchmark 指标选定流程、IFVG detector 实现 + 测试 + 可视化。Sanity check 数据窗口口径从 "NQ 过去 1 个月 5m" 放宽为 "Stage C 能拉到的短窗口高分辨率 + 人眼审视,不足再回补 Stage D"。配套 memory 决策 13-15 + CHANGELOG v1.3。
