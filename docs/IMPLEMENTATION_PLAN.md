@@ -1,12 +1,31 @@
-# ICT Trading System 实施计划书 v1.5
+# ICT Trading System 实施计划书 v1.6
 
 > **本文档作为项目 baseline,后续所有开发工作以此为准。**
 > **如有需求变更,先改本文档,再改代码。**
 
-**版本**:**v1.5(战略 pivot 后)**
+**版本**:**v1.6(Taxonomy v2.1 重构后)**
 **创建日期**:2026-04-23
-**最后更新**:**2026-04-28(Decision #26 战略 pivot 落地 — Pine→Python 全栈替代 from-scratch detector)**
+**最后更新**:**2026-04-28(Decision #27 / Taxonomy v2.1 全栈重构 — 5 层架构 + 7 类 ~50 atoms 重列)**
 **状态**:ACTIVE BASELINE
+
+---
+
+## ⚠️ v1.6 核心变更 — Decision #27 Taxonomy v2.1 重构(2026-04-28)
+
+**Patrick 在 Decision #26 后续讨论中点出**:(1) 当前 GLOSSARY 分类是工程视角不是 ICT canonical;(2) PDA / SOP / Engine 是三层概念应显式分;(3) Layer 1 atoms 漏 14 个 ICT 经典(BOS / Inducement / Swing Point / VI / BPR / Suspension Block / NMO / True Day Open / RTH Open / M90 H/L / Mitigation / Rejection / NY Opening Gap / RTH Opening Gap)。
+
+**核心调整**:
+1. **5 层架构显式化**:Layer 0 Data → Layer 1 Atoms → Layer 2 Detectors → Layer 3 SOPs → Layer 4 Engines → Layer 5 System
+2. **关键区分**:SOP yaml = 数据(规则声明),Engine = 代码(规则执行器);一个 Engine 跑多个 SOP
+3. **Layer 1 Atoms 7 类**(共 ~50 个):A. Internal Liquidity (Gap) / B. Delivery State Change / C. Key Levels / D. External Liquidity / F1. Events / F2. Narrative / F3. Time + F4. Foundation
+4. **目录重组**:`pda/` `liquidity/` `structure/` `bias/` → `gap/` `delivery/` `key_level/` `external_liq/` `event/` `narrative/`
+5. **新建 14 个 atom yaml + 1 SOP yaml**(详见 Decision #27 / 主文档)
+6. **8 个 Layer 4 Engine 显式化**(Bias / Confluence / Plan / Entry / Risk / Position / Review / Notification)
+7. **6 个 small Q lock**:Stop Hunt variant / MMSM 平级 / Inducement 独立 / Swing Point 独立 / Engine SOP 双层命名 / Trading Plan SOP 新建
+
+**详见**:`/mnt/e/ICT Trading Workshop/Taxonomy_v2.1_Architecture_Layered.md`(主文档)+ `instructions/Project_Memory_and_Strategy.md` Decision #27 + `knowledge/GLOSSARY.md` v2.0(全栈重写)
+
+**保留**:Decision #21/#23/#25/#26 锁定原则在 v2.1 atoms 全部继承
 
 ---
 
@@ -1528,4 +1547,9 @@ ict-trader pause
 
 ---
 
-**END OF IMPLEMENTATION PLAN v1.0**
+- **v1.5 (2026-04-28)**:Decision #26 战略 pivot — Pine→Python 全栈替代 from-scratch detector;Phase 5/6/7 主线加速;Phase 7 Sprint 1 即启动;新方法论 `docs/PINE_TO_PYTHON_METHODOLOGY.md` + `docs/PINE_INDICATOR_INVENTORY.md`;ADR-005 改 Pine policy;保留 Decision #21/#23/#25 锁定原则
+- **v1.6 (2026-04-28)**:Decision #27 / Taxonomy v2.1 全栈重构 — 5 层架构(Atoms/Detectors/SOPs/Engines/System)+ 7 类 ~50 atoms 显式;corpus 目录从 `pda/` `liquidity/` `structure/` `bias/` 4 子目录重组到 `gap/` `delivery/` `key_level/` `external_liq/` `event/` `narrative/` 6 子目录(+ time/ + meta/ 保留);新建 14 个 atom yaml + 1 SOP yaml(trading_plan_synthesis);Stop Hunt 作 LIQUIDITY_SWEEP variant;MMSM 独立 yaml 与 MMBM 平级;Inducement / BOS / Swing Point 独立 yaml;8 个 Layer 4 Engine 显式化;GLOSSARY v1.0 → v2.0(全栈重写);关联 conflicts.md #035
+
+---
+
+**END OF IMPLEMENTATION PLAN v1.6**

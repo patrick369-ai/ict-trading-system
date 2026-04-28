@@ -5,6 +5,76 @@
 
 ---
 
+## [v1.6] - 2026-04-28
+
+### ⚠️ Taxonomy v2.1 全栈重构(Decision #27 / conflicts #035)
+
+**触发**:Patrick 在 Decision #26 后续讨论中点出 — (1) 当前 GLOSSARY 分类(`pda/` `liquidity/` `structure/`)是工程视角不是 ICT canonical 视角;(2) PDA / SOP / Engine 是三层概念应显式分;(3) Layer 1 atoms 漏 14 个 ICT 经典(BOS / Inducement / Swing Point / VI / BPR / Suspension Block / NMO / True Day Open / RTH Open / M90 H/L / Mitigation / Rejection / NY Opening Gap / RTH Opening Gap)。
+
+### Added
+- **Decision #27**:Taxonomy v2.1 全栈重构(`instructions/Project_Memory_and_Strategy.md` Part 3.1)
+- **5 层架构显式化**:Layer 0 Data → Layer 1 Atoms → Layer 2 Detectors → Layer 3 SOPs → Layer 4 Engines → Layer 5 System
+- **8 个 Layer 4 Engine 显式列**:Bias / Confluence / Trading Plan Synthesizer / Entry / Risk Manager / Position Manager / Review / Notification
+- **6 子目录** under `knowledge/concepts/`:`gap/` `delivery/` `key_level/` `external_liq/` `event/` `narrative/`(替代旧 `pda/` `liquidity/` `structure/` `bias/`)
+- **14 个新 atom yaml**:
+  - `gap/`:bpr / volume_imbalance / ny_opening_gap (scaffold) / rth_opening_gap / suspension_block
+  - `delivery/`:rejection_block / mitigation_block(从 tier2 升正式)
+  - `key_level/`:nmo / true_day_open / rth_open
+  - `external_liq/`:m90_high_low
+  - `event/`:bos / inducement / swing_point
+- **1 个新 SOP yaml**:`sops/analysis/trading_plan_synthesis.yaml`(Phase 8 Trading Plan Synthesizer)
+- `knowledge/conflicts.md` #035:Taxonomy v2.1 全栈重构 lock(Patrick 2026-04-28)
+- 主文档:`/mnt/e/ICT Trading Workshop/Taxonomy_v2.1_Architecture_Layered.md`
+
+### Changed
+- `docs/IMPLEMENTATION_PLAN.md` v1.5 → **v1.6** — 加 Decision #27 段说明 5 层架构 + 7 类 atoms + 6 子目录 + 14 新 yaml
+- `knowledge/GLOSSARY.md` v1.0 → **v2.0** — 全栈重写,按 v2.1 7 类 atoms 重组 50 个 concepts + 31 SOPs(原 34 + 30);Layer 4 Engines 显式列;内部速查表更新 LIQUIDITY_SWEEP variants(Stop Hunt / Stop Raid)+ INDUCEMENT/SWING_POINT/BPR/VI/MMSM 等新 variants;冲突锁定项速查更新到 #035
+- 27 个现有 yaml 迁移到新目录(git mv 保留历史):
+  - `pda/{order_block,breaker_block,propulsion_block}.yaml` → `delivery/`
+  - `pda/{ote_zone,mean_threshold,ce}.yaml` → `key_level/`
+  - `pda/{fair_value_gap,inversion_fvg}.yaml` → `gap/`
+  - `pda/unicorn_model.yaml` DELETED(已是 sops/entry/unicorn.yaml,概念下沉为 SOP)
+  - `liquidity/{bsl,ssl,equal_highs_lows,htf_key_levels,draw_on_liquidity}.yaml` → `external_liq/`
+  - `liquidity/liquidity_void.yaml` → `gap/`
+  - `liquidity/liquidity_sweep.yaml` → `event/`(category 改 event;Stop Hunt 作 variant)
+  - `structure/{mss,cisd,displacement}.yaml` → `event/`
+  - `structure/{mmbm,mmsm,mmxm,power_of_3,weekly_range_profile}.yaml` → `narrative/`
+  - `structure/{dealing_range,ipda_lookback,premium_discount}.yaml` → `key_level/`
+  - `bias/*.yaml` → `narrative/`
+  - `meta/smt_divergence.yaml` → `event/`
+  - `time/{nwog,ndog}.yaml` → `gap/`(Internal Liquidity Gap,不是时间)
+- 修复 13 个 pre-existing yaml 语法 bug(嵌套引号 / note 字段与 list 同级)
+- `event/liquidity_sweep.yaml`:category 从 liquidity 改 event;Stop Hunt / Stop Raid 标 variants(Decision #27 6 Q lock #1)
+
+### 6 个 small Q lock(Patrick 2026-04-28)
+1. Stop Hunt = LIQUIDITY_SWEEP variant ✅
+2. MMSM 独立 yaml 与 MMBM 平级,MMXM 作父 ✅
+3. Inducement 独立 yaml 进 F1 Event ✅
+4. Swing Point Detection 独立 atom(F4 基础) ✅
+5. SOP yaml + Engine py 两个都有(本就两层) ✅
+6. Trading Plan Synthesis SOP 新建(Phase 8) ✅
+
+### Strategic Rationale
+- **工程视角分类 ≠ ICT canonical 概念视角分类**:工程按"实现需要"分,canonical 按"语义本质"分
+- **Layer 1 atoms 必须按 ICT canon 分类**,Layer 3 SOPs 按"流程产出"分类
+- **PDA / SOP / Engine 三层显式化**避免后续概念边界争议(原 `CONFLUENCE_ENGINE_SOP` 命名混淆 SOP 和 Engine 边界)
+- Decision #21 / #23 / #25 / #26 锁定原则在 v2.1 atoms 全部继承
+
+### 与既有 Decision 的关系
+- Decision #21 / #23 / #25 / #26 锁定原则全部继承
+- conflict #002 / #012 / #019-r1 / #022 / #024 / #033 / #034 全部仍 locked
+
+### Sprint 1 启动条件更新
+- Decision #27 全局 propagation 完成 ★(本 commit)
+- Patrick TV 协助挑 Pine 候选(按 v2.1 重写后的 Pine_Inventory)
+- corpus 重组完成 ✅
+- → 然后启 Sprint 1.A detector redo + Sprint 1.B Phase 7 LLM 并行
+
+### Patrick Lock
+**完整决策签字**:2026-04-28(Patrick 6 Q 全部 lock,Taxonomy v2.1 重构进 baseline)
+
+---
+
 ## [v1.5] - 2026-04-28
 
 ### ⚠️ 战略 pivot — Pine→Python 全栈替代 from-scratch detector(Decision #26 / ADR-005)

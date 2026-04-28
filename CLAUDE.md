@@ -24,17 +24,22 @@
 
 **每次新对话开始时,你必须先读以下文档,否则不能开始干活**:
 
-1. `docs/IMPLEMENTATION_PLAN.md` v1.5 — 项目 baseline,所有工作依据
-2. **`docs/PINE_TO_PYTHON_METHODOLOGY.md`** — **detector 主路径方法论**(Phase 2-4 全部 detector 实施必读;Decision #26 / ADR-005)
-3. **`docs/PINE_INDICATOR_INVENTORY.md`** — Pine 候选清单(detector 启动前查)
-4. `docs/L2_TO_L3_METHODOLOGY.md` — from-scratch 方法论(**仅** Phase 5+ 自构层用:SOP / Entry Model / Confluence / Risk Manager)
-5. `knowledge/README.md` — 知识库说明
-6. `knowledge/GLOSSARY.md` — 术语表
-7. `knowledge/conflicts.md` — 冲突裁决记录(锁定参数 / 歧义处理)
+1. `docs/IMPLEMENTATION_PLAN.md` **v1.6** — 项目 baseline,所有工作依据
+2. **`knowledge/GLOSSARY.md` v2.0** — 术语表 + 5 层架构 + 7 类 ~50 atoms 总览(Decision #27)
+3. **`docs/PINE_TO_PYTHON_METHODOLOGY.md`** — **detector 主路径方法论**(Phase 2-4 全部 detector 实施必读;Decision #26 / ADR-005)
+4. **`docs/PINE_INDICATOR_INVENTORY.md`** — Pine 候选清单(detector 启动前查)
+5. `docs/L2_TO_L3_METHODOLOGY.md` — from-scratch 方法论(**仅** Phase 5+ 自构层用:SOP / Entry Model / Confluence / Risk Manager)
+6. `knowledge/README.md` — 知识库说明
+7. `knowledge/conflicts.md` — 冲突裁决记录(尤其 #033/#034/#035 战略锁)
 8. `docs/ADR/` 下的所有文件(尤其 **ADR-005 Pine→Python translation policy**)
-9. **`/mnt/e/ICT Trading Workshop/Decision_26_Strategic_Pivot_Master.md`** — 战略 pivot 主文档(决策点 + Sprint 时间表 + propagation checklist)
+9. **`/mnt/e/ICT Trading Workshop/Decision_26_Strategic_Pivot_Master.md`** — Pine pivot 战略主文档
+10. **`/mnt/e/ICT Trading Workshop/Taxonomy_v2.1_Architecture_Layered.md`** — Taxonomy v2.1 主文档(5 层架构 + 7 类 atoms + 8 Engines + 跨层引用矩阵)
 
-> ⚠️ **2026-04-28 战略 pivot(Decision #26)**:detector 实施切到 Pine→Python 翻译路径。Phase 2 FVG/IFVG + Phase 3.OB/Displacement v3 redo via Pine(Sprint 1.A);Phase 7 LLM Daily Bias Sprint 1.B 即启动并行;Phase 5/6 加速到 Sprint 3-4。**不要回到 from-scratch detector 路径**(已完成的也要 redo via Pine,Patrick 拒绝沉没成本)。
+> ⚠️ **2026-04-28 双战略调整**:
+> - **Decision #26**(战略 pivot):detector 实施切到 Pine→Python 翻译路径。Phase 2/3 已完成 detector v3 redo via Pine;**不要回到 from-scratch detector 路径**(Patrick 拒绝沉没成本)
+> - **Decision #27**(Taxonomy v2.1):corpus 目录从 `pda/ liquidity/ structure/ bias/` 切到 `gap/ delivery/ key_level/ external_liq/ event/ narrative/` + time/ + meta/;5 层架构(Atoms/Detectors/SOPs/Engines/System)显式化;**SOP yaml = 数据,Engine = 代码,二者两层不要混淆**
+
+> Phase 7 LLM Daily Bias Sprint 1.B 即启动并行(独立于 detector taxonomy);Phase 5/6 Sprint 3-4 启动。
 
 **读完后给用户一份"上下文确认"摘要,列出:**
 - 当前项目处于哪个阶段

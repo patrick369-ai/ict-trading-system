@@ -2,9 +2,12 @@
 
 > **For the next agent picking up this project**: read this file first, then follow `CLAUDE.md` MANDATORY FIRST READ.
 
-## Current state (2026-04-28 — ⚠️ Decision #26 战略 pivot 启动,全栈 redo via Pine→Python)
+## Current state (2026-04-28 — ⚠️ Decision #26 + #27 全栈 propagation 完成,等 Patrick 选 Pine 候选启 Sprint 1)
 
-> **重大战略调整**:Patrick 在 OB v2 整改完成后做战略层 review,识别出 from-scratch detector 与 Pine benchmark 体系存在战略级悖论 → 全栈 pivot。详见 `/mnt/e/ICT Trading Workshop/Decision_26_Strategic_Pivot_Master.md` + ADR-005 + IMPLEMENTATION_PLAN v1.5。
+> **两个连续战略调整**:
+> - **Decision #26**(2026-04-28):Pine→Python 全栈替代 from-scratch detector
+> - **Decision #27**(2026-04-28):Taxonomy v2.1 重构 — 5 层架构 + 7 类 ~50 atoms + corpus 重组
+> 详见 `/mnt/e/ICT Trading Workshop/{Decision_26_Strategic_Pivot_Master,Taxonomy_v2.1_Architecture_Layered}.md` + ADR-005 + IMPLEMENTATION_PLAN v1.6 + GLOSSARY v2.0。
 
 - **Phase**: **战略 pivot 进行中**(Sprint 0 propagation + Sprint 1 启动准备)
 - **Decision #26 状态**:Sprint 0 全局 propagation 进行中(本 commit 即落地)
@@ -43,9 +46,12 @@
 4. **`docs/IMPLEMENTATION_PLAN.md` v1.3** — 15-phase roadmap + ADR references
 5. **`docs/design/fvg_detector.md` v4** — current Phase 2 design artifact (with §3.7 铁则 + §15 Pine 矩阵)
 
-## Decision #21/#23/#24/#25/#26 铁则(跨 detector 适用)
+## Decision #21/#23/#24/#25/#26/#27 铁则(跨 detector 适用)
 
 > **Decision #26**(2026-04-28 战略 pivot):所有 detector 走 Pine→Python 翻译路径(包括已完成 Phase 2/3)。Phase 5/6/7 主线加速;Phase 7 LLM Daily Bias Sprint 1 即启动。详见 `/mnt/e/ICT Trading Workshop/Decision_26_Strategic_Pivot_Master.md` + ADR-005 + `docs/PINE_TO_PYTHON_METHODOLOGY.md`。
+>
+> **Decision #27**(2026-04-28 Taxonomy v2.1):5 层架构(Atoms / Detectors / SOPs / Engines / System)+ 7 类 ~50 atoms 显式化;6 子目录(`gap/` `delivery/` `key_level/` `external_liq/` `event/` `narrative/`)+ time/ + meta/;14 新 atom yaml + 1 SOP(trading_plan_synthesis);Stop Hunt 作 LS variant;MMSM 独立;Inducement / BOS / Swing Point 独立。详见 `/mnt/e/ICT Trading Workshop/Taxonomy_v2.1_Architecture_Layered.md` + GLOSSARY v2.0 + IMPLEMENTATION_PLAN v1.6 + conflicts.md #035。
+
 
 
 
