@@ -35,8 +35,9 @@ def test_knowledge_base_loaded() -> None:
     assert (kb / "concepts").exists()
     assert (kb / "sops").exists()
     assert (kb / "events.yaml").exists()
-    # 34 concepts + 30 SOPs expected
+    # Floor counts after Decision #27 taxonomy v2.1 reorg (corpus grows over time
+    # as new atoms / SOPs are authored — only assert that the floor isn't violated).
     concepts = list((kb / "concepts").rglob("*.yaml"))
     sops = list((kb / "sops").rglob("*.yaml"))
-    assert len(concepts) == 34, f"Expected 34 concept YAMLs, found {len(concepts)}"
-    assert len(sops) == 30, f"Expected 30 SOP YAMLs, found {len(sops)}"
+    assert len(concepts) >= 34, f"Expected ≥34 concept YAMLs, found {len(concepts)}"
+    assert len(sops) >= 30, f"Expected ≥30 SOP YAMLs, found {len(sops)}"

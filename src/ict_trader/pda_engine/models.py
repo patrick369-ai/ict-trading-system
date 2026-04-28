@@ -373,3 +373,136 @@ class OrderBlock(BaseModel):
         data["state"] = new
         data["state_history"] = [*self.state_history, (new, ts)]
         return OrderBlock(**data)
+
+
+# ---------------------------------------------------------------------------
+# Breaker Block (Sprint 1.A.3 — derived from OB.BROKEN per LuxAlgo Pine
+# `element.breaker := true` semantics. Pine source URL:
+# https://www.tradingview.com/v/ib4uqBJx/, © LuxAlgo, CC BY-NC-SA 4.0)
+# ---------------------------------------------------------------------------
+
+
+class BreakerState(StrEnum):
+    """Breaker lifecycle (per knowledge/concepts/delivery/breaker_block.yaml §states).
+
+    Adapted to LuxAlgo OB-derived path:
+        FORMED       — parent OB just transitioned to BROKEN, breaker emitted
+        TESTED       — price has re-entered the breaker zone (acts in inverted role)
+        VALIDATED    — price reacted from breaker by ≥ 50% size (terminal, success)
+        INVALIDATED  — price closed through breaker (terminal, failed inversion)
+
+    Note vs yaml: ``potential`` omitted (handled by parent OB lifecycle);
+    ``inverted`` renamed to ``INVALIDATED`` for clarity (no INVERSION_BREAKER
+    spawn — that's tier2 deferred per yaml notes).
+    """
+
+    FORMED = "formed"
+    TESTED = "tested"
+    VALIDATED = "validated"
+    INVALIDATED = "invalidated"
+
+
+_BREAKER_TRANSITIONS: dict[BreakerState, frozenset[BreakerState]] = {
+    BreakerState.FORMED: frozenset({BreakerState.TESTED, BreakerState.INVALIDATED}),
+    BreakerState.TESTED: frozenset({BreakerState.VALIDATED, BreakerState.INVALIDATED}),
+    BreakerState.VALIDATED: frozenset(),
+    BreakerState.INVALIDATED: frozenset(),
+}
+
+
+class IllegalBreakerTransitionError(ValueError):
+    """Tried to advance a BreakerBlock past a terminal state or skip."""
+
+
+class BreakerBlock(BaseModel):
+    """Order-flow inversion footprint — flips role of a broken OB.
+
+    Per LuxAlgo Pine `element.breaker := true` (line ~810): when an OB body-
+    closes through its boundary, the OB is "broken" and now acts in the
+    OPPOSITE role on retest. Bullish OB (support) → broken → acts as resistance
+    (Bearish Breaker). Bearish OB (resistance) → broken → acts as support
+    (Bullish Breaker).
+
+    Direction convention (matches breaker_block.yaml roles):
+        - parent_ob.direction == BULLISH (was support) → BreakerBlock.direction
+          = BEARISH (now resistance, "-BB")
+        - parent_ob.direction == BEARISH (was resistance) → BreakerBlock.direction
+          = BULLISH (now support, "+BB")
+
+    Geometry inherits parent OB top / bottom unchanged. The same price zone is
+    reused — only the role / direction flips.
+
+    LuxAlgo simplification (Sprint 1.A.3 / Decision #26):
+        ICT canonical Breaker requires ``sweep + MSS`` confluence at formation
+        (yaml §formation_sequence). LuxAlgo Pine treats Breaker purely as
+        "broken OB → inverted role"; our v3 follows the LuxAlgo path. Phase 4
+        MSS detector backfills ``mss_confirmed`` quality flag retroactively.
+
+    Quality flags (Decision #21 — never reject formation):
+        - mss_confirmed:        Phase 4 MSS detector backfill (None = unknown)
+        - htf_aligned:          Phase 7 Bias backfill
+        - in_killzone:          Phase 5 time engine backfill
+        - at_htf_pda:            Phase 5 Confluence backfill
+        - parent_had_stop_hunt: pulled from parent OB.had_stop_hunt_through_ob
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    parent_ob_id: UUID
+    symbol: str
+    timeframe: Timeframe
+
+    # OPPOSITE of parent_ob.direction (role flip, see class docstring).
+    direction: FVGDirection
+
+    # Geometry inherited from parent OB.
+    top: Decimal
+    bottom: Decimal
+    formed_ts: datetime  # bar ts at which parent OB transitioned to BROKEN
+    parent_ob_displacement_id: UUID  # link back to original displacement context
+
+    state: BreakerState = BreakerState.FORMED
+    state_history: list[tuple[BreakerState, datetime]] = Field(default_factory=list)
+
+    # Quality flags — None = pending phase backfill (Decision #21 / §3.8).
+    mss_confirmed: bool | None = None  # Phase 4 MSS detector
+    htf_aligned: bool | None = None  # Phase 7 Bias
+    at_htf_pda: bool | None = None  # Phase 5 Confluence
+    in_killzone: bool | None = None  # Phase 5 time engine
+    parent_had_stop_hunt: bool = False  # carried from parent OB.had_stop_hunt_through_ob
+
+    @model_validator(mode="after")
+    def _validate_geometry(self) -> BreakerBlock:
+        if self.top <= self.bottom:
+            raise ValueError(f"BreakerBlock top ({self.top}) must be > bottom ({self.bottom})")
+        return self
+
+    @property
+    def ce(self) -> Decimal:
+        """Mean Threshold = (top + bottom) / 2 — primary reaction level."""
+        return (self.top + self.bottom) / Decimal(2)
+
+    @property
+    def size(self) -> Decimal:
+        return self.top - self.bottom
+
+    @staticmethod
+    def check_transition(old: BreakerState, new: BreakerState) -> None:
+        if old == new:
+            return
+        allowed = _BREAKER_TRANSITIONS[old]
+        if new not in allowed:
+            raise IllegalBreakerTransitionError(
+                f"illegal Breaker transition {old.value} -> {new.value}; "
+                f"allowed from {old.value}: {sorted(s.value for s in allowed)}"
+            )
+
+    def transition(self, new: BreakerState, ts: datetime) -> BreakerBlock:
+        self.check_transition(self.state, new)
+        if new == self.state:
+            return self
+        data = self.model_dump()
+        data["state"] = new
+        data["state_history"] = [*self.state_history, (new, ts)]
+        return BreakerBlock(**data)

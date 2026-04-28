@@ -34,8 +34,8 @@
 
 | Python 文件 | atom | 翻译日期 | LuxAlgo Pine line range | 对齐度 | 备注 |
 |---|---|---|---|---|---|
-| (TBD — Sprint 1.A.2 OB v3) | `ORDER_BLOCK` | 2026-04-29 | line ~750-840 | 待跑测试验证 | candle-based(Decision #24 悖论解除)|
-| (TBD — Sprint 1.A.3 Breaker) | `BREAKER_BLOCK` | TBD | OB.breaker 字段派生 | TBD | OB 派生属性,非独立 detector |
+| `src/ict_trader/pda_engine/order_block.py` v3 | `ORDER_BLOCK` | 2026-04-29 | line ~750-840 | 测试 18/18 通过 | candle-based(Decision #24 悖论解除)commit 75d5068 |
+| `src/ict_trader/pda_engine/breaker.py` | `BREAKER_BLOCK` | 2026-04-29 | line ~810 (element.breaker:=true) | 测试 21/21 通过 | OB 派生路径 → BROKEN ts emit BreakerBlock(direction 反色) |
 | (TBD — Sprint 1.A.4 MSS+BOS) | `MSS` `BOS` | TBD | line ~340-380 | TBD | combined detector |
 | (TBD — Sprint 1.A.5 BSL/SSL) | `BSL` `SSL` | TBD | line ~440 | TBD | swing cluster |
 | (TBD — Sprint 2 BPR) | `BPR` | TBD | line ~570 | TBD | FVG bull ∩ FVG bear overlap |

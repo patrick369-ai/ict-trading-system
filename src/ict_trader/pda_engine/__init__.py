@@ -14,6 +14,7 @@ Displacement detector pulled forward from Phase 4 (Decision #23).
 """
 
 from .base import PDADetector, PDAError, PDAInputError
+from .breaker import BreakerConfig, BreakerDetector
 from .displacement import (
     Displacement,
     DisplacementCandidate,
@@ -27,10 +28,13 @@ from .ifvg import IFVGConfig, IFVGDetector
 from .models import (
     FVG,
     IFVG,
+    BreakerBlock,
+    BreakerState,
     FVGDirection,
     FVGState,
     FVGStrength,
     IFVGState,
+    IllegalBreakerTransitionError,
     IllegalFVGTransitionError,
     IllegalIFVGTransitionError,
     IllegalOBTransitionError,
@@ -43,6 +47,10 @@ from .order_block import OrderBlockConfig, OrderBlockDetector
 __all__ = [
     "FVG",
     "IFVG",
+    "BreakerBlock",
+    "BreakerConfig",
+    "BreakerDetector",
+    "BreakerState",
     "Displacement",
     "DisplacementCandidate",
     "DisplacementConfig",
@@ -56,6 +64,7 @@ __all__ = [
     "IFVGConfig",
     "IFVGDetector",
     "IFVGState",
+    "IllegalBreakerTransitionError",
     "IllegalDisplacementTransitionError",
     "IllegalFVGTransitionError",
     "IllegalIFVGTransitionError",

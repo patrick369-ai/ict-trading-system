@@ -881,3 +881,38 @@ Phase 4 MSS detector 上线后按 displacement 方向 vs LTF 趋势方向回填�
 - 工程视角分类 ≠ ICT canonical 概念视角分类;Layer 1 atoms 必须按 ICT canon 分,Layer 3 SOPs 按流程分
 - PDA / SOP / Engine 三层显式化避免后续概念边界争议
 - Decision #21 "识别 = 几何/结构条件" 中"结构"包括 atom 之间的组合关系(OB ⊃ Cluster+Displacement+Sweep)
+
+---
+
+## #036: LuxAlgo Breaker simplification vs ICT canonical (B 类,2026-04-29 lock,Decision #26)
+
+**位置**:`src/ict_trader/pda_engine/breaker.py` Sprint 1.A.3 + `knowledge/concepts/delivery/breaker_block.yaml` formation_sequence
+
+**冲突内容**:Breaker 形成判据在 LuxAlgo Pine vs ICT canonical (yaml) 不一致。
+
+- **ICT canonical (yaml §formation_sequence)**:5 步严格判据 — swing identification → liquidity sweep → reverse displacement → MSS body close-through → 反色 K = Breaker
+- **LuxAlgo Pine (line ~810)**:简化为 `if min(close, open) < element.btm: element.breaker := true`,即 OB body close-through OB 边界 → breaker = true(role flip)
+- **LuxAlgo 不显式要求 sweep + MSS confluence**;只要 OB 被 mitigate / broken 就标 breaker
+
+**Patrick 权威裁决**(隐含,Decision #26 LuxAlgo 4-Q lock 整体策略):**采用 LuxAlgo Pine 简化路径作 v3 实施**,Phase 4 MSS detector 上线后回填 `mss_confirmed` quality flag(Decision #21 quality flag 不作 emit gate)。
+
+**实施细节**:
+- v3 BreakerDetector 派生于 OrderBlockDetector(scan_closed_bars 调 OB.scan + derive_from_obs)
+- OB 进入 OBState.BROKEN → 在 BROKEN ts 发射 BreakerBlock
+- BreakerBlock.direction = 反色 OB.direction(role flip:bullish OB / support → bearish breaker / resistance,反之亦然)
+- Geometry 继承 OB.high/low 不变(同 zone 反向角色)
+- BreakerState 自有 4 状态(FORMED → TESTED → VALIDATED / INVALIDATED)
+- mss_confirmed=None 默认(Phase 4 MSS detector 回填)
+
+**与 ICT canonical 偏离**:
+- LuxAlgo "broken OB = breaker" 包括非 sweep+MSS context 的 OB(纯 trend 反转也产生)
+- ICT canonical 要求 sweep + structure shift,更严格
+- 偏离风险:LuxAlgo 路径产 breaker 数量 > ICT canonical;Phase 5 Confluence Engine 通过 mss_confirmed quality flag 过滤可恢复严格 ICT 语义(Decision #21 quality flag fill convention)
+
+**Lock 状态**:**locked**(Patrick 2026-04-29 隐含 lock via Decision #26 LuxAlgo 路径全栈)
+**关联**:Decision #21 / #25 / #26;ADR-005
+
+**永久教训**:
+- Pine→Python 翻译路径接受"简化但功能等价 + quality flag 补语义" 模式
+- Atom 层只发射 candidate;ICT canonical 严格语义在 Engine 层通过 quality flag 过滤恢复
+- breaker_block.yaml formation_sequence 描述的是"理想 ICT 语义",v3 实施按 LuxAlgo 简化 + quality flag 标识 mss_confirmed 区分

@@ -2,7 +2,7 @@
 
 > **For the next agent picking up this project**: read this file first, then follow `CLAUDE.md` MANDATORY FIRST READ.
 
-## Current state (2026-04-28 — ⚠️ Decision #26 + #27 全栈 propagation 完成,等 Patrick 选 Pine 候选启 Sprint 1)
+## Current state (2026-04-29 — Sprint 1.A.3 Breaker 完成,串行下一步 MSS+BOS)
 
 > **两个连续战略调整**:
 > - **Decision #26**(2026-04-28):Pine→Python 全栈替代 from-scratch detector
@@ -87,19 +87,22 @@
 
 ## Open loop items
 
-1. **★ Patrick 战略 pivot 主文档审阅 + OB Pine 候选挑选**(Sprint 1 启动阻塞项)
-   - Review:`/mnt/e/ICT Trading Workshop/Decision_26_Strategic_Pivot_Master.md`(决策点 + 任务项 + 加速计划 + propagation checklist)
-   - 协助:在 TV 上挑 1-2 个 OB Pine 候选(候选关键词:Drevax / +ts / ICT mentor / candle-based;**LuxAlgo SMC 是 swing-based 不优先**,Decision #24 已确认)→ ~30 分钟
-2. **★ Sprint 1.A 启动**:Phase 2 (FVG/IFVG) + Phase 3 (OB/Displacement) v3 redo via Pine→Python — ~5-6 天
-3. **★ Sprint 1.B 并行启动**:Phase 7 Daily Bias LLM(LLM provider wire-up + bias_engine 骨架 + prompt v0)— ~3 天
-4. Sprint 2:Phase 3 后续 4 detectors(Breaker / Propulsion / Unicorn / OTE)Pine 翻译 — ~5 天
-5. Sprint 3:Phase 4 全部 5 detectors + Phase 5 Confluence Engine v0 启动 — ~1 周
-6. Sprint 4:Phase 6 Entry Models + Phase 5 v1 + Phase 7 完善 — ~2 周
-7. Sprint 5+:Phase 10 Risk Manager + Phase 11+ 上线 + Paper Trading — ~5 周
-8. **`tests/unit/test_sanity.py::test_knowledge_base_loaded` 期望计数 drift**:期望 34 个 yaml 实有 36(commit `7d5ab82` Daily Bias 沉淀加了 weekly_profile + daily_candle_theory + bias/README)。Sprint 1 顺手 fix(1 行 assert)
-9. M3 数据漂移(可选追溯) — TV 图表合约月份 vs MCP 拉取的 `MNQ1!` 是否同一月,1.25 tick 差从哪来
-10. Patrick review #5 ★ Daily Bias 80%+ 硬闸 — **本 pivot 的 Phase 7 路径直接 cover**;Sprint 1.B 启动后,3 项 OPEN_QUESTIONS 走 LLM prompt 验证
-11. Observer Batch 1 五条:O-1.1/O-1.5 待 Patrick 决策是否升 ADR-011/012
+1. ✅ **Sprint 1.A.1 完成**:FVG / IFVG v3 docstring + Pine line anchor 锚定(twingall MPL 2.0,commit 585c8af)
+2. ✅ **Sprint 1.A.2 完成**:Order Block v3 LuxAlgo Pine→Python(commit 75d5068,18/18 测试)
+3. ✅ **Sprint 1.A.3 完成**:Breaker via OB.breaker 派生路径(本 commit,21/21 测试,conflicts.md #036)
+4. **★ 串行下一步 — Sprint 1.A.4**:MSS + BOS combined detector via LuxAlgo Pine — ~1.5 天
+   - 触发 OB formation_type 回填(BOS context = CONTINUATION,MSS context = REVERSAL,Decision #019-r1)
+   - 触发 Breaker.mss_confirmed 回填(conflicts.md #036)
+5. **Sprint 1.A.5**:BSL / SSL detector via LuxAlgo — ~1 天(Confluence Engine 必需)
+6. **Sprint 2**:BPR / NWOG / NDOG / OTE Fib(各 0.5-1 天)
+7. **Sprint 1.B 并行启动**(独立):Phase 7 Daily Bias LLM(provider wire-up + bias_engine 骨架 + prompt v0)— ~3 天
+8. Sprint 3:Phase 4 全部 detectors + Phase 5 Confluence Engine v0 — ~1 周
+9. Sprint 4:Phase 6 Entry Models + Phase 5 v1 + Phase 7 完善 — ~2 周
+10. Sprint 5+:Phase 10 Risk Manager + Phase 11+ 上线 + Paper Trading — ~5 周
+11. ✅ **test_sanity yaml 计数 drift 修复**(本 commit):exact match → ≥ floor (49 concepts / 31 SOPs at present);Decision #27 corpus growth 友好
+12. M3 数据漂移(可选追溯) — TV 图表合约月份 vs MCP 拉取的 `MNQ1!` 是否同一月,1.25 tick 差从哪来
+13. Patrick review #5 ★ Daily Bias 80%+ 硬闸 — Phase 7 路径直接 cover;Sprint 1.B 启动后,3 项 OPEN_QUESTIONS 走 LLM prompt 验证
+14. Observer Batch 1 五条:O-1.1/O-1.5 待 Patrick 决策是否升 ADR-011/012
 
 ## Last known-good environment
 
