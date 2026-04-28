@@ -2,7 +2,7 @@
 
 > **For the next agent picking up this project**: read this file first, then follow `CLAUDE.md` MANDATORY FIRST READ.
 
-## Current state (2026-04-29 — Sprint 1.A.4 MSS+BOS combined detector 完成,串行下一步 BSL/SSL)
+## Current state (2026-04-29 — Sprint 1.A.5 BSL/SSL 完成,Sprint 1.A 全 5 任务收口)
 
 > **两个连续战略调整**:
 > - **Decision #26**(2026-04-28):Pine→Python 全栈替代 from-scratch detector
@@ -90,11 +90,16 @@
 1. ✅ **Sprint 1.A.1 完成**:FVG / IFVG v3 docstring + Pine line anchor 锚定(twingall MPL 2.0,commit 585c8af)
 2. ✅ **Sprint 1.A.2 完成**:Order Block v3 LuxAlgo Pine→Python(commit 75d5068,18/18 测试)
 3. ✅ **Sprint 1.A.3 完成**:Breaker via OB.breaker 派生路径(commit 465d632,21/21 测试,conflicts.md #036)
-4. ✅ **Sprint 1.A.4 完成**:MSS + BOS combined detector via LuxAlgo Pine(本 commit,21/21 测试,conflicts.md #037)
+4. ✅ **Sprint 1.A.4 完成**:MSS + BOS combined detector via LuxAlgo Pine(commit 393a448,21/21 测试,conflicts.md #037)
    - 共享 `_swings.py` 与 OB detector 避免重复 swing scan
    - 2 个 backfill API:`backfill_ob_formation_type` + `backfill_breaker_mss_confirmed`
    - dir state machine validator 强制 MSS=reversal / BOS=continuation 语义一致性
-5. **★ 串行下一步 — Sprint 1.A.5**:BSL / SSL detector via LuxAlgo — ~1 天(Confluence Engine 必需)
+5. ✅ **Sprint 1.A.5 完成**:BSL / SSL via 1:1 swing 映射(本 commit,20/20 测试,conflicts.md #038)
+   - **Patrick 2026-04-29 双锁**:(a) 反 cluster aggregation,1 swing → 1 pool entity (b) 状态机仅 ACTIVE / SWEPT,无 tier
+   - 单一 `LiquidityPool` model + `pool_type: BSL|SSL` enum + direction lock validator
+   - `swept_by_bar_close: bool | None` quality flag 区分 wick-only-sweep vs body-close-through
+   - EQH/EQL 留作独立 atom 后续 sprint(不嵌入 BSL 几何)
+6. **★ 串行下一步 — Sprint 2(BPR / NWOG / NDOG / OTE Fib + EQH/EQL)** 或 **Sprint 1.B Phase 7 Daily Bias LLM** 启动 — Patrick 决策走向
 6. **Sprint 2**:BPR / NWOG / NDOG / OTE Fib(各 0.5-1 天)
 7. **Sprint 1.B 并行启动**(独立):Phase 7 Daily Bias LLM(provider wire-up + bias_engine 骨架 + prompt v0)— ~3 天
 8. Sprint 3:Phase 4 全部 detectors + Phase 5 Confluence Engine v0 — ~1 周

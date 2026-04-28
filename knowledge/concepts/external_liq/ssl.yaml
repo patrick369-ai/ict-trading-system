@@ -125,3 +125,21 @@ notes: |
   - 流动性重要性层级: PML > PWL > PDL
 
 version: "1.0"
+
+# ========== Decision #26 / Sprint 1.A.5 (2026-04-29) implementation 锁定 ==========
+implementation_strategy_v2:
+  policy: pine_to_python  # Decision #26 / ADR-005
+  status: implemented_sprint_1a5  # 2026-04-29 by LiquidityPoolDetector (1:1 swing-mapped)
+  pine_source_url: https://www.tradingview.com/v/ib4uqBJx/
+  pine_license: CC BY-NC-SA 4.0
+  python_file: src/ict_trader/pda_engine/liquidity_pool.py
+  python_test: tests/unit/pda/test_liquidity_pool.py
+  schema_retained: true
+  ict_canon_primacy: true
+  patrick_lock_2026_04_29:
+    no_cluster: true  # Patrick 拒绝 LuxAlgo Pine cluster aggregation;1 swing → 1 SSL
+    states_simplified: ["active", "swept"]  # yaml TAPPED/BROKEN/MITIGATED 推后
+    tier_field_omitted: true  # tier_classification 不入 emit schema,Phase 5+ 再说
+  divergence_from_canon: |
+    SSL 与 BSL 镜像对称,实施细节同 BSL(单一 LiquidityPool model + pool_type 区分)。
+    详见 conflicts.md #038。

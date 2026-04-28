@@ -129,3 +129,22 @@ notes: |
   - 流动性重要性层级 (HTF_KEY_LEVELS common_rules): PMH > PWH > PDH
 
 version: "1.0"
+
+# ========== Decision #26 / Sprint 1.A.5 (2026-04-29) implementation 锁定 ==========
+implementation_strategy_v2:
+  policy: pine_to_python  # Decision #26 / ADR-005
+  status: implemented_sprint_1a5  # 2026-04-29 by LiquidityPoolDetector (1:1 swing-mapped)
+  pine_source_url: https://www.tradingview.com/v/ib4uqBJx/
+  pine_license: CC BY-NC-SA 4.0
+  python_file: src/ict_trader/pda_engine/liquidity_pool.py
+  python_test: tests/unit/pda/test_liquidity_pool.py
+  schema_retained: true
+  ict_canon_primacy: true
+  patrick_lock_2026_04_29:
+    no_cluster: true  # Patrick 拒绝 LuxAlgo Pine cluster aggregation;1 swing → 1 BSL
+    states_simplified: ["active", "swept"]  # yaml TAPPED/BROKEN/MITIGATED 推后
+    tier_field_omitted: true  # tier_classification 不入 emit schema,Phase 5+ 再说
+  divergence_from_canon: |
+    yaml §states 5 状态 → 实施 2 状态(Patrick 简化锁)。yaml §tier_classification → emit
+    时不填(Phase 5 Confluence 跨 TF 整合时再判)。EQH 增强变体 → 独立 atom
+    (equal_highs_lows.yaml),不嵌入 BSL 几何。详见 conflicts.md #038。

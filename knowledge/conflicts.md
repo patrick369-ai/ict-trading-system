@@ -960,3 +960,63 @@ Phase 4 MSS detector 上线后按 displacement 方向 vs LTF 趋势方向回填�
 - Pine→Python 翻译路径接受"简化但功能等价 + quality flag 补语义" 模式(`feedback_pine_simplification_with_quality_flag_restoration` memory)
 - Atom / Event 层只发射 candidate;ICT canonical 严格语义在 Engine / SOP 层通过 quality flag chain 恢复
 - mss.yaml `confirmation_sequence` 描述的是"理想 ICT 语义",v3 实施按 LuxAlgo 简化 + quality flag chain 标识每一步
+
+---
+
+## #038: BSL/SSL 反 cluster aggregation + 简化状态机(D 类,2026-04-29 lock,Patrick 直接锁)
+
+**位置**:`src/ict_trader/pda_engine/liquidity_pool.py` Sprint 1.A.5 + `knowledge/concepts/external_liq/{bsl,ssl}.yaml`
+
+**冲突内容**:BSL/SSL 实施有两个争议点。
+
+### 争议 1:cluster aggregation vs 1:1 swing 映射
+
+- **LuxAlgo Pine 路径**:把 ATR 范围内的多个 swing high 聚合成一个 BSL 区(box-style),即 cluster。同样适用于 SSL。
+- **Patrick 路径(2026-04-29 锁)**:**1 swing → 1 LiquidityPool entity,无 aggregation**。
+
+**Patrick 拒绝 cluster 的理由**(隐含 + 项目原则推导):
+1. **概念混淆**:cluster 把 BSL 与 EQH(Equal Highs)语义合并。我们 corpus 早就把它们分成两个独立 atom(`bsl.yaml` atomic 复杂度 / `equal_highs_lows.yaml` 独立 atom)。
+2. **Decision #21 违反**:cluster 用 ATR 阈值作 emit gate(swing 间距 ≤ ATR/a 才聚合),违反"识别 = 几何/结构 + session-break,ATR 等量级是 quality flag"原则。
+3. **失去可追溯性**:一个 cluster BSL 代表多个 swing 来源,下游 sweep 判定模糊(扫的是哪个 swing?)。
+
+### 争议 2:5 状态机 vs 2 状态机
+
+- **bsl.yaml § states 原版**:5 状态 ACTIVE / TAPPED / SWEPT / BROKEN / MITIGATED
+- **Patrick 路径(2026-04-29 锁)**:**简化为 2 状态 ACTIVE / SWEPT**
+
+**Patrick 简化理由**(隐含):
+- TAPPED(wick 触及但未超过)、BROKEN(body close 穿越)、MITIGATED(突破后回踩作 S/R)→ 这些细分对**当前 atom 层不必要**;Phase 5 Confluence Engine 通过 `swept_by_bar_close: bool | None` quality flag 区分 wick-only-sweep vs body-close-through 即可还原 BROKEN 语义,MITIGATED 在 Phase 5+ 通过下游 event 识别。
+- atom 层保持极简,避免过早的状态机膨胀。
+
+### 争议 3:tier_classification
+
+- **bsl.yaml § tier_classification 原版**:每个 BSL 按 TF(daily/h4/m5)分 major/medium/minor tier
+- **Patrick 路径(2026-04-29 锁)**:**emit 时不填 tier;字段干脆不入 schema**
+
+**Patrick 推后理由**(2026-04-29 原话:"tier 存在意义不是特别大,放到后面再说吧"):
+- 当前 detector 只在单一 TF 上扫,emit-time tier 是机械推断(M5 detector → tier=minor),信息含量低。
+- Phase 5 Confluence Engine 跨 TF 整合时再判 tier 更有意义(例如 M5 BSL 与 H1 BSL 在同一 price 附近 → tier 升级)。
+
+**实施细节**:
+
+```python
+class LiquidityPoolType(StrEnum): BSL, SSL  # 单一 model + 类型 enum,不写两份镜像
+class LiquidityPoolState(StrEnum): ACTIVE, SWEPT  # 仅 2 状态
+
+# 1:1 swing 映射
+for swing_high in detect_swings(bars):
+    emit BSL(swing_idx=swing.idx, price=swing.price, direction=BULLISH)
+
+# Sweep 判据
+BSL.SWEPT when bar.high > pool.price(wick or body)
+SSL.SWEPT when bar.low  < pool.price
+swept_by_bar_close=True iff bar.close 也穿越(richer info for Phase 5)
+```
+
+**Lock 状态**:**locked**(Patrick 2026-04-29 直接锁,两轮指令:"BSL、SSL 不要采用 cluster概念" + "BSL、SSL 状态只有 Active 和 Swept。tier 存在意义不是特别大")
+**关联**:Decision #21 / #26 / #27;`equal_highs_lows.yaml`(EQH/EQL 独立 atom);`feedback_pine_simplification_with_quality_flag_restoration` memory
+
+**永久教训**:
+- **Atom 不接受聚合语义**:atom 是最小可追溯单位(1 swing → 1 entity),聚合(EQH cluster / multi-TF tier)是 Engine 层职责
+- **State machine 渐进式增长**:atom 层从最小状态机起步,subdivision 状态(TAPPED / BROKEN / MITIGATED)等到下游 Engine 真有 consume gate 需要时再加,不预设
+- **"yaml states 5 个" ≠ "detector states 5 个"**:yaml 描述 ICT canonical 概念全图,detector 只取必要子集 emit;subdivisions 用 quality flag 暗中标记

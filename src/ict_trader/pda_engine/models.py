@@ -659,3 +659,168 @@ class StructureEvent(BaseModel):
         data["state"] = new
         data["state_history"] = [*self.state_history, (new, ts)]
         return StructureEvent(**data)
+
+
+# ---------------------------------------------------------------------------
+# Liquidity Pool (Sprint 1.A.5 — BSL / SSL via swing 1:1, no cluster)
+# Pine source ref: https://www.tradingview.com/v/ib4uqBJx/, © LuxAlgo (CC BY-NC-SA 4.0)
+# Patrick 2026-04-29 lock: NO cluster aggregation, 1 swing → 1 pool entity;
+# state machine ACTIVE → SWEPT only (no TAPPED/BROKEN/MITIGATED);
+# no tier field (deferred — yaml tier_classification not load-bearing yet).
+# EQH/EQL is a separate atom (knowledge/concepts/external_liq/equal_highs_lows.yaml).
+# ---------------------------------------------------------------------------
+
+
+class LiquidityPoolType(StrEnum):
+    """Buy-side vs sell-side liquidity classification.
+
+    BSL = stops above old swing highs (buy-stops on short positions; trigger
+          when price rises through). Targeted in bullish DOL or pre-reversal
+          sweep before bearish MSS.
+
+    SSL = stops below old swing lows (sell-stops on long positions; trigger
+          when price falls through). Targeted in bearish DOL or pre-reversal
+          sweep before bullish MSS.
+    """
+
+    BSL = "bsl"  # Buy-side liquidity (above swing high)
+    SSL = "ssl"  # Sell-side liquidity (below swing low)
+
+
+class LiquidityPoolState(StrEnum):
+    """Pool lifecycle — Patrick 2026-04-29 simplified to two states.
+
+    ACTIVE  — pool identified, price has not crossed the level
+    SWEPT   — bar wick / body crossed the level (terminal); for BSL,
+              ``bar.high > pool.price``;for SSL, ``bar.low < pool.price``.
+
+    Note vs bsl.yaml §states (TAPPED/BROKEN/MITIGATED): those subdivisions
+    deferred — Phase 5+ Confluence Engine can re-emit downstream events (e.g.
+    body-close-through invalidation) by reading ``swept_by_bar_close`` quality
+    flag on the SWEPT pool. The atom layer stays minimal.
+    """
+
+    ACTIVE = "active"
+    SWEPT = "swept"
+
+
+_LIQUIDITY_POOL_TRANSITIONS: dict[LiquidityPoolState, frozenset[LiquidityPoolState]] = {
+    LiquidityPoolState.ACTIVE: frozenset({LiquidityPoolState.SWEPT}),
+    LiquidityPoolState.SWEPT: frozenset(),
+}
+
+
+class IllegalLiquidityPoolTransitionError(ValueError):
+    """Tried to advance a LiquidityPool past terminal SWEPT or skip."""
+
+
+class LiquidityPool(BaseModel):
+    """Buy-side / Sell-side liquidity pool — 1:1 with a swing point (no cluster).
+
+    Per knowledge/concepts/external_liq/bsl.yaml + ssl.yaml definitions:
+        Old high → BSL (buy-stops above, bullish-side liquidity)
+        Old low  → SSL (sell-stops below, bearish-side liquidity)
+
+    Sprint 1.A.5 design (Patrick 2026-04-29 lock):
+        - 1 swing → 1 LiquidityPool entity (no ATR-based cluster aggregation;
+          LuxAlgo Pine's cluster approach explicitly rejected — conflicts.md #038)
+        - EQH / EQL is a separate atom + future detector that operates on the
+          set of LiquidityPool entities, not embedded here
+        - State machine: ACTIVE → SWEPT only (other yaml states deferred)
+        - tier field omitted (not load-bearing yet; yaml `tier_classification`
+          revisited when Phase 5 Confluence needs HTF aggregation)
+
+    Direction convention:
+        BSL → direction=BULLISH (at swing high; bullish-side / above market)
+        SSL → direction=BEARISH (at swing low; bearish-side / below market)
+
+    Quality flags (Decision #21 — never reject formation):
+        - swept_by_bar_close: True if the SWEPT bar's body close also crossed
+          the level (richer info for downstream "wick-only sweep" vs "body break"
+          discrimination); None until SWEPT, then bool.
+        - htf_aligned:  Phase 7 Bias backfill
+        - in_killzone:  Phase 5 time engine backfill
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    symbol: str
+    timeframe: Timeframe
+    pool_type: LiquidityPoolType
+    direction: FVGDirection  # BULLISH for BSL (swing high) / BEARISH for SSL (swing low)
+
+    # Geometry: 1:1 mapping to a swing point (no cluster).
+    swing_idx: int  # bar index of the swing K
+    swing_ts: datetime  # timestamp of the swing K
+    price: Decimal  # swing high price (BSL) or swing low price (SSL)
+
+    state: LiquidityPoolState = LiquidityPoolState.ACTIVE
+    state_history: list[tuple[LiquidityPoolState, datetime]] = Field(default_factory=list)
+
+    # Sweep evidence (None until SWEPT).
+    swept_ts: datetime | None = None
+    swept_by_bar_close: bool | None = None  # True = body close past level (stronger break)
+
+    # Quality flags — None until backfilled.
+    htf_aligned: bool | None = None  # Phase 7 Bias
+    in_killzone: bool | None = None  # Phase 5 time engine
+
+    @model_validator(mode="after")
+    def _validate_pool_type_direction_consistency(self) -> LiquidityPool:
+        """BSL ↔ BULLISH, SSL ↔ BEARISH (role-direction lock)."""
+        expected = (
+            FVGDirection.BULLISH
+            if self.pool_type == LiquidityPoolType.BSL
+            else FVGDirection.BEARISH
+        )
+        if self.direction != expected:
+            raise ValueError(
+                f"pool_type={self.pool_type.value} requires direction={expected.value}, "
+                f"got {self.direction.value}"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_swept_consistency(self) -> LiquidityPool:
+        """SWEPT requires swept_ts set; ACTIVE forbids it."""
+        if self.state == LiquidityPoolState.SWEPT:
+            if self.swept_ts is None:
+                raise ValueError("state=SWEPT requires swept_ts to be set")
+        else:
+            if self.swept_ts is not None:
+                raise ValueError("state=ACTIVE forbids swept_ts")
+            if self.swept_by_bar_close is not None:
+                raise ValueError("state=ACTIVE forbids swept_by_bar_close")
+        return self
+
+    @staticmethod
+    def check_transition(old: LiquidityPoolState, new: LiquidityPoolState) -> None:
+        if old == new:
+            return
+        allowed = _LIQUIDITY_POOL_TRANSITIONS[old]
+        if new not in allowed:
+            raise IllegalLiquidityPoolTransitionError(
+                f"illegal LiquidityPool transition {old.value} -> {new.value}; "
+                f"allowed from {old.value}: {sorted(s.value for s in allowed)}"
+            )
+
+    def transition(
+        self,
+        new: LiquidityPoolState,
+        ts: datetime,
+        *,
+        swept_ts: datetime | None = None,
+        swept_by_bar_close: bool | None = None,
+    ) -> LiquidityPool:
+        """Advance state, optionally setting sweep evidence on SWEPT transition."""
+        self.check_transition(self.state, new)
+        if new == self.state:
+            return self
+        data = self.model_dump()
+        data["state"] = new
+        data["state_history"] = [*self.state_history, (new, ts)]
+        if new == LiquidityPoolState.SWEPT:
+            data["swept_ts"] = swept_ts if swept_ts is not None else ts
+            data["swept_by_bar_close"] = swept_by_bar_close
+        return LiquidityPool(**data)
