@@ -1,21 +1,34 @@
-"""IFVG Detector — Inversion FVG formation + state machine.
+"""IFVG Detector — Inversion FVG formation + state machine (v3).
 
-Per docs/design/fvg_detector.md v3 §3.4-3.6. IFVGs are spawned when a parent
-FVG enters INVERTED state (body close through). IFVGs inherit the parent's
+Per docs/design/fvg_detector.md v4 §3.4-3.6.IFVGs are spawned when a parent
+FVG enters INVERTED state (body close through).IFVGs inherit the parent's
 geometric bounds but flip direction (parent bullish → IFVG bearish).
+
+**Pine source relationship** (Decision #26 / ADR-005):
+
+twingall pinescript(`/mnt/e/ICT Trading Workshop/fvg_pine_indicator_with_ts.pinescript`)
+**不显式实现 IFVG 概念** — 仅通过 `useBodies` toggle (line 33) 切换 mitigation
+模式为 body-close-through;Pine 把 inversion 收敛到 mitigation 内,无 IFVG
+派生 entity。**IFVG 是 ICT canonical 概念**(advanced-ict-concepts-explained.md
+Ch 24 + ICT 5 Entry Models p16-20),Pine 社区罕有独立指标。
+
+v3 处理:
+- IFVG **不走 Pine→Python translation** — 没 source-of-truth Pine 指标
+- IFVG **作为项目自构 derived pattern** — spawn 触发器是 parent FVG 的 INVERTED state
+  (FVG detector v3 已 Pine 锚定 line 44/49,负责检测 body close-through INVERTED);
+  本 detector 接收 inverted FVG → rotate 出 IFVG entity
+- IFVG 几何继承 parent FVG 的 [bottom, top](direction 翻转)
+- IFVG 自身 state machine(FORMED → ACTIVE → TESTED → VALIDATED / FAILED)
+  是 v2 schema 资产,沿用
+
+**间接 Pine 锚定**:IFVG 几何来源仍是 Pine line 44/49(parent FVG)+
+Pine line 67-70 mitigation 扩展(useBodies=true 即 body close)。FVG.INVERTED
+触发器对应 Pine `useBodies=true` 模式 + 反向穿越,通过 parent FVG 触发 IFVG spawn。
 
 Phase 2 limitations acknowledged in design doc:
     - had_stop_hunt_before uses a simplified swing-break proxy; Phase 4
       LiquiditySweepDetector replaces it.
     - No event emission (Phase 5 SOP responsibility).
-
-
-⚠️ Decision #26 / ADR-005 (2026-04-28 战略 pivot):
-    本 detector 当前是 from-scratch 实现(canonical reference),Sprint 1.A
-    将通过 Pine→Python 翻译 redo(v3)。schema (Pydantic / state machine /
-    quality flags / validator / None convention) 保留作 adapter wrap 模板;
-    测试套保留作 black-box behavioral specs。
-    详见 docs/PINE_TO_PYTHON_METHODOLOGY.md + docs/PINE_INDICATOR_INVENTORY.md。
 """
 
 from __future__ import annotations

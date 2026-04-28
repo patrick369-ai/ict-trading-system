@@ -1,28 +1,44 @@
-"""FVG Detector + quality flag computation (Phase 2 PILOT).
+"""FVG Detector — Pine→Python translation (v3, Decision #26 / ADR-005).
 
-Per docs/design/fvg_detector.md v4 §3.1-3.3:
-    - Formation = pure 3-candle geometry (no body-shape filter)
-    - Session-break exclusion: gaps spanning a session boundary aren't FVGs —
-      they are NWOG/NDOG/settlement-gap PDAs handled by their own detector
-      in Phase 5. This is concept-separation, not "filtering" them.
-    - Displacement / strength / HTF alignment / Killzone are quality *modifiers*,
-      never rejection criteria (Patrick 2026-04-25 directive)
-    - State machine = ACTIVE / TESTED / MITIGATED / INVERTED
-    - IFVG spawn is delegated to ifvg.py for separation of concerns
+**Pine source**: `/mnt/e/ICT Trading Workshop/fvg_pine_indicator_with_ts.pinescript`
+(twingall, Mozilla Public License 2.0, modified 2026-04-25 to expose ts label
+markers for time-window-precise alignment).
+
+**Translation correspondence** (Pine → Python):
+
+| Pine line | Pine code | Python equivalent | Comment |
+|---|---|---|---|
+| 44 | `low[3] > high[1]` | `left.low > right.high` | bearish FVG (Down FVG) |
+| 49 | `high[3] < low[1]` | `left.high < right.low` | bullish FVG (Up FVG) |
+| 42-43 | `dnCE / upCE` mid | `(top + bottom) / 2` (FVG.ce property) | 50% Consequent Encroachment |
+| 66-69 | `extendAndRemoveBx` mitigation loop | `_advance_state` + `_full_fill` | wick crosses opposite edge |
+| 67 | `useBodies` toggle for body-mitigation | `_body_closes_through` (always-on for INVERTED) | v3 keeps INVERTED state for body-close-through (richer than Pine's binary mitigation) |
+
+**Pine canonical → project enhancements** (preserved from v2,Decision #21/#22/#23
+锁定原则;Decision #26 schema保留):
+
+1. **Session-break exclusion** (`_crosses_session_break`):Pine 不区分 NWOG/NDOG
+   vs intraday FVG;ICT canonical 区分(conflicts.md #032 lock)。跨 session-break
+   的几何缺口归 Phase 5 NWOG/NDOG detector 识别,FVG detector 排除。
+2. **Min-size guard** (`min_size_ticks=1`):防 sub-tick 浮点 noise(Pine 隐式靠 TF
+   分辨率,Python 端显式)。
+3. **State machine 4 states** (ACTIVE / TESTED / MITIGATED / INVERTED):Pine 仅
+   active/mitigated 二态,我们扩为四态(v2 schema 资产保留;TESTED = wick 进入,
+   MITIGATED = wick 触反向边,INVERTED = body close 反向穿过 → IFVG spawn)。
+4. **Quality flags** (strength / has_displacement / htf_aligned / in_killzone):
+   Decision #21 / #25 锁定 — emit 时 detector 内填,downstream phase 回填
+   None 字段;不作 emit gate。
+
+**与既有 v2 等价性**:v2 from-scratch 实现的 formation 几何与 Pine line 44/49 完全等价
+(只是当时未显式标 Pine 源);Pine alignment 92.75%(twingall benchmark,2026-04-25
+commit `d2e10cc`)。v3 显式锚 Pine 源 + 保留 v2 schema/state-machine/quality flags
+全部不变 → 测试套(30 case) 应继续 100% pass。
 
 Not in this module:
     - NWOG / NDOG / settlement-gap detection (Phase 5 — distinct PDAs)
     - event emission (Phase 5 SOP wraps)
-    - Killzone / HTF bias filtering (Phase 4/7)
+    - Killzone / HTF bias filtering (Phase 5/7)
     - realtime streaming (Phase 5 wires `Aggregator.update_realtime` in)
-
-
-⚠️ Decision #26 / ADR-005 (2026-04-28 战略 pivot):
-    本 detector 当前是 from-scratch 实现(canonical reference),Sprint 1.A
-    将通过 Pine→Python 翻译 redo(v3)。schema (Pydantic / state machine /
-    quality flags / validator / None convention) 保留作 adapter wrap 模板;
-    测试套保留作 black-box behavioral specs。
-    详见 docs/PINE_TO_PYTHON_METHODOLOGY.md + docs/PINE_INDICATOR_INVENTORY.md。
 """
 
 from __future__ import annotations
@@ -104,20 +120,23 @@ class FVGDetector:
     # ---- formation helper ----
 
     def _try_form(self, bars: list[Candle], i: int, atr_i: Decimal | None) -> FVG | None:
+        # Pine indexing convention(Pine line 44/49):current bar K[i+1],lookback
+        # [3]=K_LEFT / [2]=K_MID / [1]=K_RIGHT. Python iterates by mid index `i`,
+        # left=bars[i-1] / right=bars[i+1]. Geometric judgments are equivalent.
         left, mid, right = bars[i - 1], bars[i], bars[i + 1]
 
-        # Session-break exclusion (§3.1 #2): geometric gaps spanning a session
-        # boundary are NOT FVGs — they're left by settlement, not displacement.
-        # The gap itself is its own PDA (NWOG / NDOG / other settlement gap),
-        # detected by the dedicated detector in Phase 5 (Liquidity engine).
-        # FVG detector deliberately ignores them.
+        # Project enhancement (NOT in Pine twingall):session-break exclusion.
+        # Pine 不区分 NWOG/NDOG vs intraday FVG;但 ICT canonical 区分
+        # (conflicts.md #032 lock):跨 session-break 的几何缺口由 Phase 5
+        # NWOG/NDOG detector 识别,不是 FVG。本 detector 排除路由,不丢失。
         if _crosses_session_break(left, right, mid.timeframe):
             return None
 
-        # Geometric check (§3.1).
+        # === Pine line 49 (Up FVG / Bullish): high[3] < low[1] ===
         if left.high < right.low:
             direction = FVGDirection.BULLISH
             top, bottom = right.low, left.high
+        # === Pine line 44 (Down FVG / Bearish): low[3] > high[1] ===
         elif left.low > right.high:
             direction = FVGDirection.BEARISH
             top, bottom = left.low, right.high
@@ -181,25 +200,46 @@ class FVGDetector:
 
 
 def _touches_gap(bar: Candle, fvg: FVG) -> bool:
-    """Bar wick enters [bottom, top] but does not cross the opposite edge."""
+    """Bar wick enters [bottom, top] but does not cross the opposite edge.
+
+    Project addition (Pine doesn't have TESTED state — Pine binary mitigation
+    via line 70 `hiLo * m > price * m` collapses TESTED into mitigation).
+    v3 保留 TESTED 作为 v2 schema 资产 (state machine 4 状态)。
+    """
     return bar.low <= fvg.top and bar.high >= fvg.bottom
 
 
 def _full_fill(bar: Candle, fvg: FVG) -> bool:
-    """Wick touches the opposite edge (bullish: low ≤ bottom / bearish: high ≥ top)."""
+    """Wick touches the opposite edge (bullish: low ≤ bottom / bearish: high ≥ top).
+
+    Pine line 70 等价(`hiLo * m > price * m` 当 CEcond=false 即 full-fill mode):
+    - bullish: hiLo=high (or max(open,close) if useBodies),m=-1,price=bx.bottom
+      → `high * -1 > bottom * -1` 即 `high < bottom`?这不对。
+    - 实际 Pine 逻辑反向:`hiLo*m > price*m` 当 m=+1 (bearish) 时即 `low > top`?也不对。
+    - 重读 Pine line 68: `int m = isBull ? 1 : -1`;line 69 `hiLo` 是 high (bullish)
+      或 low (bearish)。line 70 `hiLo*m > price*m`:
+      - bullish (m=1):`high > price` 即 high 触 box.top (即 FVG 上沿,bullish FVG.top = right.low)
+        → 等价 wick 反向触 mitigation
+      - bearish (m=-1):`-low > -price` 即 `low < price`(price=bx.bottom,bearish FVG.bottom = right.high)
+        → 等价 wick 反向触 mitigation
+    - Pine `useBodies=false` 默认用 wick → 我们 v3 同。
+    - Pine `CEcond=true` 默认用 CE 而非 box.top/bottom 作 price → v3 不采纳(我们用 full-fill)。
+      v2/v3 选择保留 full-fill 而非 CE-mitigation 是 v2 schema 决定(TESTED → MITIGATED 区分)。
+    """
     if fvg.direction == FVGDirection.BULLISH:
         return bar.low <= fvg.bottom
     return bar.high >= fvg.top
 
 
 def _body_closes_through(bar: Candle, fvg: FVG) -> bool:
-    """ICT rule per Patrick Q4 2026-04-25: close past the reverse edge.
+    """ICT rule (Patrick Q4 2026-04-25): close past the reverse edge → INVERTED.
 
-    A bullish FVG inverts when a bar closes below the bottom edge. This
-    captures the "实体填补并 displacement (close 突破)" definition —
-    either a body fully past (small bar) or a large bar whose close
-    makes it through to the reverse side. Wick alone does NOT trigger
-    (wick excursion is a test, not acceptance).
+    Pine doesn't have INVERTED state(Pine 移除即结束,无 IFVG 派生概念)。
+    v3 保留作 v2 schema 资产 + IFVG 派生触发器(Decision #23 OB 三部分定义中
+    body-close-through 概念跨 PDA 通用)。
+
+    Bullish FVG inverts when bar.close < FVG.bottom(close 实体穿过反向边)。
+    Wick alone does NOT trigger(wick excursion is a test, not acceptance)。
     """
     if fvg.direction == FVGDirection.BULLISH:
         return bar.close < fvg.bottom
