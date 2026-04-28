@@ -1,0 +1,120 @@
+id: REJECTION_BLOCK
+name_cn: 拒绝块
+name_en: Rejection Block
+aliases: [RB, Rejection Block]
+category: delivery
+subcategory: cisd_family
+complexity: composite
+source_refs:
+  - file: docs/reading-reports/mentorship-2024-lec-1-15.md
+    section: "Lec 14 Rejection Block tap-back"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 11 RB multi-candle wick+body zone"
+  - file: docs/reading-reports/docs_extraction/ict_pd_arrays.md
+    section: "#5 + [NEW] Rejection Block 位置修正"
+
+definition:
+  short: "由蜡烛长影线 / 多蜡烛 wick+body 段构成的拒绝区域;价格 tap 回 RB 时常导致前一 OB 被 nullify。"
+  detailed: >
+    Rejection Block 在 ICT 体系内有两种相容视角(conflicts.md #003):
+
+    1. **multi-candle zone 视角(Advanced Ch 11 主)**:
+       - 由多根蜡烛的 wick + body 共同构成的拒绝区域
+       - 内含 0.25 / 0.5 / 0.75 三个分位作分级反应位
+       - 通常位于 80-90% 回撤位(对比 OB 在 50-70%)
+
+    2. **单蜡烛视角(pd_arrays.md / m04 Lec 4_06)**:
+       - 一组下跌 K 线中最低收盘价位置 + 长下影线
+       - 或最高影线到前一实体 Open/Close 较高者(ICT m04)
+
+    采纳 Advanced Ch 11 multi-candle zone 为主定义,单蜡烛作 wick-body 段子情况。
+
+    **重要**:RB tap-back(mentorship-2024 Lec 14)是 OB 的 nullify 触发条件 —
+    当价格 tap 回 RB 区域,前一 OB 被作废,需要重新形成新 OB。
+    这与 OBState.NULLIFIED 关联(Phase 9 处理)。
+
+formation_conditions:
+  required:
+    - "存在长 wick(下影线 for bullish RB / 上影线 for bearish RB)"
+    - "wick + body 段构成连续区域(multi-candle 视角)"
+    - "在 swing 高/低附近形成 — 是 swing 拒绝的物理痕迹"
+  preferred:
+    - "位于 80-90% 回撤位(Premium/Discount 极端侧)"
+    - "RB 形成后伴随 displacement 反向"
+    - "在 Killzone / Macro 时间窗"
+
+variants:
+  - id: BULLISH_RB
+    name_cn: 看涨拒绝块
+    description: "下行被拒绝形成的支撑 RB(下影线 + body)"
+  - id: BEARISH_RB
+    name_cn: 看跌拒绝块
+    description: "上行被拒绝形成的阻力 RB(上影线 + body)"
+
+key_levels:
+  - name: rb_top
+    cn: RB 上沿
+  - name: rb_bottom
+    cn: RB 下沿
+  - name: rb_25
+    cn: 25% 分位
+    definition: "RB 区间下 25%"
+  - name: rb_50
+    cn: 50% 分位 (中点)
+  - name: rb_75
+    cn: 75% 分位
+    definition: "RB 区间上 75%"
+
+states:
+  - id: active
+    cn: 活跃
+    description: "RB 已形成,未被 tap"
+  - id: tapped
+    cn: 已 tap
+    description: "价格 tap 回 RB 区域;触发 OB nullify(若有 OB 关联)"
+  - id: validated
+    cn: 已验证
+    description: "tap 后反应延续 — RB 作 valid 反应位"
+  - id: broken
+    cn: 已破坏
+    description: "实体收盘穿过 RB"
+
+usage:
+  as_pdarray:
+    description: "RB 作高概率反应位,尤其 80-90% 回撤"
+  as_ob_nullifier:
+    description: "RB tap 触发前 OB nullify(Lec 14)"
+  as_sl_anchor:
+    description: "SL 放 RB 极值外侧"
+
+related:
+  depends_on:
+    - SWING_POINT  # RB 形成依赖 swing 拒绝
+  composes:
+    - PREMIUM_DISCOUNT  # RB 常位于 Premium/Discount 极端侧
+  contrasts_with:
+    - ORDER_BLOCK  # OB 是反向 K cluster + displacement;RB 是 wick + body 段拒绝
+  triggers:
+    - OB_NULLIFICATION  # RB tap 导致前 OB 作废
+  used_by:
+    - HTF_PDA_DETECTION_SOP
+    - 某些 Entry SOP
+
+implementation_strategy:
+  policy: pine_to_python
+  status: pending_sprint_2_or_later
+  pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
+  methodology_ref: docs/PINE_TO_PYTHON_METHODOLOGY.md
+  schema_retained: true
+  ict_canon_primacy: true
+  notes: "Pine 候选少;ICT 社区有 wick-body 段指标可参考(LuxAlgo SMC / Drevax);0.25/0.5/0.75 分位作 quality flag"
+
+notes: |
+  - 之前 conflicts.md #003 提到的两种定义(单蜡烛 vs multi-candle zone)在本 yaml 双版并建
+  - mentorship-2024 Lec 14 的 RB tap-back nullify 机制在 OB yaml 的 NULLIFIED state 中关联(Phase 9 实施)
+  - 80-90% 回撤位作 quality flag,不作 emit 条件(Decision #21 铁则)
+  - Patrick 2026-04-28 lock:Decision #27 升 RB 为正式 yaml(原 tier2)
+
+version: "1.0"
+version_history:
+  - "1.0 (2026-04-28): 初版,Decision #27 / Taxonomy v2.1 升正式"

@@ -51,7 +51,7 @@ inputs:
       type: "list[FVG]"
 
 detection_sequence:
-  note: "Turtle Soup 四步 (Ch 10)"
+  # note: "Turtle Soup 四步 (Ch 10)"
 
   - step: 1
     name: "Identify Imbalance"

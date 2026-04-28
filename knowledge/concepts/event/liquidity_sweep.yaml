@@ -2,9 +2,10 @@ id: LIQUIDITY_SWEEP
 name_cn: 流动性扫荡
 name_en: Liquidity Sweep
 aliases: [Liquidity Sweep, Stop Hunt, Stop Raid, Liquidity Raid, Sweep]
-category: liquidity
-subcategory: liquidity_event
+category: event  # Decision #27 / Taxonomy v2.1: 从 liquidity/ 迁移到 event/
+subcategory: structure_event
 complexity: atomic
+# Stop Hunt / Stop Raid 是本概念的 variants(Decision #27 / 6 small Q lock #1):不独立 yaml
 source_refs:
   - file: docs/reading-reports/advanced-ict-concepts-explained.md
     section: "Ch 10 Turtle Soup + Ch 15 MSS 5 步 step 1"

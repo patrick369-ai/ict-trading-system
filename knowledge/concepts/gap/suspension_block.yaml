@@ -1,0 +1,105 @@
+id: SUSPENSION_BLOCK
+name_cn: 悬置块
+name_en: Suspension Block
+aliases: [Suspension Block, Suspended Candle]
+category: gap
+subcategory: internal_liquidity_gap
+complexity: composite
+source_refs:
+  - file: TBD by Patrick
+    section: "Suspension Block ICT 教学出处(Patrick 2026-04-28 给出基础定义,具体出处待补)"
+
+definition:
+  short: '三 K 线中,中间 K 与前 K 之间存在 VI(Volume Imbalance),与后 K 之间也存在 VI — 中间 K 被双侧 VI 包夹,呈"悬置"状态。'
+  detailed: >
+    Suspension Block 是 Internal Liquidity 类的特殊形态(Patrick 2026-04-28 定义):
+
+    形成几何:
+    - K[i-1].close ≠ K[i].open  (前侧 VI)
+    - K[i].close ≠ K[i+1].open  (后侧 VI)
+    - 即 K[i] 的 open 和 close 都与相邻 K 不连续
+
+    物理含义:
+    - K[i] 的成交量在两侧都被"跳过",形成成交真空
+    - 通常出现在快速 displacement 中,K[i] 是 displacement bar 的一部分
+    - 与单 VI 区别:VI 只看一侧不连续,Suspension 要求双侧都不连续
+
+    Suspension Block 是高质量的 PDA — 因为双侧 VI 表示 institutional 一次性穿越,
+    回踩到 K[i] 区域时 (open / close / mid) 高概率反应。
+
+formation_conditions:
+  required:
+    - "K[i-1].close ≠ K[i].open(前侧 VI 存在)"
+    - "K[i].close ≠ K[i+1].open(后侧 VI 存在)"
+    - "前后两侧 VI 方向一致(都向上 = bullish suspension;都向下 = bearish)"
+  preferred:
+    - "K[i] 是 displacement bar(大 body / 大 range)"
+    - "形成于 Killzone / Macro 时间窗"
+    - "与 OB / FVG 边缘重合"
+
+variants:
+  - id: BULLISH_SUSPENSION
+    direction: bullish
+    geometry: "K[i-1].close < K[i].open AND K[i].close < K[i+1].open"
+  - id: BEARISH_SUSPENSION
+    direction: bearish
+    geometry: "K[i-1].close > K[i].open AND K[i].close > K[i+1].open"
+
+key_levels:
+  - name: suspension_high
+    cn: 悬置区上沿
+    definition: "K[i].high"
+  - name: suspension_low
+    cn: 悬置区下沿
+    definition: "K[i].low"
+  - name: suspension_mt
+    cn: 悬置区中点
+    definition: "(K[i].high + K[i].low) / 2"
+  - name: front_vi
+    definition: "K[i-1].close ↔ K[i].open 的 VI 区间"
+  - name: back_vi
+    definition: "K[i].close ↔ K[i+1].open 的 VI 区间"
+
+states:
+  - id: active
+    cn: 活跃
+    description: "Suspension 已形成,未被回踩"
+  - id: tested_front
+    cn: 前侧测试
+    description: "价格回到前侧 VI 区间"
+  - id: tested_back
+    cn: 后侧测试
+    description: "价格回到后侧 VI 区间"
+  - id: validated
+    cn: 已验证
+    description: "回踩反应后沿原方向延续"
+  - id: broken
+    cn: 已破坏
+    description: "实体收盘穿过整个 Suspension 区"
+
+related:
+  depends_on:
+    - VOLUME_IMBALANCE  # Suspension Block 形成依赖双侧 VI
+  composes:
+    - DISPLACEMENT  # Suspension 常出现在 displacement 内部
+  used_by:
+    - HTF_PDA_DETECTION_SOP
+    - CONFLUENCE_ENGINE_SOP
+
+implementation_strategy:
+  policy: pine_to_python
+  status: pending_sprint_2_or_later
+  pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
+  methodology_ref: docs/PINE_TO_PYTHON_METHODOLOGY.md
+  schema_retained: true
+  ict_canon_primacy: true
+  notes: "Pine 社区罕有独立 Suspension 指标;依赖 VI detector 作底层 — VI 实施完成后,Suspension 即可几何派生"
+
+notes: |
+  - Patrick 2026-04-28 给出基础定义(三 K 中间 K 双侧 VI 包夹)
+  - ICT 教学出处待 Patrick 补充(可能在 mentorship-2022 / advanced 某章节)
+  - 本 atom 实施依赖 VOLUME_IMBALANCE detector — VI 是底层 atom,Suspension 是组合 atom
+
+version: "1.0"
+version_history:
+  - "1.0 (2026-04-28): 初版,Patrick 基础定义,Decision #27 / Taxonomy v2.1 新建"

@@ -1,0 +1,102 @@
+id: MITIGATION_BLOCK
+name_cn: 减损块
+name_en: Mitigation Block
+aliases: [MB, Mitigation Block]
+category: delivery
+subcategory: cisd_family
+complexity: composite
+source_refs:
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m04.md
+    section: "m04 Mitigation Block (七大 OB 衍生形态之一)"
+
+definition:
+  short: "MSS 之前的最后一根 opposing-close 蜡烛,在 swing failure 时成为 mitigation 区域;OB 的 swing-failure 变体。"
+  detailed: >
+    Mitigation Block 是 OB 七大衍生形态之一(m04 Orderblock 七大衍生形态),
+    在 ICT 体系内属于 Delivery State Change 家族:
+
+    几何形成:
+    - 在 MSS(Market Structure Shift)发生**之前**找最后一根反向收盘 K
+    - 该 K 后续被 swing failure(swing 高/低被破)nullify
+    - 价格回踩到该 K 的 open/close 范围时,作 mitigation 反应位
+
+    与 OB 区别:
+    - OB:CISD 前最后反向 K + displacement 跟随(displacement 是 emit 条件)
+    - MB:MSS 前最后反向 K + swing failure 后(失败 swing 触发 mitigation)
+
+    与 Breaker 区别:
+    - Breaker:swing high/low 被破后,原失败 swing K 翻转角色
+    - MB:MSS 前的 last opposing K(更接近 OB 但语境是 swing failure)
+
+    Mitigation Block 是 tier2 概念在 Decision #27 升正式(Patrick 2026-04-28),
+    Phase 4 MSS detector 上线后启用 MB 识别(依赖 MSS event)。
+
+formation_conditions:
+  required:
+    - "MSS 已确认(F1 Event)"
+    - "MSS 之前最后一根 opposing-close K(类似 OB cluster 但 anchor 是 MSS 不是 displacement)"
+    - "swing failure 已触发 mitigation 语境"
+  preferred:
+    - "MB 区域内有 FVG / VI 增强"
+    - "形成于 Killzone / Macro 时间窗"
+    - "与 HTF narrative 反向 — MB 常在 HTF 反转点附近"
+
+variants:
+  - id: BULLISH_MB
+    direction: bullish
+    description: "bearish-to-bullish MSS 前的 last bearish K"
+  - id: BEARISH_MB
+    direction: bearish
+    description: "bullish-to-bearish MSS 前的 last bullish K"
+
+key_levels:
+  - name: mb_high
+    cn: MB 高
+  - name: mb_low
+    cn: MB 低
+  - name: mb_open
+    cn: MB 开盘价
+  - name: mb_mt
+    cn: MB 50% 中点
+
+states:
+  - id: active
+    cn: 活跃
+    description: "MB 已识别,未被回踩"
+  - id: tested
+    cn: 被测试
+    description: "价格回踩 MB 区间"
+  - id: validated
+    cn: 已验证
+    description: "回踩反应延续 MSS 方向"
+  - id: broken
+    cn: 已破坏
+    description: "实体收盘穿过 MB"
+
+related:
+  depends_on:
+    - MSS  # MB 形成依赖 MSS event
+    - SWING_POINT  # 通过 swing failure 触发
+  contrasts_with:
+    - ORDER_BLOCK  # OB anchor 是 displacement,MB anchor 是 MSS
+    - BREAKER_BLOCK  # Breaker 是失败 swing K 翻转,MB 是 MSS 前 last opposing K
+  used_by:
+    - HTF_PDA_DETECTION_SOP
+
+implementation_strategy:
+  policy: pine_to_python
+  status: pending_sprint_3_or_later  # 依赖 MSS detector(Phase 4)
+  pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
+  methodology_ref: docs/PINE_TO_PYTHON_METHODOLOGY.md
+  schema_retained: true
+  ict_canon_primacy: true
+  notes: "依赖 MSS detector(Phase 4);Pine 候选可能少,可能需要项目自构(MSS event + walk-back 找 last opposing K)"
+
+notes: |
+  - 原 tier2 deferred,Decision #27 升正式(Patrick 2026-04-28)
+  - MB 与 OB / Breaker 的区别在 anchor:OB anchor=displacement,Breaker anchor=swing failure 翻转,MB anchor=MSS 前 last opposing
+  - Phase 4 MSS detector 上线后才能实施 MB(依赖关系强)
+
+version: "1.0"
+version_history:
+  - "1.0 (2026-04-28): 初版,Decision #27 升正式 / Taxonomy v2.1"

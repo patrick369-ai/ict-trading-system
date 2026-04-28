@@ -50,7 +50,7 @@ inputs:
       type: "enum[pre_london, main_pre_ny, pre_lunch]"
 
 detection_sequence:
-  note: "Venom 5 步流程 (ict_entry_models.md [NEW])"
+  # note: "Venom 5 步流程 (ict_entry_models.md [NEW])"
 
   - step: 1
     name: "标记窗口 range"

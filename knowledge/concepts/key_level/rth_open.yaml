@@ -1,0 +1,97 @@
+id: RTH_OPEN
+name_cn: 现货时段开盘
+name_en: NY RTH Open
+aliases: [RTH Open, NY Open, Cash Open, 9:30 Open]
+category: key_level
+subcategory: time_anchored
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/ICT_Trading_Playbook.md
+    section: "NY Open KZ 09:30 ET cash session"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 32 NY 09:30 RTH session"
+
+definition:
+  short: "美股期指 09:30 ET RTH 现货开盘价;ICT 体系内 NY AM session 的入场基准锚。"
+  detailed: >
+    NY RTH Open = 09:30 ET 时刻的瞬时价格,是美股期指(NQ / ES / YM / RTY)
+    现货时段(Regular Trading Hours)开盘锚:
+
+    - 锚定时刻:09:30 ET(NY 现货市场开盘铃)
+    - 与期货 24h 关系:期货 ETH 盘从 18:00 ET 跑到 09:30 ET 直接进 RTH;
+      但 09:30 是 cash 市场参与者真正介入的时刻,因此该价格是 institutional 介入的标志
+
+    使用场景:
+    - **NY AM Killzone 锚(07:00-10:00 ET)**:09:30 是 NY KZ 的高潮分隔
+    - **入场基准**:1st Presentation Model / Silver Bullet AM / NY Continuation 等都以 09:30 为重要参考
+    - **bias 切换点**:09:30 之前 ETH 走势 vs 09:30 之后 cash 介入,常出现方向切换
+    - **PD Array 锚**:RTH Opening Gap 的一个边界
+
+    与 NMO / TDO / Asia Open / London Open 区别:
+    - NMO = 00:00 ET(自然日)
+    - TDO = 18:00 ET(期货日)
+    - London Open = 03:00 ET(伦敦)
+    - RTH Open = 09:30 ET(NY 现货)
+    四个独立 Key Level,各自时区/session 锚点不同。
+
+formation_conditions:
+  required:
+    - "存在 09:30 ET 时刻(美股交易日有,周末/节假日无)"
+    - "品种是美股期指(NQ / ES / YM / RTY)— FX / crypto / 国际期货不适用"
+
+key_levels:
+  - name: rth_open_price
+    cn: RTH 开盘价
+    definition: "09:30 ET 时刻的开盘价(精确到 5m / 15m bar 的 open)"
+
+states:
+  - id: above
+    cn: 价格在 RTH Open 之上
+    description: "AM session bias bullish"
+  - id: below
+    cn: 价格在 RTH Open 之下
+    description: "AM session bias bearish"
+  - id: at_rth_open
+    cn: 触及 RTH Open
+    description: "潜在反应位"
+
+usage:
+  as_session_anchor:
+    description: "NY AM session 入场基准(09:30 ± 30 min 内回踩高概率反应)"
+  as_bias_split:
+    description: "ETH 段 vs RTH 段 bias 分隔"
+  as_pdarray:
+    description: "RTH Opening Gap 一个边界"
+
+related:
+  contrasts_with:
+    - NMO            # 00:00 ET
+    - TRUE_DAY_OPEN  # 18:00 ET
+  composes:
+    - RTH_OPENING_GAP  # RTH gap 上沿/下沿之一
+    - KILLZONE         # NY AM KZ 高潮锚
+  used_by:
+    - SILVER_BULLET_SOP   # AM session 窗
+    - 1ST_PRESENTATION_SOP  # 09:30-10:00 NY
+    - NY_CONTINUATION_SOP   # London engineers 后 NY 回撤窗
+    - DAILY_BIAS_SOP
+    - HTF_PDA_DETECTION_SOP
+
+implementation_strategy:
+  policy: project_native  # 简单时间锚,不需要 Pine
+  status: pending_sprint_3
+  pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
+  methodology_ref: docs/L2_TO_L3_METHODOLOGY.md
+  schema_retained: true
+  ict_canon_primacy: true
+  notes: "TradingView 内置 RTH session marker / Drevax HTF Levels 都有,但 Python 端简单时间查询即可"
+
+notes: |
+  - Patrick 2026-04-28 锁定:NY RTH Open = 09:30 ET
+  - 美股节假日(memorial day / thanksgiving 等)无 09:30 RTH open,需特殊处理
+  - DST 切换日 09:30 ET 锚不变,UTC 偏移自动
+  - 仅适用美股期指品种;FX 跨大洲品种用 London Open(03:00 ET)更合适
+
+version: "1.0"
+version_history:
+  - "1.0 (2026-04-28): 初版,Patrick 锁定 RTH Open=09:30 ET / Decision #27"

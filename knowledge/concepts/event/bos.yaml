@@ -1,0 +1,116 @@
+id: BOS
+name_cn: 结构突破
+name_en: Break of Structure
+aliases: [BOS, Break of Structure]
+category: event
+subcategory: structure_event
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "BOS vs MSS distinction (continuation vs reversal)"
+  - file: docs/reading-reports/mentorship-2024-lec-1-15.md
+    section: "BOS as same-direction displacement breaking swing"
+
+definition:
+  short: "同向 displacement 突破前 swing 高/低 — 趋势延续型 structure event(对偶于 MSS 反向 displacement)。"
+  detailed: >
+    BOS (Break of Structure) 是 ICT 体系内的同向 displacement 突破事件,
+    与 MSS (Market Structure Shift) 是结构事件的两个对偶面:
+
+    - **BOS** = 同方向 displacement 突破 swing(趋势 continuation 信号)
+      - bullish 趋势中:displacement 向上突破前一 swing high → BOS_BULLISH
+      - bearish 趋势中:displacement 向下突破前一 swing low → BOS_BEARISH
+    - **MSS** = 反方向 displacement 突破 swing(趋势 reversal 信号)
+      - bullish 趋势中:displacement 向下突破前一 swing low → bearish MSS
+      - bearish 趋势中:displacement 向上突破前一 swing high → bullish MSS
+
+    几何形成:
+    - 已识别 swing point(F4 atom SWING_POINT 提供)
+    - displacement 发生(F1 event DISPLACEMENT)
+    - displacement 方向与当前结构方向**一致** → BOS
+    - displacement 方向与当前结构方向**相反** → MSS
+
+    关键区分(Decision #26.G + ICT canon):
+    - BOS / MSS 不是单纯几何,**结构语义**重要(bullish vs bearish trend 的 LTF context)
+    - Phase 4 MSS detector 同时输出 BOS 和 MSS 事件(同一 detector 两种 event 类型)
+
+    OB formation_type 回填依赖此事件:
+    - displacement 同向(BOS context) → CONTINUATION OB
+    - displacement 反向(MSS context) → REVERSAL OB
+    - 详见 conflicts.md #019-r1
+
+formation_conditions:
+  required:
+    - "已识别当前 LTF 趋势方向(从 SWING_POINT 序列推导)"
+    - "出现 displacement(F1 event)"
+    - "displacement 突破最近一个同向 swing(bullish 趋势中突破前 swing high)"
+    - "突破方向 = 当前趋势方向(同向 = BOS,反向 = MSS)"
+  preferred:
+    - "displacement size ≥ 1.5 × ATR(quality flag,不作 emit 条件)"
+    - "突破后伴随 follow-through(后续 K 沿同向延续)"
+
+variants:
+  - id: BOS_BULLISH
+    direction: bullish
+    geometry: "bullish 趋势中,displacement 向上突破前 swing high"
+  - id: BOS_BEARISH
+    direction: bearish
+    geometry: "bearish 趋势中,displacement 向下突破前 swing low"
+
+key_levels:
+  - name: broken_swing_price
+    cn: 被突破 swing 价位
+  - name: bos_displacement_close
+    cn: BOS displacement bar close 价位
+
+states:
+  - id: detected
+    cn: 已检测
+    description: "BOS event emit"
+  - id: validated
+    cn: 已验证
+    description: "BOS 后趋势延续,新 swing 形成"
+  - id: failed
+    cn: 失效
+    description: "BOS 后立即反向 — 视为 false BOS / Judas Swing"
+
+usage:
+  as_trend_continuation_signal:
+    description: "BOS 确认当前趋势继续,Entry Model 倾向 trend-following"
+  as_ob_classification_input:
+    description: "OB formation_type 回填 = CONTINUATION(若 displacement 同 LTF 趋势)"
+  as_unicorn_step:
+    description: "Unicorn Model 中 swing break + Breaker formation 涉及 BOS 判定"
+
+related:
+  depends_on:
+    - SWING_POINT      # BOS 形成依赖 swing 识别
+    - DISPLACEMENT     # BOS 是 displacement 突破 swing
+  contrasts_with:
+    - MSS              # 反向 displacement = MSS;同向 = BOS
+  triggers:
+    - OB_FORMATION_TYPE_BACKFILL  # BOS context → CONTINUATION OB
+  used_by:
+    - HTF_PDA_DETECTION_SOP
+    - CISD_DETECTION_SOP
+    - MMXM_PHASE_TRACKING_SOP
+    - 多个 Entry SOP
+
+implementation_strategy:
+  policy: pine_to_python
+  status: pending_sprint_3  # 与 MSS detector 同时实施(同一 Pine indicator 通常输出两者)
+  pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
+  methodology_ref: docs/PINE_TO_PYTHON_METHODOLOGY.md
+  schema_retained: true
+  ict_canon_primacy: true
+  notes: "Pine 候选:LuxAlgo SMC BOS/MSS / Drevax;通常同一 Pine indicator 输出 BOS + MSS 两种 event;实施时与 MSS detector 共用 swing identifier"
+
+notes: |
+  - Patrick 2026-04-28 主动加入 F1 Event(原仅在 MSS notes 间接提及)
+  - BOS 与 MSS 是同一类 event 的两个 variant,共用 swing detection + displacement detection
+  - Phase 4 实施时,建议用一个 detector(StructureEventDetector)同时输出 BOS / MSS event
+  - BOS 在 OB formation_type 回填中是关键输入(详见 conflicts.md #019-r1)
+
+version: "1.0"
+version_history:
+  - "1.0 (2026-04-28): 初版,Patrick 提名 / Decision #27 / Taxonomy v2.1"

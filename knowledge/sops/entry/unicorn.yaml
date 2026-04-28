@@ -59,7 +59,7 @@ inputs:
       source: redis
 
 detection_sequence:
-  note: "严格按 UNICORN_MODEL.formation_sequence 执行"
+  # note: "严格按 UNICORN_MODEL.formation_sequence 执行"
 
   - step: 1
     name: "查找相关 swing"

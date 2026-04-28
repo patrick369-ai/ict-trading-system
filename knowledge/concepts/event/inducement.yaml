@@ -1,0 +1,113 @@
+id: INDUCEMENT
+name_cn: 诱导
+name_en: Inducement
+aliases: [Inducement, IDM, Induced Liquidity]
+category: event
+subcategory: structure_event
+complexity: composite
+source_refs:
+  - file: docs/reading-reports/mentorship-2022-notes.md
+    section: "Inducement before MSS / before main move"
+  - file: docs/reading-reports/mentorship-2024-lec-1-15.md
+    section: "Inducement = small swing engineered to trap retail before reversal"
+
+definition:
+  short: "MSS / 主要 move 之前 institutional 故意制造的小 swing,目的是诱导 retail 进入反向 stop pool。"
+  detailed: >
+    Inducement (IDM) 是 ICT 体系内的"诱导"概念 — institutional 在主要 move 之前,
+    故意制造一个小 swing 让 retail 误以为方向已定,从而在 retail 入场后**反向 sweep**:
+
+    - bullish Inducement(为 bearish move 服务):
+      - 主要 bearish move 之前,价格制造一个小 bullish swing,把 retail 引诱多头入场
+      - 然后 institutional 反向 sweep retail 多单 stop(即 sweep 这个小 swing 的 high 之上)
+      - displacement 反向(向下)
+    - bearish Inducement(为 bullish move 服务):
+      - 镜像
+
+    与 MSS / BOS 区别:
+    - MSS / BOS 是结构事件(swing 被破)
+    - Inducement 是**诱导动作** — institutional 工程化制造 small swing 引诱 retail
+    - Inducement 之后通常跟随 sweep + MSS
+
+    与 Liquidity Sweep 区别:
+    - Liquidity Sweep 是"扫"动作(穿过 swing 触发 stop)
+    - Inducement 是"造"动作(刻意制造 swing 让 retail 入场)
+    - Inducement 形成 → retail 进 → Sweep retail stop → MSS 反向
+
+    检测难点:
+    - Inducement 是**事后识别**(institutional 反向 sweep 后才能确认前一 swing 是 IDM)
+    - Phase 4 实施 — 需要 retrospective 标注,不是实时事件
+
+formation_conditions:
+  required:
+    - "存在小 swing(规模显著小于主 trend swing)"
+    - "small swing 之后被反向 displacement sweep + MSS / BOS 反转"
+    - "small swing 与主 trend 方向**相反**(诱导)"
+  preferred:
+    - "small swing 形成于 Killzone / Macro 时间窗(institutional 工程化时间)"
+    - "small swing 后伴随 retail 入场信号(成交量小幅放大)"
+    - "sweep 后立即反向 displacement(典型诱导→反转模式)"
+
+variants:
+  - id: BULLISH_INDUCEMENT
+    direction: bullish
+    description: "bullish small swing 诱导多头,然后反向 bearish move"
+  - id: BEARISH_INDUCEMENT
+    direction: bearish
+    description: "bearish small swing 诱导空头,然后反向 bullish move"
+
+key_levels:
+  - name: inducement_swing_high
+    cn: 诱导 swing 高
+  - name: inducement_swing_low
+    cn: 诱导 swing 低
+
+states:
+  - id: detected
+    cn: 已检测(retrospective)
+    description: "事后识别 — 当反向 sweep 发生后,标记前一 small swing 为 Inducement"
+  - id: validated
+    cn: 已验证
+    description: "Inducement 后 MSS / BOS / displacement 反向确认"
+  - id: invalidated
+    cn: 失效
+    description: "small swing 之后趋势同向延续(非诱导,只是普通 small swing)"
+
+usage:
+  as_quality_filter:
+    description: "Entry Model 在已 detected Inducement 之后入场,胜率提升"
+  as_narrative_input:
+    description: "Daily Bias / MMXM phase tracking 输入(institutional 诱导动作显示当前阶段)"
+  as_sl_anchor:
+    description: "SL 放在 Inducement swing 极值外(被诱导 retail 的 stop pool 之外)"
+
+related:
+  depends_on:
+    - SWING_POINT       # Inducement 是 swing 的特殊语境
+    - LIQUIDITY_SWEEP   # Inducement 后伴随 sweep
+    - MSS               # 或 MSS/BOS 反转
+  composes:
+    - MMXM              # institutional 诱导是 MMXM Engineering 阶段的标志
+  used_by:
+    - HTF_PDA_DETECTION_SOP
+    - DAILY_BIAS_SOP
+    - 多个 Entry SOP(quality flag)
+
+implementation_strategy:
+  policy: pine_to_python
+  status: pending_sprint_3_or_later
+  pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
+  methodology_ref: docs/PINE_TO_PYTHON_METHODOLOGY.md
+  schema_retained: true
+  ict_canon_primacy: true
+  notes: "Pine 候选:Drevax IDM / LuxAlgo SMC Inducement;实施依赖 SWING_POINT + LIQUIDITY_SWEEP + MSS detector;retrospective 检测,非实时"
+
+notes: |
+  - Patrick 2026-04-28 主动提名为独立 F1 Event atom
+  - ICT 教学中 Inducement 是关键概念,但常被 retail 课程忽略 — Decision #27 显式建档
+  - 检测特性:**事后识别**(retrospective),需 sweep + MSS 都 emit 后才回填本 event 标记
+  - Inducement 与 MMXM Engineering 阶段(F2 narrative)紧密关联,作输入信号
+
+version: "1.0"
+version_history:
+  - "1.0 (2026-04-28): 初版,Patrick 提名 / Decision #27 / Taxonomy v2.1"

@@ -1,0 +1,124 @@
+id: SWING_POINT
+name_cn: 摆动点
+name_en: Swing Point
+aliases: [Swing High, Swing Low, Pivot, SH, SL]
+category: event
+subcategory: foundation_atom
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m04.md
+    section: "Swing high/low fundamentals"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Multiple chapters reference 3-bar / 5-bar swing"
+
+definition:
+  short: "通过相邻 K 线极值比较识别的局部高点/低点;ICT 体系内所有 swing-based 概念的底层原子。"
+  detailed: >
+    Swing Point 是 ICT 体系内最底层的**基础原子**(F4):
+
+    几何识别:
+    - **3-bar swing**(最小): K[i-1].high < K[i].high > K[i+1].high → swing high at i
+    - **5-bar swing**: K[i-2].high < K[i-1].high < K[i].high > K[i+1].high > K[i+2].high
+    - 多 bar swing 类似(N-bar pivot)
+
+    被多个上层概念依赖:
+    - **MSS / BOS**:swing 被突破触发(F1 Event)
+    - **Liquidity Sweep**:swing H/L sweep(F1 Event)
+    - **Breaker Block**:失败 swing K 翻转(B Delivery)
+    - **Mitigation Block**:MSS 前 last opposing K(B Delivery)
+    - **External Liquidity 池**:BSL / SSL 上方/下方堆积 stop(D External Liq)
+    - **EQH / EQL**:相邻 swing H/L 接近(D External Liq)
+    - **Dealing Range**:swing H/L 构建操作区间(C Key Level)
+    - **Inducement**:小 swing 诱导(F1 Event)
+
+    Decision #21 / #23 / #25 锁定原则在 Swing Point 仍适用:
+    - 识别 = 纯几何(N-bar pivot 比较)
+    - 质量(swing strength / swing 与 ATR 比例)走 quality flag
+    - 默认 N=3 (最小 pivot),允许 config 配 N=5/7/etc
+
+formation_conditions:
+  required:
+    - "至少 2N+1 根连续 K(N-bar pivot 默认 N=1 即 3-bar)"
+    - "中间 K 的 high 严格大于(swing high)/ 严格小于(swing low)左右 N 根的 high/low"
+  preferred:
+    - "swing 与 ATR 比例 ≥ 0.5(quality flag,不作 emit 条件)"
+    - "swing 形成于 Killzone / Macro 时间窗"
+
+variants:
+  - id: SWING_HIGH
+    name_cn: 摆动高
+    geometry: "K[i].high > 左右 N 根 high"
+  - id: SWING_LOW
+    name_cn: 摆动低
+    geometry: "K[i].low < 左右 N 根 low"
+
+parameters:
+  - name: pivot_window
+    type: int
+    default: 1
+    description: "N-bar pivot 的 N 值(默认 1 = 3-bar swing)"
+  - name: min_swing_atr_multiple
+    type: float
+    default: 0.5
+    description: "swing 与 ATR 比例最小值(quality flag 用,不作 emit gate)"
+
+key_levels:
+  - name: swing_price
+    cn: swing 价位
+    definition: "swing high 的 high 或 swing low 的 low"
+  - name: swing_ts
+    cn: swing 时间戳
+    definition: "swing K 的 ts_utc"
+
+states:
+  - id: detected
+    cn: 已检测
+    description: "swing point 已识别,未被 sweep / break"
+  - id: swept
+    cn: 已 sweep
+    description: "swing 被 wick 刺穿(wick > swing high 或 wick < swing low)"
+  - id: broken
+    cn: 已突破
+    description: "swing 被实体收盘穿越(close > swing high 或 close < swing low)"
+
+usage:
+  as_foundation_atom:
+    description: "整个体系所有 swing-based 概念的底层依赖"
+  as_liquidity_anchor:
+    description: "swing H/L 是 stop pool 锚点(BSL above SH, SSL below SL)"
+  as_structure_input:
+    description: "MSS / BOS / Breaker / Mitigation 形成依赖 swing 序列"
+
+related:
+  used_by:
+    # 几乎所有 swing-based atom 都依赖
+    - MSS
+    - BOS
+    - LIQUIDITY_SWEEP
+    - BREAKER_BLOCK
+    - MITIGATION_BLOCK
+    - EQUAL_HIGHS_LOWS
+    - DEALING_RANGE
+    - INDUCEMENT
+    - HTF_KEY_LEVELS  # PDH/PDL 等本质是 daily/weekly 周期内的 swing
+    - BSL  # 通过 swing high
+    - SSL  # 通过 swing low
+
+implementation_strategy:
+  policy: project_native  # 简单几何,不需要 Pine
+  status: pending_sprint_2  # 早期实施,作为多个 atom 的依赖
+  pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
+  methodology_ref: docs/L2_TO_L3_METHODOLOGY.md
+  schema_retained: true
+  ict_canon_primacy: true
+  notes: "Pine 通用 zigzag/swing 指标多到爆,但 Python 端实现极简(N-bar pivot 比较),不需要 Pine 翻译;作 base.py 工具函数"
+
+notes: |
+  - Patrick 2026-04-28 锁定:独立 F4 基础 atom(整个体系 swing-based 概念依赖)
+  - 实施优先级**最高**(Sprint 1.A / Sprint 2 早期完成),因为多 atom 依赖
+  - 默认 3-bar swing(N=1),可配置 N=5/7/etc
+  - swing strength / size 作 quality flag(Decision #21 铁则:质量不作 emit gate)
+
+version: "1.0"
+version_history:
+  - "1.0 (2026-04-28): 初版,Patrick 提名独立 F4 基础原子 / Decision #27"

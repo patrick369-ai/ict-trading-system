@@ -51,7 +51,7 @@ inputs:
       type: "LiquiditySweepEvent | null"
 
 detection_sequence:
-  note: "四步模型 (Advanced Ch 24)"
+  # note: "四步模型 (Advanced Ch 24)"
 
   - step: 1
     name: "Stop Hunt (前置条件)"

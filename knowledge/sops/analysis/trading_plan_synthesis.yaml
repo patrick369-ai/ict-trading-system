@@ -1,0 +1,157 @@
+id: TRADING_PLAN_SYNTHESIS_SOP
+name_cn: 当日交易计划合成
+name_en: Trading Plan Synthesis SOP
+category: analysis
+subcategory: synthesis
+executor: hybrid  # LLM narrative + code aggregation
+trigger:
+  type: scheduled
+  schedule_cron: "0 8 * * 1-5"  # 每个交易日 08:00 ET 触发(NY AM session 开盘前 1.5h)
+  also_on: BIAS_UPDATED  # 当 Daily Bias 更新时触发重计算
+phase: 8
+
+# ========== 目的 ==========
+purpose:
+  short: "聚合 Bias / Confluence / 经济日历 / IPDA range,合成当日 trade plan(narrative + entry candidates + risk budget)"
+  detailed: >
+    Trading Plan Synthesis SOP 是 Phase 8 主任务,将所有上游信号合成为人类可读的当日 trade plan:
+
+    输入:
+    - HTF Bias output(Phase 7 Bias Engine 输出 — Daily / Weekly / Session bias state + narrative)
+    - Confluence Engine output(Phase 5 — entry-eligible PDA setup 集合 + 打分)
+    - 经济日历(ECONOMIC_CALENDAR_SCAN_SOP 当日重大事件 + impact level)
+    - IPDA Range(IPDA_LOOKBACK 当前 20/40/60 day range)
+    - 12 Weekly Profile 当前分支(narrative engine)
+    - Killzone / Macro 时间表
+
+    输出:
+    - 人类可读的 daily trade plan (Markdown + JSON)
+      - HTF narrative summary
+      - Daily bias direction + confidence
+      - Top 3-5 entry candidates(优先级排序)
+      - 各 candidate 的 entry / SL / TP / R:R / 触发条件
+      - Time gates(哪些 KZ / Macro 优先关注)
+      - Risk budget(当日总风险 / 单笔风险 / 最大并发数)
+      - Watchlist(关键 levels / 关键事件)
+
+    交付:
+    - 飞书推送(早 08:30 ET)
+    - 写入 Redis(供 Entry Engine / Risk Manager 消费)
+    - 归档 daily_plans/ 目录(每日一份,作复盘用)
+
+# ========== 执行流程 ==========
+execution:
+  steps:
+    - step: 1
+      name: GATHER_BIAS
+      description: "从 Bias Engine 拉取 HTF Bias / Daily Bias / Session Bias 当前 state"
+      reads_from: redis://bias/{daily,weekly,session}
+    - step: 2
+      name: GATHER_CONFLUENCE
+      description: "从 Confluence Engine 拉取 entry-eligible PDA setup 集合"
+      reads_from: redis://confluence/eligible_setups
+    - step: 3
+      name: GATHER_CONTEXT
+      description: "拉取经济日历 / IPDA Range / Weekly Profile / Killzone schedule"
+    - step: 4
+      name: PRIORITIZE_CANDIDATES
+      description: "按 confluence_score + bias_alignment + time_window 排序 entry candidates,取 Top 3-5"
+    - step: 5
+      name: COMPUTE_RISK_BUDGET
+      description: "从 risk_params.yaml 拉取每笔/日亏限制,分配单笔 R:R + 总风险预算"
+    - step: 6
+      name: LLM_SYNTHESIZE_NARRATIVE
+      description: "调用 LLM(prompt 含 bias + confluence + context),输出当日 narrative + plan rationale"
+      executor: llm
+      llm_provider: anthropic  # 主路径
+      llm_fallback: gemini
+    - step: 7
+      name: FORMAT_OUTPUT
+      description: "Markdown + JSON 双格式输出 + 飞书推送 + Redis 写入"
+    - step: 8
+      name: ARCHIVE
+      description: "写入 daily_plans/YYYY-MM-DD.md + .json 归档"
+
+# ========== 输入 / 输出 schema ==========
+input_schema:
+  bias:
+    daily_direction: "bullish | bearish | neutral"
+    daily_confidence: float  # 0.0-1.0
+    weekly_profile_branch: int  # 1-12
+    htf_narrative: str
+  confluence:
+    eligible_setups: list  # PDA + state + quality flags + score
+  calendar:
+    today_events: list  # time + impact + name
+  ipda:
+    range_20d: dict
+    range_40d: dict
+    range_60d: dict
+
+output_schema:
+  daily_plan:
+    date: ISO date
+    htf_narrative_summary: str  # LLM 合成
+    daily_bias:
+      direction: str
+      confidence: float
+      reasoning: str
+    weekly_profile_branch: int
+    top_candidates:  # 3-5 个
+      - rank: int
+        symbol: str
+        setup_type: str  # OB / Unicorn / OTE / etc
+        entry_price: Decimal
+        sl_price: Decimal
+        tp1_price: Decimal
+        tp2_price: Decimal
+        risk_reward: float
+        trigger_conditions: list
+        time_window: str
+        confluence_score: float
+        notes: str
+    time_gates:
+      priority_killzones: list
+      priority_macros: list
+    risk_budget:
+      total_risk_pct: float  # 默认 1%
+      per_trade_risk_pct: float
+      max_concurrent: int
+    watchlist:
+      key_levels: list
+      key_events: list
+
+# ========== 关系 ==========
+related:
+  depends_on:
+    - DAILY_BIAS_SOP
+    - WEEKLY_PROFILE_SELECTION_SOP
+    - CONFLUENCE_ENGINE_SOP
+    - ECONOMIC_CALENDAR_SCAN_SOP
+    - IPDA_LOOKBACK
+  triggers:
+    - DAILY_PLAN_GENERATED  # event,Risk Manager / Entry Engine 订阅
+  used_by:
+    - Risk Manager(Phase 10)
+    - Entry Engine(Phase 6)
+    - Notification(飞书推送)
+    - Daily Review(复盘对照)
+
+# ========== 实施策略 ==========
+implementation_strategy:
+  policy: project_native  # SOP 自构,LLM 集成
+  status: pending_phase_8
+  methodology_ref: docs/L2_TO_L3_METHODOLOGY.md  # 自构层方法论
+  phase: 8
+  notes: "Phase 8 主任务;依赖 Phase 5 Confluence Engine + Phase 7 Bias Engine 已就绪;Trading Plan Synthesizer Engine 跑本 SOP"
+
+# ========== 备注 ==========
+notes: |
+  - Decision #27 / Taxonomy v2.1 6 small Q #6 lock:新建本 SOP yaml
+  - Phase 8 任务正式入册,之前 IMPLEMENTATION_PLAN 提到 Orderflow 叙事 + Trading Plan 合成 但无显式 SOP 文档,本 yaml 是首份正式
+  - LLM provider 走 adapters/llm/ abstraction(Phase 7 已建)
+  - 输出 daily_plans/ 归档供后续复盘 + LLM 长上下文 RAG 使用
+
+version: "1.0"
+version_history:
+  - "1.0 (2026-04-28): 初版,Decision #27 / Taxonomy v2.1 6 Q lock #6"

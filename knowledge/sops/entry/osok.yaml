@@ -50,7 +50,7 @@ inputs:
       type: "tuple[float, float]"
 
 decision_steps:
-  note: "13 步程序 (m07_08 原版完整)"
+  # note: 13 步程序 (m07_08 原版完整)
 
   - step: 1
     name: "Preparation - 识别月度/周度 DOL"

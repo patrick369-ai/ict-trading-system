@@ -59,7 +59,7 @@ inputs:
       type: "list[FVG]"
 
 detection_sequence:
-  note: "SB 4 要素 (Advanced Ch 6): time + liquidity + FVG + minimum framework"
+  # note: "SB 4 要素 (Advanced Ch 6): time + liquidity + FVG + minimum framework"
 
   - step: 1
     name: "时间窗验证"

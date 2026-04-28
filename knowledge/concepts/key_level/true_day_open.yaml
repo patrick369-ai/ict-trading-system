@@ -1,0 +1,95 @@
+id: TRUE_DAY_OPEN
+name_cn: 真实日开盘
+name_en: True Day Open
+aliases: [True Day Open, TDO, 18:00 Open]
+category: key_level
+subcategory: time_anchored
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/ict-mentorship-2016-2017-sections/m04.md
+    section: "True Day Open / 18:00 ET futures day boundary"
+
+definition:
+  short: '18:00 ET(NY 时间下午 6 点)对应的开盘价格;期货市场的"真实"交易日边界,优于自然日 00:00。'
+  detailed: >
+    True Day Open (TDO) = 18:00 ET 的瞬时价格。
+
+    ICT 教学认为期货市场的**真实交易日边界**应该是 18:00 ET,不是自然日 00:00:
+    - 18:00 ET = CME 期货 day session 切换时刻(Globex / RTH 分隔)
+    - 这是 ICT 把 NDOG (17:00→18:00 ET) 锚在 18:00 的根本原因
+    - True Day Open 比 NMO 更接近"做市商定义的一天开始"
+
+    使用场景:
+    - **日内 bias 锚**:价格相对 TDO 的位置作真实日 bias 判断
+    - **回踩位**:跨夜 ETH 期间回踩 TDO 高概率反应
+    - **MMXM Phase 锚**:Accumulation / Manipulation 阶段常以 TDO 为分割点
+    - **Power of 3 锚**:AMD 三段周期常以 TDO 为日初
+
+    与 NMO 区别:
+    - TDO = 18:00 ET(期货日初,做市商视角)
+    - NMO = 00:00 ET(自然日初,日历视角)
+    两者各有用途,通常 ICT Entry Model 用 TDO 多于 NMO。
+
+    几何:取 5m / 15m / 1h K 线在 18:00 ET 时刻的开盘价。
+    DST 切换日的 18:00 ET 保持 ET,UTC 偏移自动。
+
+formation_conditions:
+  required:
+    - "存在 18:00 ET 时刻(每个交易日均有)"
+    - "期货市场在 18:00 ET 已有数据(CME Globex 17:00 关 → 18:00 重启)"
+
+key_levels:
+  - name: tdo_price
+    cn: TDO 价格
+    definition: "18:00 ET 时刻的开盘价(精确到 5m / 15m / 1h bar 的 open)"
+
+states:
+  - id: above
+    cn: 价格在 TDO 之上
+    description: "真实日 bias 倾向 bullish"
+  - id: below
+    cn: 价格在 TDO 之下
+    description: "真实日 bias 倾向 bearish"
+  - id: at_tdo
+    cn: 价格触及 TDO
+    description: "潜在反应位"
+
+usage:
+  as_bias_input:
+    description: "真实日 bias 粗判;ICT 教学优先用 TDO 而非 NMO"
+  as_phase_anchor:
+    description: "MMXM / Power of 3 阶段分割锚"
+  as_pdarray_anchor:
+    description: "回踩高概率反应位"
+  as_target_or_stop:
+    description: "TP / SL 候选"
+
+related:
+  contrasts_with:
+    - NMO            # 00:00 ET 自然日
+    - RTH_OPEN       # 09:30 ET cash session
+  composes:
+    - NDOG           # NDOG 上沿即 18:00 open(锚点)
+  used_by:
+    - DAILY_BIAS_SOP
+    - MMXM_PHASE_TRACKING_SOP
+    - 多个 Entry SOP
+
+implementation_strategy:
+  policy: project_native
+  status: pending_sprint_3
+  pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
+  methodology_ref: docs/L2_TO_L3_METHODOLOGY.md
+  schema_retained: true
+  ict_canon_primacy: true
+  notes: "同 NMO,不需要 Pine 翻译;时间锚 + bar.open 查询;TDO 在 NDOG 上沿,可与 NDOG detector 协同"
+
+notes: |
+  - Patrick 2026-04-28 锁定:True Day Open = 18:00 ET(期货 day session boundary)
+  - NMO (00:00 ET) 与 TDO (18:00 ET) 是两个独立 Key Level,各有用途
+  - 以 ICT 教学优先 TDO 而非 NMO(做市商视角)
+  - DST 切换日锚不变;CME Globex 17:00 关 18:00 重启,18:00 必有数据
+
+version: "1.0"
+version_history:
+  - "1.0 (2026-04-28): 初版,Patrick 锁定 TDO=18:00 ET / Decision #27"

@@ -1,0 +1,89 @@
+id: NMO
+name_cn: NY 午夜开盘价
+name_en: NY Midnight Opening
+aliases: [NMO, NY Midnight Opening, Midnight Open]
+category: key_level
+subcategory: time_anchored
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "NMO usage"
+  - file: docs/reading-reports/mentorship-2024-lec-1-15.md
+    section: "Midnight Open as anchor"
+
+definition:
+  short: "00:00 ET(NY 时间午夜)对应的开盘价格;ICT 用作日内 bias / 入场参考的关键水平。"
+  detailed: >
+    NY Midnight Opening (NMO) = 00:00 ET 的瞬时价格,作 ICT 体系内最基础的日内时间锚之一。
+
+    使用场景:
+    - **日内 bias 输入**:价格在 NMO 之上 = 日内倾向 bullish;之下 = bearish(粗略 bias 判断)
+    - **入场参考**:Silver Bullet / 1st Presentation 等 Entry Model 常以 NMO 作为重要参考位
+    - **回踩位**:Daily / Session 移动后回踩 NMO 时高概率反应
+    - **风控参考**:某些 SOP 用 NMO 做日内 SL anchor
+
+    与 True Day Open (18:00 ET) 区别:
+    - NMO = 00:00 ET(日历日切换时刻)
+    - True Day Open = 18:00 ET(期货 Sunday session 开始 / day boundary)
+    两者**完全独立**,各有用途。
+
+    几何很简单:取 5m / 15m / 1h K 线在 00:00 ET 时刻的开盘价(或最近一根 bar 的开盘)。
+    DST 切换日的 00:00 ET 时间点保持 ET,UTC 偏移自动调整。
+
+formation_conditions:
+  required:
+    - "存在 00:00 ET 时刻(每个交易日均有)"
+    - "数据源在 00:00 ET 有 OHLCV(期货市场连续,FX 市场可能有数据缝隙)"
+
+key_levels:
+  - name: nmo_price
+    cn: NMO 价格
+    definition: "00:00 ET 时刻的开盘价(精确到 5m / 15m / 1h bar 的 open)"
+
+states:
+  - id: above
+    cn: 价格在 NMO 之上
+    description: "日内 bias 倾向 bullish"
+  - id: below
+    cn: 价格在 NMO 之下
+    description: "日内 bias 倾向 bearish"
+  - id: at_nmo
+    cn: 价格触及 NMO
+    description: "潜在反应位"
+
+usage:
+  as_bias_input:
+    description: "日内 bias 粗判 — 价格相对 NMO 的位置"
+  as_pdarray_anchor:
+    description: "入场 Model 常用 NMO 作 PD Array 锚定参考"
+  as_target_or_stop:
+    description: "TP / SL 候选位"
+
+related:
+  contrasts_with:
+    - TRUE_DAY_OPEN  # 18:00 ET vs 00:00 ET,两个独立 Key Level
+    - RTH_OPEN       # 09:30 ET cash open
+  used_by:
+    - DAILY_BIAS_SOP
+    - SILVER_BULLET_SOP
+    - ICT_2022_ENTRY_SOP
+    - HTF_PDA_DETECTION_SOP
+
+implementation_strategy:
+  policy: project_native  # Decision #26 例外:Key Level 不需要 Pine,简单时间 + 数据查询即可
+  status: pending_sprint_3
+  pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
+  methodology_ref: docs/L2_TO_L3_METHODOLOGY.md  # 自构层
+  schema_retained: true
+  ict_canon_primacy: true
+  notes: "TradingView 内置 vline / Drevax HTF Levels 都有类似实现;Python 端简单时间锚 + bar.open 查询即可,不需要复杂 Pine 翻译"
+
+notes: |
+  - Patrick 2026-04-28 锁定:NY Midnight Opening = 00:00 ET(NMO)
+  - True Day Open = 18:00 ET(独立 Key Level)
+  - DST 切换日 00:00 ET 锚不变,UTC 偏移自动
+  - 期货 24h 市场 00:00 ET 始终有数据;FX 周末可能无数据
+
+version: "1.0"
+version_history:
+  - "1.0 (2026-04-28): 初版,Patrick 锁定 NMO=00:00 ET / Decision #27"

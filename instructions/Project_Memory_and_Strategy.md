@@ -908,6 +908,109 @@ LuxAlgo SMC 在 MNQ1! 5m × 300 bars 输出 5 个 zones(size 8-50 点),口径是
 
 ---
 
+#### 决策 27:Taxonomy v2.1 全栈重构 — PDA / SOP / Engine 5 层架构 + 7 类原子分类(2026-04-28,Patrick lock)
+
+**触发**:Decision #26(战略 pivot)后 Patrick 在 Pine inventory 讨论中提出三个深层修正 — (1) 当前 GLOSSARY 分类 (`pda/` `liquidity/` `structure/`) 是工程视角不是 ICT canonical 视角(OB / Breaker 不该归 PDA,应归 Delivery State Change;OTE 不是 PDA 是 Key Level;Unicorn 是 Entry Model 不是 PDA);(2) PDA 是原子,SOP 是叙事 + Entry 程序,二者应显式分层;(3) Layer 1 atoms 漏了 BOS / Inducement / Swing Point / VI / BPR / Suspension Block / NMO / True Day Open / RTH Open / M90 H/L / NY Opening Gap / RTH Opening Gap / Mitigation Block / Rejection Block 等 ICT 经典概念。
+
+**核心决策**:**全栈 taxonomy 重构,显式 5 层架构 + 7 类原子分类**。
+
+**5 层架构**:
+```
+Layer 0 Data        broker / data pipeline (OHLCV / tick / event)
+Layer 1 Atoms       ICT 原子概念(7 类 ~50 个)
+Layer 2 Detectors   Layer 1 atoms 的 Python 实现(Pine→Python 翻译产物 / 项目自构)
+Layer 3 SOPs        声明性 yaml 规则(bias 5 + analysis 12 + entry 8 + mgmt 3 + review 2 = 30 个)
+Layer 4 Engines     命令性 Python 类(Bias / Confluence / Plan / Entry / Risk / Position / Review / Notification)
+Layer 5 System      cron / event bus / broker / LLM provider / Redis
+```
+
+**关键区分**:**SOP yaml = 数据(规则声明);Engine = 代码(规则执行器)**。一个 Engine 跑多个 SOP。
+
+**Layer 1 Atoms 7 类**:
+- **A. Internal Liquidity (Gap 类)** — 价格想 rebalance 的低效价(10 个):FVG / IFVG / BPR / VI / NWOG / NDOG / NY Opening Gap / RTH Opening Gap / Suspension Block / Liquidity Void
+- **B. Delivery State Change (CISD 家族)** — Smart Money 状态切换的结构落点(5 + 2 tier2):OB / Breaker Block / Mitigation Block / Rejection Block / Propulsion Block / (tier2: Reclaimed OB / Vacuum Block)
+- **C. Key Levels** — 时间锚定 + 区间内位置参考(10 个):NMO / True Day Open / RTH Open / London Open / Asia Open / OTE Zone / MT / CE / Equilibrium / Premium-Discount
+- **D. External Liquidity** — 止损池(10 类):PDH/PDL / PWH/PWL / PMH/PML / Session H/L / M90 H/L / BSL/SSL / EQH/EQL / IPDA Lookback / Asian Range / DOL(派生)
+- **F1. Events** — 运行时事件(7 个):MSS / BOS / CISD / Liquidity Sweep(含 Stop Hunt variant)/ Displacement / SMT Divergence / Inducement
+- **F2. 叙事框架** — 多 atom 组合的市场剧本(6 个):MMXM / MMBM / MMSM / Power of 3 / Weekly Profile / Daily Profile
+- **F3. 时间** — 时间窗 gates(2 个):Killzone / Macro Window
+- **F4. 基础原子** — 体系底座(2 个):Swing Point / DOW Anchor
+
+**E. Models(Layer 3 Entry SOPs 主体)** — 8 MVP lock + E2/E3 待确认延后
+
+**6 个 small Q lock**(Patrick 2026-04-28):
+1. Stop Hunt = LIQUIDITY_SWEEP variant ✅
+2. MMSM 独立 yaml,与 MMBM 平级,MMXM 作父 ✅
+3. Inducement 独立 yaml 进 F1 Event ✅
+4. Swing Point Detection 独立 atom(整个体系 swing-based 概念依赖)✅
+5. Engine 命名:**SOP yaml + Engine py 两个都有**(本就两层)✅
+6. Trading Plan Synthesis SOP 新建(Phase 8 任务,显式 SOP 文档)✅
+
+**实施 sub-decisions**:
+
+#### 决策 27.A — knowledge/concepts/ 目录重组
+- **新目录**:`gap/` `delivery/` `key_level/` `external_liq/` `event/` `narrative/`(原 `pda/` `liquidity/` `structure/` `bias/` 拆分)
+- **保留**:`time/`
+- **迁移 7 个现有 yaml**:OB/Breaker/Propulsion → `delivery/`;OTE/MT/CE/Dealing Range/IPDA Lookback/Premium Discount → `key_level/`;LS/MSS/CISD/Displacement → `event/`;MMBM/MMSM/MMXM/PO3/Weekly Profile → `narrative/`;Bias/* → `narrative/`
+- **删除**:`pda/unicorn_model.yaml`(已是 sops/entry/unicorn.yaml,概念下沉为 SOP)
+
+#### 决策 27.B — 新建 14 个 atom yaml + 1 个 SOP yaml
+**新建 atom yaml**(全部按 v2.1 spec):
+- `gap/bpr.yaml`(BPR — conflicts.md #004 已有定义)
+- `gap/volume_imbalance.yaml`(VI — 单 K prev_close ≠ next_open)
+- `gap/ny_opening_gap.yaml`(NY Opening Gap — 待 Patrick 进一步定义,先 scaffold)
+- `gap/rth_opening_gap.yaml`(RTH Opening Gap — 09:30 ET cash open vs prior 16:00)
+- `gap/suspension_block.yaml`(三 K 中间 K 双侧 VI 包夹)
+- `delivery/rejection_block.yaml`(mentorship-2024 Lec 14)
+- `delivery/mitigation_block.yaml`(MSS 前最后 opposing candle,tier2 升正式)
+- `key_level/nmo.yaml`(NY Midnight Opening 00:00 ET)
+- `key_level/true_day_open.yaml`(True Day Open 18:00 ET)
+- `key_level/rth_open.yaml`(NY RTH Open 09:30 ET)
+- `external_liq/m90_high_low.yaml`(90-min cycle H/L)
+- `event/bos.yaml`(Break of Structure,原 MSS notes 提及)
+- `event/inducement.yaml`(MSS 前小 swing 诱导)
+- `event/swing_point.yaml`(底层 atom)
+
+**新建 SOP yaml**:
+- `sops/analysis/trading_plan_synthesis.yaml`(Phase 8 TRADING_PLAN_SYNTHESIS_SOP)
+
+**Stop Hunt 处理**:在 `event/liquidity_sweep.yaml` 的 `variants` 字段加 `STOP_HUNT` / `STOP_RAID` variant,不独立 yaml。
+
+#### 决策 27.C — 治理文档同步重写
+- `knowledge/GLOSSARY.md` v1.0 → v2.0(34 atoms → ~50 atoms,按 v2.1 5 层 7 类重列)
+- `knowledge/sops_inventory.md`(标 Engine vs SOP 边界 + Trading Plan SOP 加入 + Stop Hunt 标 LS variant)
+- `docs/IMPLEMENTATION_PLAN.md` v1.5 → v1.6(Phase 3-4 任务表按 v2.1 atoms 重列;Phase 5/6/7/10 Engine 命名清晰化)
+- `docs/CHANGELOG.md` v1.5.1 段
+- `knowledge/conflicts.md` #035(taxonomy 重构 lock)
+- `HANDOFF.md` 同步
+- `CLAUDE.md` MANDATORY FIRST READ 加 Taxonomy v2.1 引用
+
+#### 决策 27.D — Pine Inventory 按 v2.1 重写
+- `Pine_Inventory_Hunting_List.md` 按新 7 类(A/B/C/D + F1/F2/F3)列 Pine 候选
+- OTE 移出 PDA 列(Key Level — TradingView 内置 Fib + Dealing Range identifier 即可)
+- Unicorn 移出 detector 范围(Entry Model 自构)
+- 新增 11 个 yaml 对应 Pine 候选行(待 Patrick TV 协助挑)
+
+**主文档**:`/mnt/e/ICT Trading Workshop/Taxonomy_v2.1_Architecture_Layered.md`(完整 5 层架构 + ~50 atoms 全表 + ~30 SOPs + 8 Engines + 跨层引用矩阵 + 工作清单)
+
+**与既有 Decision 关系**:
+- Decision #21/#23/#25 锁定原则(识别/质量分离 / 概念定义属性 / quality flag fill convention)在 v2.1 atoms 全部继承
+- Decision #26(Pine→Python pivot)+ ADR-005 不变;但 Pine inventory 按 v2.1 重写
+- Decision #22(Phase 2 PILOT 收口)/ Decision #24(Phase 3.OB 跳 Pine benchmark)继承
+
+**永久教训**(memory 已加 `feedback_strategic_review_periodic.md` 推论 3 段):
+- 工程视角分类(detector / SOP 子目录)≠ ICT canonical 概念视角分类。前者按"实现需要"分,后者按"语义本质"分。**Layer 1 atoms 必须按 ICT canon 分类**,Layer 3 SOPs 按"流程产出"分类(执行/规则解释)。
+- **PDA / SOP / Engine 三层显式化**:atom 是数据,SOP 是规则数据,Engine 是规则执行代码。混淆这三层导致 Confluence Engine 是 SOP 还是组件、Daily Bias 是 atom 还是 procedure 这类边界争议。
+- **Decision #21 永久教训补**:"识别 = 几何 / 结构条件" 中的"结构"包括 Layer 1 atom 之间的组合关系(OB ⊃ Cluster + Displacement + Sweep),不是只指几何。
+
+**Sprint 1 启动条件更新**(继承 Decision #26 + 加 v2.1):
+- Decision #27 全局 propagation 完成 ★(本决策推动)
+- Patrick TV 协助挑 Pine 候选(按 v2.1 重写后的 Pine_Inventory)
+- corpus 重组完成(目录 + 14 新 yaml + 7 迁移 + 1 新 SOP)
+- → 然后启 Sprint 1.A detector redo + Sprint 1.B Phase 7 LLM 并行
+
+---
+
 ### 3.2 关键技术路径(你要理解为什么这么设计)
 
 #### TV UI 下单调用链

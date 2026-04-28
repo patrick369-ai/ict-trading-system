@@ -52,7 +52,7 @@ inputs:
       source: redis
 
 detection_sequence:
-  note: "所有 gate 必须通过才允许下单"
+  # note: "所有 gate 必须通过才允许下单"
 
   - step: 1
     name: "Daily Loss Limit 检查 (含 DAILY_LOSS_LIMIT 内嵌)"

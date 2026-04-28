@@ -45,7 +45,7 @@ inputs:
       type: str
 
 detection_sequence:
-  note: "CISD 5 步确认 (Ch 4)"
+  # note: "CISD 5 步确认 (Ch 4)"
 
   - step: 1
     name: "Stop raid 发生"

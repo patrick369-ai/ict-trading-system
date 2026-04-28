@@ -1,0 +1,113 @@
+id: VOLUME_IMBALANCE
+name_cn: 成交量不平衡
+name_en: Volume Imbalance
+aliases: [VI, Volume Imbalance, Single-Bar Imbalance]
+category: gap
+subcategory: internal_liquidity_gap
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/pd-arrays-explained.md
+    section: "VI / single-bar imbalance"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "VI between consecutive K wick boundaries"
+
+# ========== 定义层 ==========
+definition:
+  short: "相邻两根 K 线之间 prev.close 与 next.open 不连续形成的小型不平衡(单 K 线 wick 边界缺口)。"
+  detailed: >
+    Volume Imbalance (VI) 是 ICT 体系内最微观的 Internal Liquidity 类型:
+
+    - 几何条件:K[i].close ≠ K[i+1].open(典型 1-2 ticks 的 single-tick gap)
+    - 与 FVG 区别:FVG 是 K[i-1] 和 K[i+1] 的 wick 边界形成的三 K gap;VI 只看相邻两 K 的 close-open 不连续
+    - 物理含义:成交量在某个价格瞬时缺失,通常发生在 displacement bar 收盘 / 开盘瞬间
+
+    VI 是 SUSPENSION_BLOCK 的构成基础(三 K 中间 K 前后都有 VI 包夹 = Suspension)。
+
+    VI 通常很小(1-2 tick 量级),不像 FVG 是显眼的几何缺口,更难肉眼识别但作为 quality flag
+    增强其它 PDA 信号(若 OB/FVG/Breaker 边缘恰好与 VI 重合,反应概率提升)。
+
+# ========== 形成条件 ==========
+formation_conditions:
+  required:
+    - "K[i].close ≠ K[i+1].open(严格不等)"
+    - "通常方向与 displacement 一致(bullish VI: K[i].close < K[i+1].open;bearish VI: K[i].close > K[i+1].open)"
+  preferred:
+    - "VI 大小 ≥ 1 tick(避免浮点等价误差)"
+    - "形成于 Killzone / Macro 时间窗"
+    - "VI 与 FVG / OB 边缘重合(增强信号)"
+
+# ========== 变体 ==========
+variants:
+  - id: BULLISH_VI
+    name_cn: 看涨 VI
+    direction: bullish
+    geometry: "K[i].close < K[i+1].open"
+  - id: BEARISH_VI
+    name_cn: 看跌 VI
+    direction: bearish
+    geometry: "K[i].close > K[i+1].open"
+
+# ========== 关键水平 ==========
+key_levels:
+  - name: vi_top
+    cn: VI 上边
+    definition: "max(K[i].close, K[i+1].open)"
+  - name: vi_bottom
+    cn: VI 下边
+    definition: "min(K[i].close, K[i+1].open)"
+  - name: vi_size
+    cn: VI 大小
+    definition: "abs(K[i].close - K[i+1].open),通常 1-2 ticks"
+
+# ========== 状态机 ==========
+states:
+  - id: active
+    cn: 活跃
+    description: "VI 已识别,未被填充"
+  - id: filled
+    cn: 已填充
+    description: "价格回到 VI 区间内,小幅再平衡"
+  - id: stale
+    cn: 过期
+    description: "超过 N bars 未被消费,降权或忽略"
+
+# ========== 使用规则 ==========
+usage:
+  as_quality_flag:
+    description: "增强 OB / FVG / Breaker 边缘重合时的反应概率"
+  as_compose_input:
+    description: "Suspension Block 形成依赖 VI 包夹"
+  as_micro_sl_anchor:
+    description: "M1 / 15s 入场可用 VI 边界作微观 SL 参考"
+
+# ========== 关系 ==========
+related:
+  composes:
+    - SUSPENSION_BLOCK  # 三 K 中间 K 前后都有 VI = Suspension
+    - FAIR_VALUE_GAP    # FVG 内部常含 VI(quality 增强)
+  used_by:
+    - HTF_PDA_DETECTION_SOP
+    - CONFLUENCE_ENGINE_SOP
+
+# ========== 实施策略(Decision #26 / #27)==========
+implementation_strategy:
+  policy: pine_to_python  # Decision #26 / ADR-005
+  status: pending_sprint_2_or_later
+  pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
+  methodology_ref: docs/PINE_TO_PYTHON_METHODOLOGY.md
+  schema_retained: true
+  ict_canon_primacy: true
+  notes: "Pine 社区独立 VI 指标稀缺,可能要项目自构(纯几何判据,简单);可作 FVG detector 的 quality flag 子模块"
+
+# ========== 备注 ==========
+notes: |
+  - VI 与 Order Flow 流派的"Volume Imbalance"含义不同:
+    * ICT VI = 单 K 几何不连续(close-open 不等)
+    * Order Flow VI = 买卖单成交量不对称
+    本 yaml 仅指 ICT 含义(Patrick 2026-04-28 锁定)
+  - VI 大小通常 ≤ 1 个 tick,容易被 FVG detector 误识别为 micro-FVG;实施时需明确区分
+  - SUSPENSION_BLOCK 的形成依赖本 atom
+
+version: "1.0"
+version_history:
+  - "1.0 (2026-04-28): 初版,Decision #27 / Taxonomy v2.1 新建"

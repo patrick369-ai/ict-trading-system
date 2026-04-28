@@ -831,3 +831,53 @@ Phase 4 MSS detector 上线后按 displacement 方向 vs LTF 趋势方向回填�
 
 **Lock 状态**:**部分 locked**(决策路径 lock,具体 Pine 候选待 Patrick TV 协助选)
 **关联**:Decision #24 / Decision #26 / Decision #26.B
+
+---
+
+## #035: Taxonomy v2.1 全栈重构 — 5 层架构 + 7 类原子(2026-04-28 lock,Decision #27)
+
+**位置**:`/mnt/e/ICT Trading Workshop/Taxonomy_v2.1_Architecture_Layered.md`(主文档)+ `instructions/Project_Memory_and_Strategy.md` Decision #27
+
+**冲突内容**:knowledge corpus 当前分类(`pda/` `liquidity/` `structure/` `bias/`)是工程视角(按"实现需要"分),不是 ICT canonical 概念视角(按"语义本质"分)。具体偏差:
+- OB / Breaker / Propulsion 在 `pda/` 下 — 但它们是 Delivery State Change(CISD 家族),不是 gap-based PDA
+- OTE 在 `pda/` 下 — 但它是 Dealing Range Fib 派生 Key Level,不是 atomic PDA
+- Unicorn 在 `pda/` 下 — 但它是 Entry Model(Breaker ∩ FVG composition),不是 atom
+- LS / MSS / CISD / Displacement 在 `liquidity/` 或 `structure/` — 但它们是 Events(运行时事件),不是静态 array
+- MMBM/MMSM/MMXM/PO3/Profile 在 `structure/` — 但它们是叙事框架(narrative),不是 structure event
+- Layer 1 atoms 漏 14 个 ICT 经典概念(BPR / VI / NWOG/NDOG/NY-RTH Opening Gap / Suspension Block / Mitigation/Rejection Block / NMO / True Day Open / RTH Open / M90 H/L / BOS / Inducement / Swing Point)
+
+**Patrick 权威裁决**(2026-04-28):**全栈 taxonomy 重构,5 层架构 + 7 类原子分类**。
+
+**5 层架构**:
+- Layer 0 Data → Layer 1 Atoms → Layer 2 Detectors → Layer 3 SOPs → Layer 4 Engines → Layer 5 System
+- **关键区分**:SOP yaml = 数据(规则声明),Engine = 代码(规则执行器);一个 Engine 跑多个 SOP
+
+**Layer 1 Atoms 7 类**:
+- A. Internal Liquidity (Gap)、B. Delivery State Change (CISD家族)、C. Key Levels、D. External Liquidity、F1. Events、F2. 叙事框架、F3. 时间 + F4. 基础原子(Swing Point / DOW Anchor)
+
+**6 个 small Q lock**:
+1. Stop Hunt = LIQUIDITY_SWEEP variant(避免重复)
+2. MMSM 独立 yaml,与 MMBM 平级,MMXM 作父
+3. Inducement 独立 yaml 进 F1 Event
+4. Swing Point Detection 独立 atom
+5. SOP yaml + Engine py 两个都有(本就两层)
+6. Trading Plan Synthesis SOP 新建(Phase 8)
+
+**实施路径**(详见 Decision #27 / 主文档):
+- knowledge/concepts/ 目录重组(新 6 子目录 + 保留 time/)
+- 7 个迁移 + 14 个新 atom yaml + 1 个新 SOP yaml + Stop Hunt variant 化
+- GLOSSARY v1.0 → v2.0 / sops_inventory 同步 / IMPLEMENTATION_PLAN v1.6 / CHANGELOG v1.5.1
+- Pine_Inventory_Hunting_List 按 v2.1 重写
+
+**Lock 状态**:**locked**(Patrick 2026-04-28 6 Q 全部 lock)
+**关联**:Decision #21 / #23 / #25 / #26 / #27;ADR-005
+
+**与既有 Decision 关系**:
+- Decision #21/#23/#25 锁定原则(识别/质量分离 / 概念定义属性 / quality flag fill convention)在 v2.1 atoms 全部继承
+- Decision #26(Pine→Python pivot)+ ADR-005 不变;Pine inventory 按 v2.1 重写
+- Decision #24(跳 Pine benchmark 硬闸)继承,适用于 v2.1 detector
+
+**永久教训**:
+- 工程视角分类 ≠ ICT canonical 概念视角分类;Layer 1 atoms 必须按 ICT canon 分,Layer 3 SOPs 按流程分
+- PDA / SOP / Engine 三层显式化避免后续概念边界争议
+- Decision #21 "识别 = 几何/结构条件" 中"结构"包括 atom 之间的组合关系(OB ⊃ Cluster+Displacement+Sweep)

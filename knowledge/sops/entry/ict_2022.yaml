@@ -68,7 +68,7 @@ inputs:
       type: float
 
 detection_sequence:
-  note: "核心序列 (Liquidity → MSS + Displacement → FVG → PD Array) 任一步缺失 → no trade"
+  # note: "核心序列 (Liquidity → MSS + Displacement → FVG → PD Array) 任一步缺失 → no trade"
 
   - step: 1
     name: "确认 Liquidity Sweep"

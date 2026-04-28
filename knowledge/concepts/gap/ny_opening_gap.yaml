@@ -1,0 +1,58 @@
+id: NY_OPENING_GAP
+name_cn: NY 开盘缺口
+name_en: NY Opening Gap
+aliases: [NY Opening Gap, NYOG]
+category: gap
+subcategory: internal_liquidity_gap
+complexity: atomic
+
+# ⚠️ Patrick 2026-04-28: 精确时间定义待确认(本 scaffold 待 Patrick 进一步澄清精确时间)
+# 候选定义(待选):
+#   (a) 09:30 ET RTH cash open vs prior 09:25 ET 5m bar close — 现货时段开盘前一 5m bar 缺口
+#   (b) 18:00 ET Sunday → 09:30 ET Monday 之间的累积缺口(类似 NWOG 但锚 NY RTH)
+#   (c) 其它 ICT 教学定义
+
+source_refs:
+  - file: TBD by Patrick
+    section: "NY Opening Gap 精确定义来源"
+
+definition:
+  short: "(scaffold)NY 开盘相关的特殊缺口;与 NWOG (Fri→Sun) / NDOG (17:00→18:00 daily) 不同。"
+  detailed: >
+    ⚠️ 待 Patrick 给出精确 ICT 教学定义。当前作 placeholder 进 v2.1 atom 列表,
+    具体几何 / 时间 / 与 RTH_OPENING_GAP 区别等待 Patrick 澄清后填充。
+
+formation_conditions:
+  required:
+    - "TBD by Patrick — 待精确定义"
+  preferred: []
+
+variants: []
+key_levels: []
+states: []
+
+related:
+  contrasts_with:
+    - NWOG  # New Week Opening Gap
+    - NDOG  # New Day Opening Gap
+    - RTH_OPENING_GAP  # 与 RTH 09:30 开盘缺口的区别待 Patrick 澄清
+  used_by:
+    - HTF_PDA_DETECTION_SOP
+
+implementation_strategy:
+  policy: pine_to_python
+  status: blocked_by_patrick_clarification
+  pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
+  methodology_ref: docs/PINE_TO_PYTHON_METHODOLOGY.md
+  schema_retained: true
+  ict_canon_primacy: true
+  notes: "本 yaml 是 scaffold,Patrick 澄清精确时间 / 几何后实施"
+
+notes: |
+  - 本 atom 在 Decision #27 / Taxonomy v2.1 列表内但 Patrick 未给精确定义
+  - 阻塞:启 Sprint 实施前需 Patrick 给 ICT 教学来源(出处 + 精确时间 + 与 RTH/NWOG/NDOG 区别)
+  - 与 RTH_OPENING_GAP 不同:RTH Opening Gap 明确是 09:30 cash vs 16:00 prior close
+
+version: "0.1-scaffold"
+version_history:
+  - "0.1 (2026-04-28): scaffold,等 Patrick 精确定义"

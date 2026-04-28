@@ -1,0 +1,105 @@
+id: RTH_OPENING_GAP
+name_cn: 现货时段开盘缺口
+name_en: RTH Opening Gap
+aliases: [RTH Opening Gap, Cash Open Gap]
+category: gap
+subcategory: internal_liquidity_gap
+complexity: atomic
+source_refs:
+  - file: docs/reading-reports/mentorship-2024-lec-1-15.md
+    section: "RTH 09:30 cash open vs Globex 16:00 close"
+
+definition:
+  short: "美股期指 09:30 ET RTH 现货开盘价 vs prior 16:00 ET RTH 收盘之间的缺口(非 24h 期货,跨夜 ETH 期间形成)。"
+  detailed: >
+    RTH Opening Gap 是美股期指(NQ / ES / YM / RTY)特有的 gap 类型:
+    - 锚点:09:30 ET 开盘价(RTH cash session 开盘)
+    - 对照:prior trading day 16:00 ET 收盘价(RTH cash session 收盘)
+    - ETH 期间(16:00-09:30)的电子盘交易仍在跑,但 RTH gap 只比对 cash 时段端点
+
+    几何形成条件(类似 NWOG / NDOG 但锚不同):
+    - bullish RTH gap: 09:30 open > prior 16:00 close → gap 区间 = [prior close, today open]
+    - bearish RTH gap: 09:30 open < prior 16:00 close → 镜像
+
+    与 NDOG (17:00→18:00 ET daily) 区别:NDOG 是期货 settlement gap,锚 17:00 / 18:00;
+    RTH Opening Gap 是 cash session 开盘 gap,锚 16:00 / 09:30。两者**完全独立**,可同时存在。
+
+    与 NY Opening Gap 区别:本 yaml 明确是 RTH 09:30 vs prior 16:00;
+    NY Opening Gap (待 Patrick 澄清) 可能是其它含义。
+
+formation_conditions:
+  required:
+    - "今日 09:30 ET 开盘价 ≠ prior 交易日 16:00 ET 收盘价"
+    - "仅适用美股期指 (NQ/ES/YM/RTY) 等有 RTH session 的品种"
+  preferred:
+    - "ETH 期间 (16:00 → 09:30) 价格穿越 gap 区域(已部分填充)"
+    - "gap 大小 ≥ 5 pt(显著 gap)"
+    - "今日开盘 4h 内 gap 被部分回填(典型行为)"
+
+variants:
+  - id: BULLISH_RTH_GAP
+    direction: bullish
+    geometry: "today 09:30 open > prior 16:00 close"
+  - id: BEARISH_RTH_GAP
+    direction: bearish
+    geometry: "today 09:30 open < prior 16:00 close"
+
+key_levels:
+  - name: gap_top
+    cn: gap 上沿
+    definition: "max(today 09:30 open, prior 16:00 close)"
+  - name: gap_bottom
+    cn: gap 下沿
+    definition: "min(today 09:30 open, prior 16:00 close)"
+  - name: gap_mt
+    cn: gap 中点
+    definition: "(top + bottom) / 2 — 50% 等压"
+
+states:
+  - id: open
+    cn: 未填充
+    description: "ETH + 今日 RTH 期间未触及 gap 内部"
+  - id: partial_fill
+    cn: 部分填充
+    description: "价格触入 gap 但未抵达另一端"
+  - id: full_fill
+    cn: 完全填充
+    description: "价格穿越 gap 全幅"
+  - id: stale
+    cn: 过期
+    description: "数日未填充(降权,Phase 5 SOP 决定)"
+
+usage:
+  as_target:
+    description: "gap 中点 / gap top / gap bottom 作 TP 候选(尤其当日)"
+  as_pdarray:
+    description: "gap 区间作支撑/阻力 PDA"
+
+related:
+  contrasts_with:
+    - NWOG  # 周末缺口
+    - NDOG  # 日结算缺口
+    - NY_OPENING_GAP  # 待 Patrick 澄清
+  composes:
+    - HTF_KEY_LEVELS  # 与 PDH/PDL 协同
+  used_by:
+    - HTF_PDA_DETECTION_SOP
+    - DAILY_BIAS_SOP  # gap 方向作日内 bias 输入
+
+implementation_strategy:
+  policy: pine_to_python
+  status: pending_sprint_2_or_later
+  pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
+  methodology_ref: docs/PINE_TO_PYTHON_METHODOLOGY.md
+  schema_retained: true
+  ict_canon_primacy: true
+  notes: "Pine 候选:Drevax / TradingView 内置 RTH session marker + 自构 gap 几何;简单实现"
+
+notes: |
+  - 本 atom 仅适用美股期指品种(NQ / ES / YM / RTY);crypto / FX 不适用
+  - 周一 09:30 RTH gap 与 NWOG (Fri 16:59→Sun 18:00) 可同时存在,各自独立
+  - DST 切换日的 16:00 / 09:30 时间点保持 ET,UTC 偏移自动调整
+
+version: "1.0"
+version_history:
+  - "1.0 (2026-04-28): 初版,Decision #27 / Taxonomy v2.1 新建"

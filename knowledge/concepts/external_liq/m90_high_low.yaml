@@ -1,0 +1,99 @@
+id: M90_HIGH_LOW
+name_cn: M90 周期高低
+name_en: M90 High/Low
+aliases: [M90 H/L, 90-min Cycle High/Low]
+category: external_liq
+subcategory: cycle_anchored
+complexity: composite
+source_refs:
+  - file: TBD by Patrick
+    section: "M90 cycle ICT 教学出处(Patrick 2026-04-28 提名 atom,具体出处待补)"
+
+definition:
+  short: "ICT 90 分钟周期内形成的高/低价位;作为短期 External Liquidity 池(stop pool)。"
+  detailed: >
+    M90 (90-minute) cycle 是 ICT 体系内的一个**时间周期**概念:
+    - ICT 教学认为算法每 90 分钟换一次方向(approximate)
+    - 90-min cycle = 通常对应 8 个 macro window(每个 90 min)的细分
+    - M90 H/L 是当前 90-min 周期内的极值,作短期止损池(External Liquidity)
+
+    使用场景:
+    - **stop pool 识别**:M90 H/L 上方/下方的 stop 通常会被下个 90-min cycle sweep
+    - **Killzone 配合**:进入新的 90-min cycle(往往恰好在 Killzone 切换点)时,M90 H/L 是首要 sweep 目标
+    - **sweep 触发器**:Liquidity Sweep detector 在 M90 边界附近敏感度提升
+
+    与其它 H/L 池区别:
+    - PDH/PDL = Prior Day(24h 周期)
+    - PWH/PWL = Prior Week(168h 周期)
+    - Asian/Session H/L = Session 端点
+    - **M90 H/L = 90-min cycle 极值,粒度最细**
+
+    几何:
+    - 锚 90-min 周期起点(通常对齐 macro window:01:30 / 03:00 / 04:30 / 06:00 / 07:30 / 09:00 / 10:30 / 12:00 / 13:30 / 15:00 ET 等)
+    - 在该 90-min 内累计 max(high) / min(low)
+    - 当前 cycle 结束时锚下个 cycle
+
+formation_conditions:
+  required:
+    - "明确的 90-min cycle anchor(通常对齐 macro window 起点)"
+    - "在当前 cycle 内累计 H/L"
+    - "cycle 边界切换时锚新一个 cycle"
+  preferred:
+    - "M90 H/L 与其它 External Liq 重合(如 PDH/PDL 边界)— 增强 sweep 信号"
+
+key_levels:
+  - name: m90_high
+    cn: M90 高
+    definition: "当前 90-min cycle 内的 max high"
+  - name: m90_low
+    cn: M90 低
+    definition: "当前 90-min cycle 内的 min low"
+  - name: m90_anchor_ts
+    cn: cycle 起点
+    definition: "当前 90-min cycle 的起始时刻"
+
+states:
+  - id: forming
+    cn: 形成中
+    description: "当前 90-min cycle 内,H/L 持续更新"
+  - id: complete
+    cn: 完成
+    description: "cycle 结束,M90 H/L 锁定作历史极值"
+  - id: swept
+    cn: 已 sweep
+    description: "下个 cycle 价格刺穿前 cycle H 或 L"
+
+usage:
+  as_external_liq_pool:
+    description: "短期 stop pool,Liquidity Sweep detector 关注的核心目标"
+  as_killzone_companion:
+    description: "Killzone 切换点常对齐 90-min cycle 边界,sweep 概率高"
+
+related:
+  composes:
+    - LIQUIDITY_SWEEP  # M90 H/L sweep 是 LS 的常见 anchor
+  contrasts_with:
+    - HTF_KEY_LEVELS  # PDH/PDL/PWH 等更长周期池
+  used_by:
+    - HTF_PDA_DETECTION_SOP
+    - LIQUIDITY_DETECTION_SOP
+    - DAILY_BIAS_SOP
+
+implementation_strategy:
+  policy: project_native  # 90-min cycle 计算简单,不依赖 Pine
+  status: pending_sprint_3
+  pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
+  methodology_ref: docs/L2_TO_L3_METHODOLOGY.md
+  schema_retained: true
+  ict_canon_primacy: true
+  notes: "Pine 候选少;Python 端 90-min anchor + rolling max/min 即可;cycle anchor 与 Macro Window 对齐(F3 时间)"
+
+notes: |
+  - Patrick 2026-04-28 提名为 D External Liquidity atom
+  - 具体 ICT 教学出处待 Patrick 补充(可能在 Macro Window / Power of 3 教学中)
+  - 90-min cycle 与 Macro Window(F3 时间 atom)紧密关联,实施时复用 Macro Window 时间轴
+  - 实施依赖 Killzone / Macro Window detector 已完成
+
+version: "1.0"
+version_history:
+  - "1.0 (2026-04-28): 初版,Patrick 提名 / Decision #27 / Taxonomy v2.1"
