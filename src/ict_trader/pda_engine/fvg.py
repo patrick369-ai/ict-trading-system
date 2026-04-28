@@ -15,6 +15,14 @@ Not in this module:
     - event emission (Phase 5 SOP wraps)
     - Killzone / HTF bias filtering (Phase 4/7)
     - realtime streaming (Phase 5 wires `Aggregator.update_realtime` in)
+
+
+⚠️ Decision #26 / ADR-005 (2026-04-28 战略 pivot):
+    本 detector 当前是 from-scratch 实现(canonical reference),Sprint 1.A
+    将通过 Pine→Python 翻译 redo(v3)。schema (Pydantic / state machine /
+    quality flags / validator / None convention) 保留作 adapter wrap 模板;
+    测试套保留作 black-box behavioral specs。
+    详见 docs/PINE_TO_PYTHON_METHODOLOGY.md + docs/PINE_INDICATOR_INVENTORY.md。
 """
 
 from __future__ import annotations

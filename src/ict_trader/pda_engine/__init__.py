@@ -3,6 +3,14 @@
 Phase 2 PILOT implements FVG + IFVG. Phase 3 batch adds OB, Breaker,
 Propulsion, Unicorn, OTE using the same PDADetector Protocol, plus
 Displacement detector pulled forward from Phase 4 (Decision #23).
+
+⚠️ Decision #26 / ADR-005 (2026-04-28 战略 pivot):
+    detector 实施切换到 Pine→Python 翻译路径(包括已实现的 FVG / IFVG /
+    OrderBlock / Displacement)。当前 detector 内部判据是 from-scratch
+    路径产物,Sprint 1.A 后将通过 Pine 翻译重做(v3)。
+    schema (Pydantic models / state machine / quality flags / validator /
+    None convention) 保留作 adapter wrap 模板;测试套作 black-box specs。
+    详见 docs/PINE_TO_PYTHON_METHODOLOGY.md + docs/PINE_INDICATOR_INVENTORY.md。
 """
 
 from .base import PDADetector, PDAError, PDAInputError

@@ -172,3 +172,16 @@ notes: |
   - D-BISI inversion = Daily 级 CISD 信号 (Advanced Ch 33,但仅作日线尺度引用)
 
 version: "1.0"
+
+
+# ========== Decision #26 (2026-04-28) implementation_strategy 全局调整 ==========
+# 战略 pivot:detector 切到 Pine→Python 翻译路径(Decision #26 / ADR-005)。
+# 详见 docs/PINE_TO_PYTHON_METHODOLOGY.md + docs/PINE_INDICATOR_INVENTORY.md。
+# 本概念待 Sprint 1+ 通过 Pine→Python 翻译实施(Pine 候选见 inventory)。
+implementation_strategy_v2:
+  policy: pine_to_python  # Decision #26 / ADR-005
+  status: pending_sprint_1_or_later
+  pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
+  methodology_ref: docs/PINE_TO_PYTHON_METHODOLOGY.md
+  schema_retained: true  # OB v2 schema 模板沿用 (state machine + quality flags + validator + None convention)
+  ict_canon_primacy: true  # Pine 翻译版与 canon 偏离时, adapter 层修正 + conflicts.md 留痕

@@ -182,3 +182,16 @@ notes: |
   - MVP 只建 INVERSION_FVG (IFVG);INVERSION_BREAKER 在 tier2
 
 version: "1.0"
+
+# ========== Decision #26 (2026-04-28) v3 redo via Pine→Python ==========
+# 当前 detector 是 from-scratch 实现(v1/v2),Decision #26 战略 pivot 后
+# Sprint 1.A v3 redo via Pine→Python 翻译。schema (Pydantic + state machine
+# + quality flags + validator + None convention) 保留,detector 内部判据 redo。
+# Patrick 拒绝沉没成本(2026-04-28 明确语)。
+# 详见 docs/PINE_TO_PYTHON_METHODOLOGY.md + ADR-005。
+implementation_strategy_v3:
+  policy: pine_to_python_redo  # Decision #26 / ADR-005
+  status: sprint_1_redo_pending
+  pine_source: see docs/PINE_INDICATOR_INVENTORY.md
+  schema_retained: true  # 现有 Pydantic schema + 测试套保留
+  test_specs_retained: true  # behavioral specs 可继续做 black-box 验证

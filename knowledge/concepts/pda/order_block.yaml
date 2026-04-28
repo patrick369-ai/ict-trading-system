@@ -235,3 +235,16 @@ version_history:
   - "1.0 (2026-04-23): 初版"
   - "1.1 (2026-04-26): Patrick 锁定 OB 三部分定义, validation_mode 三选项 deprecated, formation_type variant 区分 reversal_ob/continuation_ob, 关联冲突 #019/#022 lock"
   - "1.2 (2026-04-27): Patrick 修订 reversal/continuation 分类判据 — Phase 3 不分类, formation_type=UNCLASSIFIED, Phase 4 MSS 上线后按 LTF 趋势 vs displacement 方向回填; sweep 从 variant_required 移到 quality_modifiers; 删除 mitigated/formed 状态 (整改 3); sweep_strength → swept_liquidity_before bool (整改 4); 关联冲突 #019-r1"
+
+# ========== Decision #26 (2026-04-28) v3 redo via Pine→Python ==========
+# 当前 detector 是 from-scratch 实现(v1/v2),Decision #26 战略 pivot 后
+# Sprint 1.A v3 redo via Pine→Python 翻译。schema (Pydantic + state machine
+# + quality flags + validator + None convention) 保留,detector 内部判据 redo。
+# Patrick 拒绝沉没成本(2026-04-28 明确语)。
+# 详见 docs/PINE_TO_PYTHON_METHODOLOGY.md + ADR-005。
+implementation_strategy_v3:
+  policy: pine_to_python_redo  # Decision #26 / ADR-005
+  status: sprint_1_redo_pending
+  pine_source: see docs/PINE_INDICATOR_INVENTORY.md
+  schema_retained: true  # 现有 Pydantic schema + 测试套保留
+  test_specs_retained: true  # behavioral specs 可继续做 black-box 验证

@@ -585,3 +585,19 @@ twingall **"FVGs & CEs + Alerts: simple & efficient method"** 是 Phase 2 PILOT 
 - v2 (2026-04-23): 加 Killzone 章节 + Pine Script 投影
 - v3 (2026-04-25 上午): 全局熔炉后回修(Phase 顺序 / Event 化 / 撤回 Pine 投影)
 - v4 (2026-04-25 下午): **删除 doji filter,锁定"识别 vs 质量"分离原则**(§3.1 / §3.7 / §4 / §15);源决策 Memory #21
+
+
+---
+
+## ⚠️ Decision #26 战略 pivot 收口注 (2026-04-28)
+
+**本设计文档作为 from-scratch 路径的历史产物保留**(canonical reference)。
+
+**Decision #26 / ADR-005 后,detector 内部判据将走 Pine→Python 翻译路径**:
+- 本文档定义的 schema(Pydantic / state machine / quality flags / model_validator / None convention)**保留作 Pine 翻译版的 adapter wrap 模板**
+- 测试套作 black-box behavioral specs 保留
+- detector 内部判据 Sprint 1.A v3 redo via Pine 翻译
+
+**新方法论**:见 `docs/PINE_TO_PYTHON_METHODOLOGY.md` + `docs/PINE_INDICATOR_INVENTORY.md`
+
+**ICT canon primacy 仍是最高约束**(Decision #26.H):Pine 翻译版与 ICT canon 偏离时 → adapter 层修正 + `conflicts.md` 留痕。
