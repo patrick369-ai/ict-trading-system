@@ -506,3 +506,156 @@ class BreakerBlock(BaseModel):
         data["state"] = new
         data["state_history"] = [*self.state_history, (new, ts)]
         return BreakerBlock(**data)
+
+
+# ---------------------------------------------------------------------------
+# Structure Event (Sprint 1.A.4 — MSS + BOS via LuxAlgo Pine)
+# Pine source: https://www.tradingview.com/v/ib4uqBJx/, © LuxAlgo, CC BY-NC-SA 4.0
+# ---------------------------------------------------------------------------
+
+
+class StructureEventType(StrEnum):
+    """Structure event class.
+
+    LuxAlgo Pine treats both as `close > swing_high` / `close < swing_low`
+    triggers — direction state machine determines the type:
+        - prior dir reverses → MSS (Market Structure Shift, reversal)
+        - prior dir continues → BOS (Break of Structure, continuation)
+
+    Per ICT canonical (mss.yaml + bos.yaml + Decision #019-r1):
+        MSS triggers reversal-context OB classification (formation_type=REVERSAL)
+        BOS triggers continuation-context OB classification (formation_type=CONTINUATION)
+    """
+
+    MSS = "mss"  # Market Structure Shift (reversal)
+    BOS = "bos"  # Break of Structure (continuation)
+
+
+class StructureEventState(StrEnum):
+    """Structure event lifecycle.
+
+    Phase 1 simplified state machine — all events emit as DETECTED. Phase 5+
+    SOP/Engine layer can advance to VALIDATED (trend continued, new swing
+    formed) or FAILED (immediate reversal, judas swing).
+    """
+
+    DETECTED = "detected"
+    VALIDATED = "validated"
+    FAILED = "failed"
+
+
+_STRUCTURE_EVENT_TRANSITIONS: dict[StructureEventState, frozenset[StructureEventState]] = {
+    StructureEventState.DETECTED: frozenset(
+        {StructureEventState.VALIDATED, StructureEventState.FAILED}
+    ),
+    StructureEventState.VALIDATED: frozenset(),
+    StructureEventState.FAILED: frozenset(),
+}
+
+
+class IllegalStructureEventTransitionError(ValueError):
+    """Tried to advance a StructureEvent past a terminal state or skip."""
+
+
+class StructureEvent(BaseModel):
+    """MSS / BOS event — swing close-through with directional context.
+
+    Per LuxAlgo Pine `close > swing_high` (bullish) / `close < swing_low`
+    (bearish), the event_type is determined by the prior LTF direction state:
+        - direction reverses prior dir → event_type = MSS (reversal)
+        - direction continues prior dir → event_type = BOS (continuation)
+
+    Used by:
+        - OBFormationType backfill (Decision #019-r1):
+            MSS context → REVERSAL OB
+            BOS context → CONTINUATION OB
+        - BreakerBlock.mss_confirmed backfill (conflicts.md #036):
+            Breaker formed within N bars after MSS → mss_confirmed=True
+        - Phase 5 Confluence Engine (HTF alignment, Premium/Discount context)
+        - Phase 6 Entry SOPs (MSS-confirmed entry triggers)
+
+    Quality flags (Decision #21 — never reject formation):
+        - displacement_size_atr_multiple: optional ATR-multiple of trigger bar
+          (Phase 4 Displacement detector backfill)
+        - htf_aligned: Phase 7 Bias engine backfill
+        - in_killzone: Phase 5 time engine backfill
+        - prior_liquidity_swept: True if a sweep preceded the close-through
+          (Phase 4 LiquiditySweepDetector backfill, None until then)
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    symbol: str
+    timeframe: Timeframe
+    event_type: StructureEventType
+    direction: FVGDirection  # bullish: broke swing_high upward; bearish: swing_low downward
+
+    # Geometry: the swing that was closed-through and the trigger bar.
+    swing_idx: int  # bar index of the broken swing K (within the input series)
+    swing_price: Decimal  # high of broken swing high (bullish) or low of swing low (bearish)
+    swing_ts: datetime  # timestamp of the broken swing K
+    trigger_bar_ts: datetime  # bar that closed through the swing
+    trigger_bar_close: Decimal
+
+    # Direction state machine context (Pine `dir` variable).
+    prior_dir: int  # -1 / 0 / +1 before this event
+    new_dir: int  # +1 if bullish event, -1 if bearish event (always non-zero)
+
+    state: StructureEventState = StructureEventState.DETECTED
+    state_history: list[tuple[StructureEventState, datetime]] = Field(default_factory=list)
+
+    # Quality flags — None = pending phase backfill (Decision #21 / §3.8).
+    displacement_size_atr_multiple: Decimal | None = None
+    htf_aligned: bool | None = None
+    in_killzone: bool | None = None
+    prior_liquidity_swept: bool | None = None
+
+    @model_validator(mode="after")
+    def _validate_direction_consistency(self) -> StructureEvent:
+        """new_dir must agree with direction:
+        BULLISH → +1 (bullish close > swing_high)
+        BEARISH → -1 (bearish close < swing_low)
+
+        For MSS, prior_dir must be opposite or zero (reversal semantics).
+        For BOS, prior_dir must equal new_dir (continuation semantics).
+        """
+        expected_new_dir = 1 if self.direction == FVGDirection.BULLISH else -1
+        if self.new_dir != expected_new_dir:
+            raise ValueError(
+                f"new_dir={self.new_dir} inconsistent with direction={self.direction.value}; "
+                f"expected new_dir={expected_new_dir}"
+            )
+        if self.event_type == StructureEventType.MSS:
+            if self.prior_dir == self.new_dir:
+                raise ValueError(
+                    f"MSS requires reversal: prior_dir={self.prior_dir} must differ from "
+                    f"new_dir={self.new_dir}"
+                )
+        else:  # BOS
+            if self.prior_dir != self.new_dir:
+                raise ValueError(
+                    f"BOS requires continuation: prior_dir={self.prior_dir} must equal "
+                    f"new_dir={self.new_dir}"
+                )
+        return self
+
+    @staticmethod
+    def check_transition(old: StructureEventState, new: StructureEventState) -> None:
+        if old == new:
+            return
+        allowed = _STRUCTURE_EVENT_TRANSITIONS[old]
+        if new not in allowed:
+            raise IllegalStructureEventTransitionError(
+                f"illegal StructureEvent transition {old.value} -> {new.value}; "
+                f"allowed from {old.value}: {sorted(s.value for s in allowed)}"
+            )
+
+    def transition(self, new: StructureEventState, ts: datetime) -> StructureEvent:
+        self.check_transition(self.state, new)
+        if new == self.state:
+            return self
+        data = self.model_dump()
+        data["state"] = new
+        data["state_history"] = [*self.state_history, (new, ts)]
+        return StructureEvent(**data)

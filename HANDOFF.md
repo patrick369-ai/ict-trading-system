@@ -2,7 +2,7 @@
 
 > **For the next agent picking up this project**: read this file first, then follow `CLAUDE.md` MANDATORY FIRST READ.
 
-## Current state (2026-04-29 — Sprint 1.A.3 Breaker 完成,串行下一步 MSS+BOS)
+## Current state (2026-04-29 — Sprint 1.A.4 MSS+BOS combined detector 完成,串行下一步 BSL/SSL)
 
 > **两个连续战略调整**:
 > - **Decision #26**(2026-04-28):Pine→Python 全栈替代 from-scratch detector
@@ -89,11 +89,12 @@
 
 1. ✅ **Sprint 1.A.1 完成**:FVG / IFVG v3 docstring + Pine line anchor 锚定(twingall MPL 2.0,commit 585c8af)
 2. ✅ **Sprint 1.A.2 完成**:Order Block v3 LuxAlgo Pine→Python(commit 75d5068,18/18 测试)
-3. ✅ **Sprint 1.A.3 完成**:Breaker via OB.breaker 派生路径(本 commit,21/21 测试,conflicts.md #036)
-4. **★ 串行下一步 — Sprint 1.A.4**:MSS + BOS combined detector via LuxAlgo Pine — ~1.5 天
-   - 触发 OB formation_type 回填(BOS context = CONTINUATION,MSS context = REVERSAL,Decision #019-r1)
-   - 触发 Breaker.mss_confirmed 回填(conflicts.md #036)
-5. **Sprint 1.A.5**:BSL / SSL detector via LuxAlgo — ~1 天(Confluence Engine 必需)
+3. ✅ **Sprint 1.A.3 完成**:Breaker via OB.breaker 派生路径(commit 465d632,21/21 测试,conflicts.md #036)
+4. ✅ **Sprint 1.A.4 完成**:MSS + BOS combined detector via LuxAlgo Pine(本 commit,21/21 测试,conflicts.md #037)
+   - 共享 `_swings.py` 与 OB detector 避免重复 swing scan
+   - 2 个 backfill API:`backfill_ob_formation_type` + `backfill_breaker_mss_confirmed`
+   - dir state machine validator 强制 MSS=reversal / BOS=continuation 语义一致性
+5. **★ 串行下一步 — Sprint 1.A.5**:BSL / SSL detector via LuxAlgo — ~1 天(Confluence Engine 必需)
 6. **Sprint 2**:BPR / NWOG / NDOG / OTE Fib(各 0.5-1 天)
 7. **Sprint 1.B 并行启动**(独立):Phase 7 Daily Bias LLM(provider wire-up + bias_engine 骨架 + prompt v0)— ~3 天
 8. Sprint 3:Phase 4 全部 detectors + Phase 5 Confluence Engine v0 — ~1 周

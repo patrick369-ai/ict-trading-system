@@ -197,13 +197,28 @@ version: "1.0"
 
 
 # ========== Decision #26 (2026-04-28) implementation_strategy 全局调整 ==========
-# 战略 pivot:detector 切到 Pine→Python 翻译路径(Decision #26 / ADR-005)。
-# 详见 docs/PINE_TO_PYTHON_METHODOLOGY.md + docs/PINE_INDICATOR_INVENTORY.md。
-# 本概念待 Sprint 1+ 通过 Pine→Python 翻译实施(Pine 候选见 inventory)。
+# Sprint 1.A.4(2026-04-29):MSS via LuxAlgo dir state machine 完成。
 implementation_strategy_v2:
   policy: pine_to_python  # Decision #26 / ADR-005
-  status: pending_sprint_1_or_later
+  status: implemented_sprint_1a4  # 2026-04-29 by LuxAlgo combined detector
   pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
   methodology_ref: docs/PINE_TO_PYTHON_METHODOLOGY.md
-  schema_retained: true  # OB v2 schema 模板沿用 (state machine + quality flags + validator + None convention)
-  ict_canon_primacy: true  # Pine 翻译版与 canon 偏离时, adapter 层修正 + conflicts.md 留痕
+  pine_source_url: https://www.tradingview.com/v/ib4uqBJx/
+  pine_license: CC BY-NC-SA 4.0
+  pine_line_anchor: "~340-380 (combined MSS+BOS dir state emit)"
+  python_file: src/ict_trader/pda_engine/structure_event.py
+  python_test: tests/unit/pda/test_structure_event.py
+  schema_retained: true  # 自有 StructureEvent Pydantic + 3-state machine + dir validator
+  ict_canon_primacy: true  # 5-步 ICT canonical sequence 留 quality flag 在 Phase 5 SOP 层恢复
+  combined_with: [BOS]  # 同一 detector 同时输出 MSS + BOS,direction state 区分
+  triggers_backfill:
+    - target: OrderBlock.formation_type
+      rule: "MSS context → REVERSAL OB; BOS context → CONTINUATION OB(Decision #019-r1)"
+      api: pda_engine.backfill_ob_formation_type
+    - target: BreakerBlock.mss_confirmed
+      rule: "Breaker formed within N bars after same-direction MSS → True(conflicts.md #036)"
+      api: pda_engine.backfill_breaker_mss_confirmed
+  divergence_from_canon: |
+    LuxAlgo 简化为 swing close-through + dir state(没 5-步硬序 sweep+displacement+PD+MSS+
+    sequence_validation 验证)。canonical 严格语义在 Phase 5 SOP 通过 quality flag chain
+    恢复(prior_liquidity_swept / displacement_size_atr_multiple)。详见 conflicts.md #037。

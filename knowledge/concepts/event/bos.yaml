@@ -98,12 +98,17 @@ related:
 
 implementation_strategy:
   policy: pine_to_python
-  status: pending_sprint_3  # 与 MSS detector 同时实施(同一 Pine indicator 通常输出两者)
+  status: implemented_sprint_1a4  # 2026-04-29 由 StructureEventDetector(combined MSS+BOS)
   pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
   methodology_ref: docs/PINE_TO_PYTHON_METHODOLOGY.md
+  pine_source_url: https://www.tradingview.com/v/ib4uqBJx/
+  pine_license: CC BY-NC-SA 4.0
+  python_file: src/ict_trader/pda_engine/structure_event.py
+  python_test: tests/unit/pda/test_structure_event.py
   schema_retained: true
   ict_canon_primacy: true
-  notes: "Pine 候选:LuxAlgo SMC BOS/MSS / Drevax;通常同一 Pine indicator 输出 BOS + MSS 两种 event;实施时与 MSS detector 共用 swing identifier"
+  combined_with: [MSS]  # 同一 StructureEventDetector 输出 BOS + MSS,direction state 区分
+  notes: "BOS = swing close-through 时 prior_dir == new_dir(continuation);MSS = prior_dir != new_dir(reversal)"
 
 notes: |
   - Patrick 2026-04-28 主动加入 F1 Event(原仅在 MSS notes 间接提及)

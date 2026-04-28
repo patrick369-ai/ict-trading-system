@@ -36,6 +36,8 @@
 |---|---|---|---|---|---|
 | `src/ict_trader/pda_engine/order_block.py` v3 | `ORDER_BLOCK` | 2026-04-29 | line ~750-840 | 测试 18/18 通过 | candle-based(Decision #24 悖论解除)commit 75d5068 |
 | `src/ict_trader/pda_engine/breaker.py` | `BREAKER_BLOCK` | 2026-04-29 | line ~810 (element.breaker:=true) | 测试 21/21 通过 | OB 派生路径 → BROKEN ts emit BreakerBlock(direction 反色) |
+| `src/ict_trader/pda_engine/_swings.py` | (shared util) | 2026-04-29 | line ~155-170 (swings function) | reused by OB + StructureEvent | Pine `swings(length)` 翻译,共享 swing detection 避免重复扫 |
+| `src/ict_trader/pda_engine/structure_event.py` | `MSS` `BOS` | 2026-04-29 | line ~340-380 (combined dir state) | 测试 21/21 通过 | combined detector + 2 backfill API(OB.formation_type / Breaker.mss_confirmed) |
 | (TBD — Sprint 1.A.4 MSS+BOS) | `MSS` `BOS` | TBD | line ~340-380 | TBD | combined detector |
 | (TBD — Sprint 1.A.5 BSL/SSL) | `BSL` `SSL` | TBD | line ~440 | TBD | swing cluster |
 | (TBD — Sprint 2 BPR) | `BPR` | TBD | line ~570 | TBD | FVG bull ∩ FVG bear overlap |

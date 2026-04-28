@@ -88,10 +88,10 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import NamedTuple
 from uuid import uuid4
 
 from ..data_pipeline.models import Candle
+from ._swings import SwingPoint, detect_swings, find_active_swings
 from .base import PDAInputError
 from .models import (
     FVGDirection,
@@ -118,23 +118,6 @@ class OrderBlockConfig:
 
     swing_length: int = 10
     use_body: bool = True
-
-
-# ---------------------------------------------------------------------------
-# Internal types
-# ---------------------------------------------------------------------------
-
-
-class SwingPoint(NamedTuple):
-    """Pine `top` / `btm` swing point.
-
-    Pine line ~155-170 `swings()` function returns (top, btm) tuple with
-    .y (price) / .x (bar_index) / .crossed (bool flag tracking break).
-    """
-
-    idx: int  # bar index of the swing K
-    price: Decimal
-    direction: FVGDirection  # BULLISH = swing high, BEARISH = swing low
 
 
 # ---------------------------------------------------------------------------
@@ -174,7 +157,7 @@ class OrderBlockDetector:
         _assert_single_series(bars)
 
         # Step 1: detect all swings via N-bar pivot.
-        swings_high, swings_low = _detect_swings(bars, self._config.swing_length)
+        swings_high, swings_low = detect_swings(bars, self._config.swing_length)
 
         # Step 2: scan bars looking for swing close-through triggers.
         # Track which swings have been "crossed" to avoid double emission.
@@ -185,7 +168,7 @@ class OrderBlockDetector:
             cur = bars[i]
 
             # Bullish OB: close > most recent uncrossed swing high above current bar.
-            for swing in _find_active_swings(swings_high, i, crossed_swings):
+            for swing in find_active_swings(swings_high, i, crossed_swings):
                 if cur.close > swing.price:
                     crossed_swings.add(swing.idx)
                     ob_candle_idx = _walk_back_lowest_body(
@@ -197,7 +180,7 @@ class OrderBlockDetector:
                     break  # one OB per bar per direction
 
             # Bearish OB: close < most recent uncrossed swing low below current bar.
-            for swing in _find_active_swings(swings_low, i, crossed_swings):
+            for swing in find_active_swings(swings_low, i, crossed_swings):
                 if cur.close < swing.price:
                     crossed_swings.add(swing.idx)
                     ob_candle_idx = _walk_back_highest_body(
@@ -276,71 +259,8 @@ class OrderBlockDetector:
 
 
 # ---------------------------------------------------------------------------
-# Pine swings() translation
+# Pine swings() translation moved to ._swings (shared with structure_event.py)
 # ---------------------------------------------------------------------------
-
-
-def _detect_swings(bars: list[Candle], length: int) -> tuple[list[SwingPoint], list[SwingPoint]]:
-    """Pine `swings(length)` translation (line ~155-170).
-
-    Pine logic:
-        upper = ta.highest(len)
-        lower = ta.lowest(len)
-        os := high[len] > upper ? 0 : low[len] < lower ? 1 : os
-        if os == 0 and os[1] != 0: top := swing.new(high[length], bar_index[length])
-        if os == 1 and os[1] != 1: btm := swing.new(low[length], bar_index[length])
-
-    Returns (swing_highs, swing_lows) lists of SwingPoint, ordered by idx ASC.
-    """
-    swings_high: list[SwingPoint] = []
-    swings_low: list[SwingPoint] = []
-    if len(bars) < length * 2 + 1:
-        return swings_high, swings_low
-
-    os = 0  # 0 = looking for swing high, 1 = looking for swing low (Pine convention)
-    prev_os = 0
-    for k in range(length, len(bars)):
-        # Pine: upper = ta.highest(len) — highest of last `len` bars (including current).
-        upper = max(b.high for b in bars[k - length + 1 : k + 1])
-        lower = min(b.low for b in bars[k - length + 1 : k + 1])
-
-        # Pine: os := high[len] > upper ? 0 : low[len] < lower ? 1 : os
-        # Pine [len] means N bars ago,即 bars[k - length].
-        if k - length >= 0:
-            past_high = bars[k - length].high
-            past_low = bars[k - length].low
-            if past_high > upper:
-                os = 0
-            elif past_low < lower:
-                os = 1
-
-        # Pine: if os == 0 and os[1] != 0:emit swing high at bars[k - length]
-        if os == 0 and prev_os != 0 and k - length >= 0:
-            swings_high.append(
-                SwingPoint(
-                    idx=k - length,
-                    price=bars[k - length].high,
-                    direction=FVGDirection.BULLISH,
-                )
-            )
-        if os == 1 and prev_os != 1 and k - length >= 0:
-            swings_low.append(
-                SwingPoint(
-                    idx=k - length,
-                    price=bars[k - length].low,
-                    direction=FVGDirection.BEARISH,
-                )
-            )
-        prev_os = os
-
-    return swings_high, swings_low
-
-
-def _find_active_swings(
-    swings: list[SwingPoint], current_idx: int, crossed: set[int]
-) -> list[SwingPoint]:
-    """Yield uncrossed swings before current_idx, most-recent-first (Pine semantics)."""
-    return [s for s in reversed(swings) if s.idx < current_idx and s.idx not in crossed]
 
 
 # ---------------------------------------------------------------------------

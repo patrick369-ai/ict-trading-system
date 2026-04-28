@@ -38,11 +38,21 @@ from .models import (
     IllegalFVGTransitionError,
     IllegalIFVGTransitionError,
     IllegalOBTransitionError,
+    IllegalStructureEventTransitionError,
     OBFormationType,
     OBState,
     OrderBlock,
+    StructureEvent,
+    StructureEventState,
+    StructureEventType,
 )
 from .order_block import OrderBlockConfig, OrderBlockDetector
+from .structure_event import (
+    StructureEventConfig,
+    StructureEventDetector,
+    backfill_breaker_mss_confirmed,
+    backfill_ob_formation_type,
+)
 
 __all__ = [
     "FVG",
@@ -69,6 +79,7 @@ __all__ = [
     "IllegalFVGTransitionError",
     "IllegalIFVGTransitionError",
     "IllegalOBTransitionError",
+    "IllegalStructureEventTransitionError",
     "OBFormationType",
     "OBState",
     "OrderBlock",
@@ -77,4 +88,11 @@ __all__ = [
     "PDADetector",
     "PDAError",
     "PDAInputError",
+    "StructureEvent",
+    "StructureEventConfig",
+    "StructureEventDetector",
+    "StructureEventState",
+    "StructureEventType",
+    "backfill_breaker_mss_confirmed",
+    "backfill_ob_formation_type",
 ]

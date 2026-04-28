@@ -916,3 +916,47 @@ Phase 4 MSS detector 上线后按 displacement 方向 vs LTF 趋势方向回填�
 - Pine→Python 翻译路径接受"简化但功能等价 + quality flag 补语义" 模式
 - Atom 层只发射 candidate;ICT canonical 严格语义在 Engine 层通过 quality flag 过滤恢复
 - breaker_block.yaml formation_sequence 描述的是"理想 ICT 语义",v3 实施按 LuxAlgo 简化 + quality flag 标识 mss_confirmed 区分
+
+---
+
+## #037: LuxAlgo MSS/BOS 简化 vs ICT canonical 5-步硬序(B 类,2026-04-29 lock,Decision #26)
+
+**位置**:`src/ict_trader/pda_engine/structure_event.py` Sprint 1.A.4 + `knowledge/concepts/event/mss.yaml` confirmation_sequence
+
+**冲突内容**:MSS 形成判据在 LuxAlgo Pine vs ICT canonical 严格定义不一致。
+
+- **ICT canonical(yaml §confirmation_sequence)**:5 步硬序 — LIQUIDITY_SWEEP → DISPLACEMENT → PD_ARRAY_REACTS → NEW_DELIVERY_CONTINUATION → SEQUENCE_VALIDATION。任何一步缺失 / 乱序 → MSS invalid(Advanced Ch 15 权威)。
+- **LuxAlgo Pine(line ~340-380)**:简化为 `swing close-through + dir state machine`。close > swing_high 且 dir<1 → MSS bullish;close > swing_high 且 dir>=1 → BOS bullish。**没显式要求 sweep / PD array reacts / displacement ATR 倍数**。
+- **BOS 没有独立 ICT canonical hard 5-step**(yaml bos.yaml 较宽松),所以分歧主要在 MSS。
+
+**Patrick 权威裁决**(隐含,Decision #26 LuxAlgo 路径全栈):**采用 LuxAlgo 简化路径作 v3 实施**。ICT canonical 5-步硬序通过 quality flag chain 在 Phase 5 SOP 层恢复:
+
+| ICT canonical step | quality flag(StructureEvent 字段) | 回填 phase |
+|---|---|---|
+| 1. LIQUIDITY_SWEEP | `prior_liquidity_swept: bool \| None` | Phase 4 LiquiditySweepDetector |
+| 2. DISPLACEMENT(ATR-倍数) | `displacement_size_atr_multiple: Decimal \| None` | Phase 4 Displacement detector |
+| 3. PD_ARRAY_REACTS | (隐含)Phase 5 Confluence Engine 检查 OB/FVG/Breaker 在 swing path 上 | Phase 5 |
+| 4. NEW_DELIVERY_CONTINUATION | StructureEvent 自身就是 close-through(已隐含满足) | n/a |
+| 5. SEQUENCE_VALIDATION | Phase 5 SOP MSS_DETECTION_SOP 链式 `is True` 验证 | Phase 5 |
+
+**实施细节**:
+- `StructureEventDetector` 同时输出 MSS + BOS(共用 swing identifier + dir state)
+- `event_type = MSS if prior_dir != new_dir else BOS`(reversal vs continuation)
+- `direction = BULLISH(close > swing_high)/ BEARISH(close < swing_low)`
+- model_validator 强制 (a) new_dir 与 direction 一致 (b) MSS 必反转 (c) BOS 必延续
+- 派生 backfill API:
+  - `backfill_ob_formation_type(obs, events)` — Decision #019-r1:MSS context → REVERSAL OB,BOS context → CONTINUATION OB
+  - `backfill_breaker_mss_confirmed(breakers, events, bars, lookback_bars=20)` — conflicts.md #036:Breaker formed 在同向 MSS 后 N 根内 → mss_confirmed=True
+
+**与 ICT canonical 偏离风险**:
+- LuxAlgo 路径产 MSS 数量 > ICT canonical(因为不要求 5-步硬序)
+- Phase 5 Confluence Engine / Phase 6 Entry SOP 通过 `prior_liquidity_swept is True and displacement_size_atr_multiple >= 1.5` 等链式过滤恢复严格 ICT canonical 行为
+- 严格 / 宽松两种行为 Engine 配置可切
+
+**Lock 状态**:**locked**(Patrick 2026-04-29 隐含 lock via Decision #26 LuxAlgo 路径全栈 + Sprint 1.A.4 commit)
+**关联**:Decision #21 / #26 / #019-r1;ADR-005;conflicts.md #036(Breaker 简化)
+
+**永久教训**(同 #036 总结):
+- Pine→Python 翻译路径接受"简化但功能等价 + quality flag 补语义" 模式(`feedback_pine_simplification_with_quality_flag_restoration` memory)
+- Atom / Event 层只发射 candidate;ICT canonical 严格语义在 Engine / SOP 层通过 quality flag chain 恢复
+- mss.yaml `confirmation_sequence` 描述的是"理想 ICT 语义",v3 实施按 LuxAlgo 简化 + quality flag chain 标识每一步
