@@ -13,28 +13,50 @@ source_refs:
 
 # ========== 定义层 ==========
 definition:
-  short: "相邻两根 K 线之间 prev.close 与 next.open 不连续形成的小型不平衡(单 K 线 wick 边界缺口)。"
+  short: "相邻两根 K 线之间形成的 institutional-grade 跳空缺口 — body 完全在前 K 极值之外 + 同向延续 + wick 仍重叠。LuxAlgo 严格定义(Patrick 2026-04-29 lock)。"
   detailed: >
-    Volume Imbalance (VI) 是 ICT 体系内最微观的 Internal Liquidity 类型:
+    Volume Imbalance (VI) 是 ICT 体系内的 institutional-grade gap 形态(Patrick 2026-04-29
+    采纳 LuxAlgo ICT Concepts 严格定义,放弃原 v1.0 简单"close ≠ open"宽定义):
 
-    - 几何条件:K[i].close ≠ K[i+1].open(典型 1-2 ticks 的 single-tick gap)
-    - 与 FVG 区别:FVG 是 K[i-1] 和 K[i+1] 的 wick 边界形成的三 K gap;VI 只看相邻两 K 的 close-open 不连续
-    - 物理含义:成交量在某个价格瞬时缺失,通常发生在 displacement bar 收盘 / 开盘瞬间
+    LuxAlgo 5 条 AND 复合形态条件(bullish VI):
+      1. open > close[1]            — 当前 K 开盘**跳空** prev close 之上
+      2. high[1] > low              — 两 K wick 仍**重叠**(否则就是 FVG 不是 VI)
+      3. close > close[1]           — 当前 K 收盘高于 prev close(同向延续)
+      4. open > open[1]             — 当前 K 开盘高于 prev open(同向延续)
+      5. high[1] < min(open, close) — 当前 K **body 完全在 prev high 之上**(institutional displacement)
+
+    bearish VI 镜像。
+
+    与 FVG 区别:
+    - FVG = 三 K 几何缺口(K[i-1].high < K[i+1].low,wick 不重叠)
+    - VI  = 两 K 跳空 + body 在外但 wick 重叠(更微观的 institutional 跳过)
+
+    与原 v1.0 简单定义(close ≠ open)区别:
+    - v1.0 任何 close-open 不连续 1 tick 也算 VI → 噪声多
+    - v1.1 LuxAlgo 严格 5 条 → 只有 institutional 真跳过形态算 VI → 信号质量高
+
+    物理含义:成交量在前 K high(bullish)之上**完全跳过**,institutional 无视 retail liquidity
+    一次性 push to higher level — 是 displacement 的 microstructure 痕迹。
 
     VI 是 SUSPENSION_BLOCK 的构成基础(三 K 中间 K 前后都有 VI 包夹 = Suspension)。
 
-    VI 通常很小(1-2 tick 量级),不像 FVG 是显眼的几何缺口,更难肉眼识别但作为 quality flag
-    增强其它 PDA 信号(若 OB/FVG/Breaker 边缘恰好与 VI 重合,反应概率提升)。
+    Pine 源:LuxAlgo ICT Concepts (CC BY-NC-SA 4.0) `vImb_Bl / vImb_Br` 行,line ~470。
 
-# ========== 形成条件 ==========
+# ========== 形成条件 (Patrick 2026-04-29 lock — LuxAlgo 严格 5 条 AND) ==========
 formation_conditions:
   required:
-    - "K[i].close ≠ K[i+1].open(严格不等)"
-    - "通常方向与 displacement 一致(bullish VI: K[i].close < K[i+1].open;bearish VI: K[i].close > K[i+1].open)"
+    # bullish VI:5 条 AND(LuxAlgo line ~470)
+    - "[Bullish] open > close[1] — 当前 K 开盘跳空 prev close 之上"
+    - "[Bullish] high[1] > low — 两 K wick 仍重叠"
+    - "[Bullish] close > close[1] — 同向延续(收盘)"
+    - "[Bullish] open > open[1] — 同向延续(开盘)"
+    - "[Bullish] high[1] < min(open, close) — 当前 K body 完全在 prev high 之上"
+    # bearish VI 镜像,5 条 AND
+    - "[Bearish] open < close[1] AND low[1] < high AND close < close[1] AND open < open[1] AND low[1] > max(open, close)"
   preferred:
-    - "VI 大小 ≥ 1 tick(避免浮点等价误差)"
     - "形成于 Killzone / Macro 时间窗"
     - "VI 与 FVG / OB 边缘重合(增强信号)"
+    - "VI 大小 ≥ 1 tick(浮点等价 guard)"
 
 # ========== 变体 ==========
 variants:
@@ -92,12 +114,16 @@ related:
 # ========== 实施策略(Decision #26 / #27)==========
 implementation_strategy:
   policy: pine_to_python  # Decision #26 / ADR-005
+  pine_source: LuxAlgo ICT Concepts (CC BY-NC-SA 4.0)
+  pine_url: https://www.tradingview.com/v/ib4uqBJx/
+  pine_lines: ~470 (vImb_Bl / vImb_Br)
   status: pending_sprint_2_or_later
   pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
   methodology_ref: docs/PINE_TO_PYTHON_METHODOLOGY.md
+  license_isolation: true  # LuxAlgo-derived,license tracking 见 docs/LICENSE_TRACKING.md
   schema_retained: true
   ict_canon_primacy: true
-  notes: "Pine 社区独立 VI 指标稀缺,可能要项目自构(纯几何判据,简单);可作 FVG detector 的 quality flag 子模块"
+  notes: "Patrick 2026-04-29 lock — 采用 LuxAlgo 5 条 AND 严格定义(放弃原 v1.0 简单 close ≠ open 宽定义)"
 
 # ========== 备注 ==========
 notes: |
@@ -108,6 +134,7 @@ notes: |
   - VI 大小通常 ≤ 1 个 tick,容易被 FVG detector 误识别为 micro-FVG;实施时需明确区分
   - SUSPENSION_BLOCK 的形成依赖本 atom
 
-version: "1.0"
+version: "1.1"
 version_history:
-  - "1.0 (2026-04-28): 初版,Decision #27 / Taxonomy v2.1 新建"
+  - "1.0 (2026-04-28): 初版,Decision #27 / Taxonomy v2.1 新建(简单 close ≠ open 定义)"
+  - "1.1 (2026-04-29): Patrick lock — 采用 LuxAlgo ICT Concepts 严格 5 条 AND 复合定义(institutional-grade gap),原 v1.0 宽定义 deprecated"

@@ -62,11 +62,15 @@ formation_conditions:
     - "  - OB context: anchor = 反向 K cluster 最后一根 (冲突 #019 lock)"
     - "  - MSS step 2: anchor = swing 高/低被破时的对应 K (Phase 4 细化)"
     - "  - CISD step 4: anchor = 最后一根反向 delivery K (Phase 4 细化)"
-  quality_modifiers:  # 不影响 emit, 只决定质量评级
+  quality_modifiers:  # 不影响 emit, 只决定质量评级 (Decision #21 锁)
     - "displacement bar 留下 FVG → quality flag (常并生但不强制)"
     - "在 Killzone 或 Macro 时间窗内 → quality flag"
     - "与 HTF narrative 方向一致 → quality flag"
     - "displacement bar size (range / body) 较大 → 加分 quality, 不作识别下限"
+    # Patrick 2026-04-29 lock — LuxAlgo 形态判据降级为 quality flag (不作 emit gate, Decision #21/#23 锁继承)
+    - "[LuxAlgo 形态 quality flag, Patrick 2026-04-29] body > meanBody (10 K 平均实体) → has_large_body=True"
+    - "[LuxAlgo 形态 quality flag] high - max(open,close) < body * 0.36 AND min(open,close) - low < body * 0.36 → has_small_wicks=True"
+    - "[LuxAlgo 形态 quality flag] has_large_body AND has_small_wicks → luxalgo_displacement_form=True (LuxAlgo 形态判据满足,Phase 5 Confluence 加分)"
 
 # ========== 关键水平 ==========
 key_levels:
