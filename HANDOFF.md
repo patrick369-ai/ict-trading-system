@@ -2,7 +2,14 @@
 
 > **For the next agent picking up this project**: read this file first, then follow `CLAUDE.md` MANDATORY FIRST READ.
 
-## Current state (2026-04-29 — Sprint 1.A + 1.B + 2 全收口;atom 库存满,259/259 测试)
+## Current state (2026-04-29 23:xx — Sprint 3.1 + 3.2 完成,Patrick audit 待回应,即将关 session)
+
+> **下一步**(新会话冷启动后立刻做): 回答 Patrick audit 三问("叙事/SOP/全 concepts entities 实现度"),已写在本文件 §"Patrick audit (2026-04-29)" 段(line 99 附近)。如他确认 audit 无误,继续 **Sprint 3.3 Phase 5 Confluence Engine v0**(atom 库存第一下游消费者,系统首次端到端可跑)。
+
+> **HEAD commit**: `503c3fb` T3.2 CISD event detector
+> **测试**: 296 unit passed(2 pre-existing TV broker e2e 环境失败,非 code 改动)
+> **mypy --strict**: 84 文件 clean
+> **ruff**: clean
 
 > **两个连续战略调整**:
 > - **Decision #26**(2026-04-28):Pine→Python 全栈替代 from-scratch detector
@@ -96,6 +103,78 @@
 
 详见 memory `feedback_handoff_discipline.md`。
 
+## Patrick audit (2026-04-29) — 实施完整度盘点
+
+Patrick 临关 session 前问:**"叙事部分做了么?SOP 部分做了么?concepts 目录里所有 entities 都实现了么?"** 关键 audit,**新会话续接后第一件事**就是把这个回应给 Patrick(或如他直接告知方向,跳过)。
+
+### 盘点结果(2026-04-29)
+
+**总览**:concepts 49 yaml / sops 31 yaml / 已实现 detector 13 个
+
+#### Layer 1 Atoms(detector 实施度 ≈ 13/49 = 27%)
+
+✅ **已实现**(13 个,全部 Sprint 1.A + Sprint 2 + Sprint 3.1+3.2):
+- Gap 类:FVG, IFVG, BPR, OpeningGap (NWOG+NDOG)
+- Delivery 类:OrderBlock, BreakerBlock
+- External Liquidity 类:LiquidityPool (BSL+SSL), EqualLevels (EQH+EQL)
+- Key Level 类:OTEZone
+- Event 类:Displacement, StructureEvent (MSS+BOS), LiquiditySweep, CISD
+
+❌ **未实现**(36 个 yaml,按重要性分):
+
+| 类别 | 未实现 atom | 优先级 |
+|------|------------|--------|
+| **narrative**(7/7 全没做)| daily_candle_theory, mmbm, mmsm, mmxm, power_of_3, weekly_profile, weekly_range_profile | **大部分 LLM 驱动**,不走 detector 路径,等 Phase 7 v1 实施(weekly_profile 已被 daily_bias prompt v0 隐式部分消费)|
+| **delivery 余下 3** | mitigation_block, propulsion_block, rejection_block | yaml 都标 tier2 deferred,Phase 6 Entry 时按需做 |
+| **event 余下 3** | inducement, smt_divergence, swing_point(独立 atom) | swing_point 实际通过 `_swings.py` 提供;inducement / smt_divergence 是 Phase 5 Confluence 增强 |
+| **external_liq 余下 3** | draw_on_liquidity (DOL), htf_key_levels, m90_high_low | DOL 是 Phase 5 Confluence 派生(非独立 detector);htf_key_levels Phase 5;m90 是 Phase 5 cycle 派生 |
+| **gap 余下 5** | ny_opening_gap (scaffold 待 Patrick 澄清), rth_opening_gap, suspension_block, volume_imbalance, liquidity_void | rth_opening_gap / volume_imbalance / suspension_block 可加;liquidity_void 是 Phase 5 派生 |
+| **key_level 余下 8** | ce, dealing_range, ipda_lookback, mean_threshold, nmo, premium_discount, rth_open, true_day_open | **大部分是属性/派生**(CE / MT 是 FVG 上的 property,已有);dealing_range / premium_discount 是 Phase 5 Confluence 派生;nmo / true_day_open / rth_open / ipda_lookback 是时间锚 calendar 派生 |
+| **meta**(2/2 没做)| dxy_external_reference, intermarket_analysis | Phase 7 LLM Bias 增强用 |
+| **time**(2/2 没做)| killzone, macro_window | calendar 派生,Phase 5 time engine 实施(`in_killzone` quality flag 现在 Phase 7 prompt 用) |
+
+**结论**:已实现的 13 个是项目核心几何 + 事件 detector(系统跑端到端的最小集);未实现的 36 个分两类 — (a)派生层(应在 Phase 5 Confluence / Phase 7 Bias 实施)(b) 自构层尚未 trigger 的 atoms(等下游 Engine 真要消费时才推)。这是 atom_minimalism 的体现:不预实施未消费的 atom。
+
+#### Layer 3 SOPs(实施度 ≈ 1/31 = 3%)
+
+✅ **已实现**(1 个):
+- `bias/daily_bias.yaml` → Sprint 1.B `bias_engine/daily.py` LLM v0
+
+❌ **未实现**(30 个):
+- **全部 entry**(8 个):ict_2022, ifvg, osok, ote, silver_bullet, turtle_soup, unicorn, venom — Phase 6 Entry Models 启动后做
+- **全部 management**(3 个):position_sizing, risk_gate, trade_management — Phase 10 Risk
+- **全部 review**(2 个):daily_review, post_trade_review — Phase 11+
+- **bias 余下 4 个**:weekly, monthly, session, intraday_profile — Phase 7 LLM v1
+- **analysis 13 个 大部分**:cisd_detection / displacement_detection / dxy_filter / economic_calendar_scan / htf_pda_detection / ipda_lookback / key_level_marking / liquidity_sweep_detection / mmxm_phase_tracking / mss_detection / smt_divergence / trading_plan_synthesis / wick_gradient — Phase 5 Confluence Engine 包装这些 SOPs
+
+**结论**:SOPs 实施度低是预期的 — Phase 5 (Confluence) / Phase 6 (Entry) / Phase 7 v1 (Bias) / Phase 10 (Risk) / Phase 11+ (Review) 还没启动。SOP yaml = 数据(规则声明),Engine = 代码(规则执行器)— 当前只有 daily_bias_engine 一个 Engine 实例。
+
+#### Layer 4 Engines(实施度 ≈ 2/8 ≈ 25%)
+
+✅ **已实现**:
+- `pda_engine/`(13 detector + models + base)
+- `bias_engine/daily.py`(Sprint 1.B v0)
+
+❌ **空骨架 / 未启动**:
+- `confluence_engine/`(空 __init__.py)— **Sprint 3.3 下一步启动**
+- `entry_engine/`(空)— Phase 6
+- `risk_engine/`(空)— Phase 10
+- `structure_engine/` / `liquidity_engine/` / `orderflow_engine/`(空)— 这三个我怀疑命名重复,应合到 `pda_engine` 或 `confluence_engine`,需 Patrick review
+- `order_engine/` / `trade_manager/` / `dead_man_switch/`(空)— Phase 8-10 实盘管理
+- `scheduler/` / `notification/`(空)— Phase 11+ 运维
+
+### 下一步建议(待 Patrick 决议)
+
+**A. 继续按 Sprint 3.3 Phase 5 Confluence Engine v0 推**(我之前推荐) — 这是 atom 库存的下游消费者,启动后系统首次端到端可跑(13 个 atom → confluence score → bias → entry candidate 的雏形)。
+
+**B. 先扫荡 Layer 1 atom 余下高价值原子** — RTH Opening Gap / Volume Imbalance / Suspension Block / Killzone(time atom)各 0.5 天,补齐 atom 库存。
+
+**C. 先做 Phase 7 LLM v1** — Weekly Bias / Session Bias / 80% 硬闸 backtest harness,差异化层加固。
+
+**我默认 A**(端到端可跑里程碑最重要;Layer 1 缺的 atom 都是派生类,等下游真需要再做不晚)。
+
+---
+
 ## Open loop items
 
 1. ✅ **Sprint 1.A.1 完成**:FVG / IFVG v3 docstring + Pine line anchor 锚定(twingall MPL 2.0,commit 585c8af)
@@ -117,9 +196,12 @@
    - 2.4 EQH/EQL(LiquidityPool 集合上做聚类;Patrick BSL/SSL 锁要求独立 atom;`equal_levels.py`,23/23 测试)
    - **全部遵循 atom_minimalism**:1:1 entity per source unit;状态机 ≤ 2 状态;quality flag 暗记 subdivisions
 7. ✅ **Sprint 1.B 完成**:Phase 7 Daily Bias LLM v0 — `LLMClient`(Anthropic 主+备 key + Gemini fallback,Pydantic v2 yaml config,prompt cache `cache_control` ephemeral,30s timeout × 3 retry,模型 tier 路由 daily_bias→sonnet)+ `DailyBiasEngine`(input/output Pydantic v2 模型 + Decision #21 trigger/quality 分离 + JSON-schema strict prompt + fail-safe NEUTRAL parsing)+ prompt v0(`prompts/daily_bias_v0.md`)+ 25 单测 mock 路径(NO real API);commit `6e413fb`。**v1 deferred**:keep_alive 4-min 轮询、weekly/session/intraday bias engines、80% 硬闸 backtest harness、Redis caching、飞书通知、prev-day stale fallback。
-8. **★ 串行下一步 — Sprint 3 自构层**:Phase 4 余下 detector(LiquiditySweep / CISD)+ Phase 5 Confluence Engine v0 — ~1 周
-9. Sprint 3:Phase 4 全部 detectors + Phase 5 Confluence Engine v0 — ~1 周
-9. Sprint 4:Phase 6 Entry Models + Phase 5 v1 + Phase 7 完善 — ~2 周
+8. ✅ **Sprint 3.1 完成**:LiquiditySweep event detector 派生于 LiquidityPool.SWEPT(commit `9327e1b`,21/21 测试,Stop Hunt 分类 had_reversal: bool quality flag)
+9. ✅ **Sprint 3.2 完成**:CISD event detector 派生于 IFVG(commit `503c3fb`,18/18 测试,sensitive_price = parent IFVG.bottom/.top)
+10. ✅ **Backup mechanism 完成**:4h shift_handoff + nightly_backup → E:/ICT_Backup/InnerCircleTrader/<YYYYMMDD>/(commit `f8e3288`)+ crontab 注册 + CLAUDE.md MFR step 0 + memory `feedback_handoff_discipline` + BACKUP_RECOVERY.md
+11. **★ 新会话续接后立刻**:回应 Patrick audit 三问(在本文件 §"Patrick audit (2026-04-29)" 段),根据他的方向选择(默认 A:Sprint 3.3 Phase 5 Confluence Engine v0)
+12. Sprint 3.3 Phase 5 Confluence Engine v0(默认下一步)— atom 库存 13 个 entity 第一个下游消费者,系统首次端到端可跑 — ~3 天
+13. Sprint 4:Phase 6 Entry Models + Phase 5 v1 + Phase 7 完善 — ~2 周
 10. Sprint 5+:Phase 10 Risk Manager + Phase 11+ 上线 + Paper Trading — ~5 周
 11. ✅ **test_sanity yaml 计数 drift 修复**(本 commit):exact match → ≥ floor (49 concepts / 31 SOPs at present);Decision #27 corpus growth 友好
 12. M3 数据漂移(可选追溯) — TV 图表合约月份 vs MCP 拉取的 `MNQ1!` 是否同一月,1.25 tick 差从哪来
