@@ -34,6 +34,9 @@ from ict_trader.pda_engine.models import (
     LiquidityPoolType,
     LiquiditySweep,
     LiquiditySweepState,
+    OBFormationType,
+    OBState,
+    OrderBlock,
     OTEZone,
     OTEZoneState,
     StructureEvent,
@@ -56,6 +59,8 @@ __all__ = [
     "LiquidityPoolState",
     "LiquidityPoolType",
     "LiquiditySweepState",
+    "OBFormationType",
+    "OBState",
     "OTEZoneState",
     "StructureEventState",
     "StructureEventType",
@@ -66,6 +71,7 @@ __all__ = [
     "fvg",
     "liquidity_pool",
     "liquidity_sweep",
+    "order_block",
     "ote_zone",
     "snapshot",
     "structure_event",
@@ -127,6 +133,33 @@ def breaker(
         parent_ob_displacement_id=parent_displacement_id or uuid4(),
         state=state,
         mss_confirmed=mss_confirmed,
+    )
+
+
+def order_block(
+    *,
+    direction: FVGDirection,
+    high: Decimal,
+    low: Decimal,
+    state: OBState = OBState.ACTIVE,
+    formation_type: OBFormationType = OBFormationType.UNCLASSIFIED,
+    cluster_offset: int = -12,
+) -> OrderBlock:
+    return OrderBlock(
+        symbol=SYMBOL,
+        timeframe=TF,
+        direction=direction,
+        formation_type=formation_type,
+        cluster_first_ts=ts(cluster_offset - 2),
+        cluster_last_ts=ts(cluster_offset),
+        cluster_size=2,
+        high=high,
+        low=low,
+        cluster_last_open=(high + low) / Decimal(2),
+        displacement_id=uuid4(),
+        displacement_bar_ts=ts(cluster_offset + 1),
+        displacement_bar_close=high if direction == FVGDirection.BULLISH else low,
+        state=state,
     )
 
 
@@ -290,6 +323,7 @@ def snapshot(
     snapshot_offset: int = 0,
     fvgs: list[FVG] | None = None,
     breakers: list[BreakerBlock] | None = None,
+    obs: list[OrderBlock] | None = None,
     pools: list[LiquidityPool] | None = None,
     eqls: list[EqualLevels] | None = None,
     sweeps: list[LiquiditySweep] | None = None,
@@ -303,6 +337,7 @@ def snapshot(
         timeframe=TF,
         fvgs=tuple(fvgs or ()),
         breakers=tuple(breakers or ()),
+        order_blocks=tuple(obs or ()),
         liquidity_pools=tuple(pools or ()),
         equal_levels=tuple(eqls or ()),
         liquidity_sweeps=tuple(sweeps or ()),

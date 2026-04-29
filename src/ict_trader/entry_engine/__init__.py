@@ -15,12 +15,15 @@ in v1.
 
 from .base import AtomSnapshot, EntryDetectorError, EntryDetectorProtocol
 from .models import Setup, SetupModel, SetupQualityFlags, SetupState
+from .ote import OTEEntryConfig, OTEEntryDetector
 from .unicorn import UnicornEntryConfig, UnicornEntryDetector
 
 __all__ = [
     "AtomSnapshot",
     "EntryDetectorError",
     "EntryDetectorProtocol",
+    "OTEEntryConfig",
+    "OTEEntryDetector",
     "Setup",
     "SetupModel",
     "SetupQualityFlags",
