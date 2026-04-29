@@ -1020,3 +1020,80 @@ swept_by_bar_close=True iff bar.close 也穿越(richer info for Phase 5)
 - **Atom 不接受聚合语义**:atom 是最小可追溯单位(1 swing → 1 entity),聚合(EQH cluster / multi-TF tier)是 Engine 层职责
 - **State machine 渐进式增长**:atom 层从最小状态机起步,subdivision 状态(TAPPED / BROKEN / MITIGATED)等到下游 Engine 真有 consume gate 需要时再加,不预设
 - **"yaml states 5 个" ≠ "detector states 5 个"**:yaml 描述 ICT canonical 概念全图,detector 只取必要子集 emit;subdivisions 用 quality flag 暗中标记
+
+---
+
+## #039: Concept 类目 = atom 在下游 Engine 的"消费契约"(Architectural insight,2026-04-30 lock,Sprint 3.3 实施暴露)
+
+**位置**:Sprint 3.3 entry_engine 完成后(commits `9c4cb9a` Unicorn + `66100da` OTE),回头审视 atom 在 entry detector 里的真实使用模式 → 发现 **concept taxonomy 类目(gap / delivery / event / external_liq / key_level / time / meta / narrative)不只是分类,而是 atom 在下游 Engine 中"扮演角色"的物理分层**。
+
+**冲突内容**:Taxonomy v2.1(Decision #27)把 49 个 atom 分到 7 类目,但当时**类目设计动机是"组织目录结构"**(把混乱的概念扁平化分组)。Sprint 3.3 entry detector 实施后浮现:**类目其实是消费契约**,不是组织标签。
+
+### 三层消费角色映射(Sprint 3.3 实测)
+
+| 类目 | 例 atom | 在 entry detector 里的角色 | Decision #21 立场 |
+|---|---|---|---|
+| **gap / delivery / key_level** | FVG / IFVG / BPR / OB / Breaker / OTEZone / OpeningGap | **Trigger 几何** — 形成 entry zone(没它就不 emit)| 进 trigger gate |
+| **event** | LiquiditySweep / CISD / MSS / BOS / Displacement / Inducement / SMT / SwingPoint | **Quality confluence** — 加 explain + supporting ref,**绝不 gate emit** | 进 quality flag |
+| **external_liq** | LiquidityPool BSL/SSL / EqualLevels EQH/EQL / DOL / HTF Key Levels / M90 | **Target** — TP1 候选(对向流动性);TP2 来自 bias.DOL | 进 trade arithmetic |
+| **bias / narrative** | DailyBiasOutput / MMBM / Power of 3 / Weekly Profile | **Direction filter + DOL TP2 + confidence quality** | NEUTRAL gate + quality |
+| **time / meta** | Killzone / Macro Window / DXY / Intermarket | **Quality**(v0 全 None,等 layer 实施) | 进 quality flag |
+
+### 实测消费清单(Sprint 3.3 v0)
+
+**Unicorn**(7 类 atom):
+- Trigger:`BreakerBlock`(delivery)+ `FVG`(gap)
+- Quality:`LiquiditySweep` had_reversal=True(event)+ `StructureEvent` MSS(event)+ `Displacement`(event)
+- Target:`LiquidityPool`(external_liq)+ `EqualLevels`(external_liq)+ `DailyBiasOutput.draw_on_liquidity_target`
+
+**OTE**(6 类 atom):
+- Trigger:`OTEZone`(key_level)+(`FVG` OR `OrderBlock`)(step 4 confluence)
+- Quality:`StructureEvent` MSS(event,leg 之后)+ `LiquiditySweep` had_reversal=True(event,leg 之前 Stop Hunt)
+- Target:同 Unicorn
+
+**未消费 atom**(13 个里 4 个 + 36 个未实现):
+- `IFVG`(gap)— 是 CISD parent,等 v1 IFVG entry model 用
+- `CISD`(event)— canonical 是 LTF trigger,v0 step 7 留 v1
+- `BPR`(gap)— canonical 是反应 zone,等 v1 进 OTE quality(BPR 在 OTE 区是强 confluence)
+- `OpeningGap` NWOG/NDOG(gap)— Phase 5 Confluence 用(session 切换 gap)
+
+**关键观察**:**没消费 ≠ 实现错**,而是对应 entry model 还没启动(IFVG / Silver Bullet / ICT 2022 / Turtle Soup 等 6 个 entry model 都未实施)。Atom 库存的"利用率"完全由"启动了多少 entry model + Engine"决定 — atom_minimalism 的下游侧验证。
+
+### 反推 Sprint 3.4 Confluence Engine v0 设计约束
+
+之前(2026-04-30 启动 Sprint 3.3 前)我提议 Confluence Engine v0 用 5 维度评分:`geometry / bias_alignment / event_confluence / liquidity_proximity / freshness`。当时是凭空设计,Patrick 质疑"我们还在正确的实施路径么"。
+
+Sprint 3.3 entry detector 实施后,**5 维度其实正好对应 concept taxonomy 类目**:
+- `geometry` ≈ trigger 几何类(gap/delivery/key_level)的 quality flags(size_ticks / shape / freshness)
+- `bias_alignment` ≈ bias 类
+- `event_confluence` ≈ event 类
+- `liquidity_proximity` ≈ external_liq 类
+- `freshness` ≈ 通用(所有类都可有)
+
+**Sprint 3.4 v0 应该按 concept 类目维度打分**,而不是凭空想 5 维度。这给 Confluence Engine 一个**自然的、可解释的、跟 corpus 一致的**评分骨架。
+
+### Decision #21 在新框架下的位置
+
+Decision #21(trigger / quality 严格分离)在新框架下 = "**trigger 类 atom 进入 trigger gate;event 类 atom 进入 quality flag,绝不 gate**"。这是 Decision #21 的**物理实现规则**,不是新约束 — 但写出来后清晰了一截。
+
+### Atom yaml 是否需要补 `consumer_role` 字段?
+
+考虑过让每个 atom yaml 加一个字段 `consumer_role: trigger | quality | target | bias_filter`,让契约显式化。**结论:暂不加**,理由:
+- yaml 已经有 `category`(gap / event / external_liq /...),从 category 一步派生 role 即可,无需双倍维护
+- 真正的契约执行点在下游 Engine 代码里(每个 entry/Engine 显式查 `snapshot.fvgs / .events / .pools` 不同字段),yaml 加字段只是文档化重复
+
+**如果**未来 Engine 多到管不过来(>8 个 Engine 都要写"我消费 trigger 类"映射),再考虑提取成 yaml 字段或 helper。
+
+**Lock 状态**:**locked**(2026-04-30,Sprint 3.3 实测后,Patrick "先留痕")
+**关联**:
+- Decision #21(trigger/quality 分离 — 现在有了类目维度的物理化)
+- Decision #27 / Taxonomy v2.1(类目分层 — 现在有了"消费契约"语义,不只是组织)
+- Decision #26(Pine pivot — 不影响,atom yaml 仍是来源)
+- `feedback_atom_minimalism`(下游消费决定上游 atom 必要性 — 本条目是其反推:"未实现的 atom = 未启动 entry model 的副作用")
+
+**永久教训**:
+- **Concept 类目是契约,不是分类**:gap/delivery/key_level → trigger;event → quality;external_liq → target;bias → direction filter + target 兜底
+- **新 Engine / Entry Model 启动时,先按类目挑 atom**:翻 yaml 类目,不要平等对待 49 个 atom;每个类目对应一个角色,自然过滤
+- **Atom 利用率审计 = entry_model 启动度 × concept 类目覆盖率**:Sprint 3.3 启动 2 个 entry model,Unicorn 用 7 类 / OTE 用 6 类;启动率提升后 atom 库存利用率会自然上升,不需要"先备库存"
+- **Confluence Engine 设计骨架 = concept 类目**:5 类目 → 5 维度;不要凭空想权重维度
+- **Decision #21 的物理化**:trigger/quality 不是抽象划线,是"trigger 类 atom 进入 if 判定 + event 类 atom 进入 quality_flags 字段"的 mechanical 规则
