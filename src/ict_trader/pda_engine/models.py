@@ -1522,3 +1522,155 @@ class EqualLevels(BaseModel):
             data["swept_ts"] = swept_ts if swept_ts is not None else ts
             data["swept_by_bar_close"] = swept_by_bar_close
         return EqualLevels(**data)
+
+
+# ---------------------------------------------------------------------------
+# Liquidity Sweep Event (Sprint 3.1 — derived from LiquidityPool.SWEPT)
+# Per knowledge/concepts/event/liquidity_sweep.yaml + atom_minimalism rule:
+#     1 LiquidityPool.SWEPT transition → 1 LiquiditySweep event entity
+#     2-state lifecycle ACTIVE → CLASSIFIED (after reversal window resolved)
+#     Stop Hunt vs Continuation distinction via had_reversal quality flag
+#     (yaml variants STOP_HUNT / STOP_RAID / GENERIC stay quality flags, not separate atoms)
+# ---------------------------------------------------------------------------
+
+
+class LiquiditySweepState(StrEnum):
+    """Sweep lifecycle (atom_minimalism: 2 states only).
+
+    ACTIVE      — sweep just emitted (parent pool transitioned to SWEPT);
+                  reversal window not yet evaluated.
+    CLASSIFIED  — reversal window expired or reversal detected (terminal);
+                  quality flags ``had_reversal`` and ``magnitude`` populated.
+
+    yaml's GENERIC / STOP_HUNT / STOP_RAID variants → ``had_reversal: bool``
+    quality flag instead of separate states (atom_minimalism § 2).
+    """
+
+    ACTIVE = "active"
+    CLASSIFIED = "classified"
+
+
+_LIQUIDITY_SWEEP_TRANSITIONS: dict[LiquiditySweepState, frozenset[LiquiditySweepState]] = {
+    LiquiditySweepState.ACTIVE: frozenset({LiquiditySweepState.CLASSIFIED}),
+    LiquiditySweepState.CLASSIFIED: frozenset(),
+}
+
+
+class IllegalLiquiditySweepTransitionError(ValueError):
+    """Tried to advance LiquiditySweep past terminal CLASSIFIED or skip."""
+
+
+class LiquiditySweep(BaseModel):
+    """Liquidity sweep event — derived from LiquidityPool.SWEPT transition.
+
+    Per liquidity_sweep.yaml definition:
+        Event: price wick / body crossed a liquidity pool level (BSL/SSL).
+        Smart Money interpretation: stops triggered → liquidity injected.
+
+    Atom minimalism (Patrick lock):
+        - 1 source LiquidityPool.SWEPT → 1 LiquiditySweep entity
+        - 2-state machine ACTIVE → CLASSIFIED only
+        - GENERIC / STOP_HUNT / STOP_RAID variants → ``had_reversal`` quality flag
+          (yaml variants are semantic shading, not distinct geometry)
+
+    Direction convention (mirrors parent pool):
+        BSL swept → BULLISH event (price moved up through stops)
+        SSL swept → BEARISH event (price moved down through stops)
+
+    Quality flags:
+        had_reversal: bool | None
+            True if price reversed direction within ``reversal_window_bars``
+            after sweep. Phase 5+ uses this to identify Stop Hunt setups
+            (sweep + reversal = high-probability Turtle Soup / OSOK entry).
+        reversal_close_through_level: bool | None
+            True if reversal close also crossed back through pool.price
+            (stronger reversal signal than wick-only).
+        magnitude_atr: Decimal | None
+            How far past the level (max excursion / ATR). None until ATR
+            available (Phase 4 ATR computation backfill).
+        htf_aligned / in_killzone: Phase 5/7 backfill.
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    parent_pool_id: UUID
+    symbol: str
+    timeframe: Timeframe
+    direction: FVGDirection  # BULLISH for BSL sweep, BEARISH for SSL sweep
+
+    # Geometry inherited from parent pool.
+    pool_price: Decimal  # the level that was swept
+    swept_ts: datetime  # ts of the bar that swept (= parent pool.swept_ts)
+    swept_bar_high: Decimal  # max excursion if BSL (= bar.high of swept bar)
+    swept_bar_low: Decimal  # min excursion if SSL (= bar.low of swept bar)
+    swept_by_bar_close: bool  # carried from parent pool
+
+    state: LiquiditySweepState = LiquiditySweepState.ACTIVE
+    state_history: list[tuple[LiquiditySweepState, datetime]] = Field(default_factory=list)
+
+    # Reversal evidence (None until CLASSIFIED).
+    classified_ts: datetime | None = None
+    had_reversal: bool | None = None
+    reversal_close_through_level: bool | None = None
+    reversal_bar_ts: datetime | None = None  # bar that confirmed reversal (if any)
+
+    # Phase backfill flags.
+    magnitude_atr: Decimal | None = None  # Phase 4 ATR backfill
+    htf_aligned: bool | None = None  # Phase 7
+    in_killzone: bool | None = None  # Phase 5
+
+    @model_validator(mode="after")
+    def _validate_classified_consistency(self) -> LiquiditySweep:
+        if self.state == LiquiditySweepState.CLASSIFIED:
+            if self.classified_ts is None:
+                raise ValueError("state=CLASSIFIED requires classified_ts to be set")
+            if self.had_reversal is None:
+                raise ValueError("state=CLASSIFIED requires had_reversal (True/False, not None)")
+        else:
+            if self.classified_ts is not None:
+                raise ValueError("state=ACTIVE forbids classified_ts")
+            if self.had_reversal is not None:
+                raise ValueError("state=ACTIVE forbids had_reversal")
+        return self
+
+    @property
+    def magnitude(self) -> Decimal:
+        """Absolute price excursion past the level."""
+        if self.direction == FVGDirection.BULLISH:
+            return self.swept_bar_high - self.pool_price
+        return self.pool_price - self.swept_bar_low
+
+    @staticmethod
+    def check_transition(old: LiquiditySweepState, new: LiquiditySweepState) -> None:
+        if old == new:
+            return
+        allowed = _LIQUIDITY_SWEEP_TRANSITIONS[old]
+        if new not in allowed:
+            raise IllegalLiquiditySweepTransitionError(
+                f"illegal LiquiditySweep transition {old.value} -> {new.value}; "
+                f"allowed from {old.value}: {sorted(s.value for s in allowed)}"
+            )
+
+    def transition(
+        self,
+        new: LiquiditySweepState,
+        ts: datetime,
+        *,
+        classified_ts: datetime | None = None,
+        had_reversal: bool | None = None,
+        reversal_close_through_level: bool | None = None,
+        reversal_bar_ts: datetime | None = None,
+    ) -> LiquiditySweep:
+        self.check_transition(self.state, new)
+        if new == self.state:
+            return self
+        data = self.model_dump()
+        data["state"] = new
+        data["state_history"] = [*self.state_history, (new, ts)]
+        if new == LiquiditySweepState.CLASSIFIED:
+            data["classified_ts"] = classified_ts if classified_ts is not None else ts
+            data["had_reversal"] = had_reversal
+            data["reversal_close_through_level"] = reversal_close_through_level
+            data["reversal_bar_ts"] = reversal_bar_ts
+        return LiquiditySweep(**data)
