@@ -2,19 +2,29 @@
 
 > **For the next agent picking up this project**: read this file first, then follow `CLAUDE.md` MANDATORY FIRST READ.
 
-## Current state (2026-04-30 — Sprint 3.3.A+B 完成,系统首次端到端可 emit Setup)
+## Current state (2026-04-30 — Sprint 3.4 进行中 WIP,A+B 完成,C+D 待启)
 
-> **下一步**:启 **Sprint 3.4** — Patrick 选项之一:
->   - **A(我倾向)Confluence Engine v0** — 给 ScoredPDA/Setup 打分 + 排序(纯代码,ADR-008),为下游 Order Engine 提供 Top-N 候选;~2 天
->   - **B Setup state machine v1** — TRIGGERED / EXPIRED / INVALIDATED + step 7 LTF CISD trigger 监控(把 v0 ARMED-only 推进到能真触发);~2-3 天
->   - **C 第三个 entry model**(Silver Bullet 待 time engine 或 Turtle Soup)— 进一步 atom 镜检
->   - **D Layer 1 atom 扫荡**(RTH Opening Gap / Volume Imbalance / Suspension Block / Killzone time atom)— 各 0.5 天
-> 新会话冷启动:先读 SOUL + memory + 本文件 + project_strategic_pivot_pine_to_python.md,然后回应 Patrick 的 Sprint 3.4 方向选择。
+> **下一步**(新会话冷启动后立刻做):
+> 1. 启 **Sprint 3.4.C E2E pytest** — `tests/integration/test_e2e_setup_pipeline.py`
+>    用 `tests/unit/entry/_fixtures.py` 合成 active atoms + Candle stream(200 bar MNQ 5m),
+>    跑全链路:`entry_engine.detect → ARMED setups → SetupStateEngine 推进 → SetupSimulator → SimulationReport`。
+>    3 场:bullish / bearish / neutral bias。assert 不 crash + P&L 数字合理 + 至少一条 trade closed。
+>    用法参考已写好的 `tests/unit/setup_engine/test_simulator.py`(simulator.run 接口已稳定)。
+> 2. 启 **Sprint 3.4.D 收口** — `conflicts.md #040` 留痕本 sprint 已浮现的"上下游问题 #1"
+>    (ARMED INVALIDATED 误触发,详见 commit `<本 WIP commit>` 描述)+ E2E 暴露的新问题;
+>    HANDOFF + memory 更新到 Sprint 3.4 完整收口。
 
-> **HEAD commit**: `66100da` T3.3.B OTE entry detector v0
-> **测试**: 353 unit passed(296 prior + 57 entry = 16 setup models + 23 Unicorn + 22 OTE)
-> **mypy --strict**: 93 文件 clean (full repo)
+> **HEAD commit**: 本 WIP commit(`git log --oneline -1` 看)
+> **Sprint 3.4 进度**:A ✅(SetupStateEngine,20 测试)+ B ✅(SetupSimulator,13 测试)+ C ❌ + D ❌
+> **测试**: 386 unit passed(353 prior + 33 setup_engine)
+> **mypy --strict**: 100 文件 clean (full repo)
 > **ruff**: All checks passed
+
+> **Sprint 3.4 已浮现的"上下游问题"**(`conflicts.md #040` 待写):
+> 1. **ARMED INVALIDATED 判据误触发** — 原 v0 把 "bar.close past SL pre-fill" 当 INVALIDATED,
+>    但 setup 是 passive limit-order,price 远离 entry 时不应 invalidate。修法:删除该分支,
+>    ARMED 只通过 tap-fill / EXPIRED 退出。Bias-flip INVALIDATED 留 v1。
+>    Patrick "早打通早发现"印证 — 上下游联调 vs 孤立单测 暴露的真问题。
 
 > **两个连续战略调整**:
 > - **Decision #26**(2026-04-28):Pine→Python 全栈替代 from-scratch detector
@@ -207,9 +217,12 @@ Patrick 临关 session 前问:**"叙事部分做了么?SOP 部分做了么?conce
 11. ✅ **Patrick audit 三问已回应**(2026-04-30):叙事 0/7 全 LLM 驱动留 Phase 7 v1 / SOP 1/31 因 Engine 大半未启 / atom 13/49 = atom_minimalism 体现(派生 + 未消费层)
 12. ✅ **Sprint 3.3.A 完成**(commit `9c4cb9a`):entry_engine 脚手架(Setup/SetupModel/SetupQualityFlags/SetupState + AtomSnapshot + EntryDetectorProtocol)+ Unicorn detector v0(Breaker ∩ FVG overlap,emit ARMED,confluence sweep/MSS/displacement 走 quality flag);39 测试(16 setup + 23 Unicorn)
 13. ✅ **Sprint 3.3.B 完成**(commit `66100da`):OTE detector v0(OTEZone + FVG/OB confluence,entry=0.705 sweet_spot,SL=leg_start_price±5 ticks,emit ARMED);22 测试。复用 Unicorn helpers
-14. **下一步 Sprint 3.4**(待 Patrick 选 A/B/C/D — 见 §Current state 顶);默认 A:Confluence Engine v0(打分 + 排序,为 Order Engine 提供 Top-N)
-15. Sprint 4:Phase 6 v1(Setup state machine + LTF CISD trigger)+ 第三个 entry model — ~2 周
-16. Sprint 5+:Phase 10 Risk Manager + Phase 11+ 上线 + Paper Trading — ~5 周
+14. ✅ **Sprint 3.4.A 完成**(本 WIP commit):setup_engine SetupStateEngine 跨 bar 推进 ARMED→TRIGGERED→FILLED→CLOSED/EXPIRED;tap-fill / SL / TP1 partial / TP2 / EOD ADR-009;20 测试。**上下游问题 #1 浮现:ARMED INVALIDATED 误触发已修复。**
+15. ✅ **Sprint 3.4.B 完成**(本 WIP commit):SetupSimulator + SimulationReport;P&L points/ticks/dollars(InstrumentSpec MNQ default);partial-weighted;13 测试
+16. **★ 下一步 Sprint 3.4.C**(in-flight):E2E pytest atom fixtures → entry → setup → simulator → P&L,3 场 bullish/bearish/neutral
+17. **后续 Sprint 3.4.D**:收口 + conflicts.md #040(上下游问题 #1 + E2E 暴露的新问题)+ HANDOFF + memory 完整更新
+18. Sprint 4:Phase 6 v1(Setup state machine v1 + LTF CISD trigger)+ 第三个 entry model + Confluence Engine v0 — ~2 周
+19. Sprint 5+:Phase 10 Risk Manager + Phase 11+ 上线 + Paper Trading — ~5 周
 11. ✅ **test_sanity yaml 计数 drift 修复**(本 commit):exact match → ≥ floor (49 concepts / 31 SOPs at present);Decision #27 corpus growth 友好
 12. M3 数据漂移(可选追溯) — TV 图表合约月份 vs MCP 拉取的 `MNQ1!` 是否同一月,1.25 tick 差从哪来
 13. Patrick review #5 ★ Daily Bias 80%+ 硬闸 — Phase 7 路径直接 cover;Sprint 1.B 启动后,3 项 OPEN_QUESTIONS 走 LLM prompt 验证
