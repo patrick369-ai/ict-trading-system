@@ -78,12 +78,23 @@
 - **L3 Host down**: `C:\Users\Patrick\Desktop\ICT_Backup\` nightly tarball (run by `~/InnerCircleTrader/HANDOFF/nightly_backup.sh`)
 - **L4 Project corruption**: `~/InnerCircleTrader/HANDOFF/snapshot.sh` 产出 `.tar.gz` 到 `/mnt/c/Users/Patrick/Desktop/ICT_Backup/`
 
-## Active cron jobs (session-local; re-create on new session)
+## Active cron jobs (system-level, persists across sessions, Asia/Shanghai)
 
-- Observer hourly check: `CronCreate cron="7 * * * *" prompt="hourly observer routine"`
-  - Reads `/mnt/c/Users/Patrick/Desktop/ICT_Observe/Observe.log` latest batch
-  - Appends `【实施者批注】` to any uncommented observations
-  - Sends Feishu brief via `scripts/notify_feishu.py --to ou_feaaa9b3...`
+| cron | command | purpose |
+|------|---------|---------|
+| `0 0,4,8,12,16,20 * * *` | `~/InnerCircleTrader/HANDOFF/shift_handoff.sh` | 4h 交接班(session/context/memory artifacts → E:/ICT_Backup/InnerCircleTrader/<YYYYMMDD>/);Feishu 推送通知 |
+| `17 3 * * *` | `~/InnerCircleTrader/HANDOFF/nightly_backup.sh` | Nightly L3 灾备(全 repo + Feishu 凭证 tarball) |
+
+**Logs**: `/tmp/shift_handoff.log` + `/tmp/nightly_backup.log`
+**Manual force-run**: 直接调脚本(脚本支持 idempotent re-run)
+**Documentation**: `/mnt/e/ICT Trading Workshop/ICT_Backup/InnerCircleTrader/BACKUP_RECOVERY.md`
+
+### Cross-session handoff rules (永久铁律)
+1. Commit before pause / 4h boundary(WIP commit OK,subject 前缀 `WIP:`)
+2. Mirror TaskCreate in-flight state → HANDOFF.md "Open loop items"
+3. Pause 时 HANDOFF.md "Current state" 顶必含"下一步:<具体动作>"
+
+详见 memory `feedback_handoff_discipline.md`。
 
 ## Open loop items
 

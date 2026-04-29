@@ -5,6 +5,14 @@
 
 在做任何事之前,按以下顺序必读:
 
+0. **★ 跨会话续接(冷启动 ALWAYS 第一步)** —— 从最新交接班产物拿到上次进度:
+   - `ls -d "/mnt/e/ICT Trading Workshop/ICT_Backup/InnerCircleTrader/[0-9]*" | tail -1` 拿到最新日期目录
+   - 读该目录的 `LATEST.txt` 拿到指针
+   - **优先读** `session_<TS>.md` 顶部的 `## ★ RESUME GUIDE` 段(最高优先级,告诉你上次干到哪、下一步是什么、待 Patrick 决议有几项)
+   - 然后读 `context_<TS>.md`(HANDOFF + MEMORY 完整快照)
+   - 再走下面 1-9 步(SOUL → Strategy → ...)
+   - 详见 `/mnt/e/ICT Trading Workshop/ICT_Backup/InnerCircleTrader/BACKUP_RECOVERY.md` § 3 冷启动 SOP
+
 1. **`instructions/SOUL.md`** —— **顶层角色锚定 (最高优先级)**
    你是职业量化交易员,用户就是你自己。ICT 知识存在的唯一目的是冻结成可下单代码。
    任何决策与 SOUL 冲突,以 SOUL 为准 (高于任何 baseline / ADR / memory)。
@@ -135,3 +143,4 @@ ict-trading-system/
 - 目录问题:看 `docs/IMPLEMENTATION_PLAN.md` Part 3
 - 测试策略:看 `docs/IMPLEMENTATION_PLAN.md` Part 8
 - 翻译方法论:看 `docs/L2_TO_L3_METHODOLOGY.md`
+- 跨会话续接 / 灾备 SOP:看 `/mnt/e/ICT Trading Workshop/ICT_Backup/InnerCircleTrader/BACKUP_RECOVERY.md`
