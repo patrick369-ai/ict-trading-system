@@ -1674,3 +1674,135 @@ class LiquiditySweep(BaseModel):
             data["reversal_close_through_level"] = reversal_close_through_level
             data["reversal_bar_ts"] = reversal_bar_ts
         return LiquiditySweep(**data)
+
+
+# ---------------------------------------------------------------------------
+# CISD (Change in State of Delivery) — Sprint 3.2
+# Per knowledge/concepts/event/cisd.yaml + atom_minimalism rule:
+#     CISD is a delivery-shift event derived from IFVG entities (parent FVG
+#     was body-closed-through, marking the moment delivery direction switched).
+#     1 IFVG → 1 CISD event;atom_minimalism §1 (no aggregation).
+#     yaml's stop_raid/htf_level_tap/reversal_displacement preconditions stay
+#     as quality flags (Phase 5+ Confluence backfill — atom layer doesn't gate).
+# ---------------------------------------------------------------------------
+
+
+class CISDState(StrEnum):
+    """CISD lifecycle (atom_minimalism: 2 states only).
+
+    ACTIVE      — CISD just emitted (parent IFVG just formed)
+    CONFIRMED   — quality validation completed (Phase 5+); had_stop_raid_before
+                  + at_htf_pda + had_reversal_displacement quality flags
+                  populated (True/False, not None) by upstream events
+
+    yaml's full lifecycle (multi-step confirmation sequence) is enforced at
+    Phase 5+ Confluence Engine via the quality flag chain, NOT at atom layer.
+    """
+
+    ACTIVE = "active"
+    CONFIRMED = "confirmed"
+
+
+_CISD_TRANSITIONS: dict[CISDState, frozenset[CISDState]] = {
+    CISDState.ACTIVE: frozenset({CISDState.CONFIRMED}),
+    CISDState.CONFIRMED: frozenset(),
+}
+
+
+class IllegalCISDTransitionError(ValueError):
+    """Tried to advance CISD past terminal CONFIRMED or skip."""
+
+
+class CISD(BaseModel):
+    """Change in State of Delivery — derived from IFVG entity.
+
+    Per cisd.yaml definition:
+        Dynamic event marking the moment the delivery algorithm switched
+        direction (twin of OB's static structure perspective). Geometric
+        core: body close-through the OPEN of the last reverse-delivery
+        candle. In our v0 derivation, IFVG capture this exactly — the
+        IFVG's parent FVG was body-closed-through = delivery shift.
+
+    Atom minimalism (Patrick lock):
+        - 1 IFVG → 1 CISD event entity (1:1 derivation, no aggregation)
+        - 2-state machine ACTIVE → CONFIRMED only
+        - yaml's confirmation_sequence (stop_raid → htf_level_tap →
+          reversal_displacement) → quality flags backfilled in Phase 5+
+        - yaml's BULLISH_CISD / BEARISH_CISD variants → ``direction`` field
+
+    Quality flags (Decision #21 — never reject formation):
+        had_stop_raid_before: bool | None
+            True if a LiquiditySweep with had_reversal=True preceded this CISD.
+            Phase 5+ Confluence sets this from the event timeline.
+        at_htf_pda: bool | None
+            True if the trigger bar overlapped a HTF FVG/OB/Breaker.
+            Phase 5+ Confluence backfill.
+        had_reversal_displacement: bool | None
+            True if a Displacement event followed within window.
+            Phase 4 Displacement detector backfill.
+        htf_aligned / in_killzone: Phase 5/7 backfill.
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    parent_ifvg_id: UUID
+    symbol: str
+    timeframe: Timeframe
+    direction: FVGDirection  # mirrors parent IFVG direction
+
+    # Geometric anchor — the bar that body-closed-through (= IFVG.formed_ts).
+    trigger_bar_ts: datetime
+    sensitive_price: Decimal  # open of the candle that got closed-through
+    # (yaml: "该蜡烛的 opening price 成为敏感价位"; in our IFVG derivation,
+    # this is parent FVG's mid-candle open or top/bottom edge)
+
+    state: CISDState = CISDState.ACTIVE
+    state_history: list[tuple[CISDState, datetime]] = Field(default_factory=list)
+
+    confirmed_ts: datetime | None = None  # set when state advances to CONFIRMED
+
+    # Quality flags (Phase 5+ backfill).
+    had_stop_raid_before: bool | None = None
+    at_htf_pda: bool | None = None
+    had_reversal_displacement: bool | None = None
+    htf_aligned: bool | None = None
+    in_killzone: bool | None = None
+
+    @model_validator(mode="after")
+    def _validate_confirmed_consistency(self) -> CISD:
+        if self.state == CISDState.CONFIRMED:
+            if self.confirmed_ts is None:
+                raise ValueError("state=CONFIRMED requires confirmed_ts to be set")
+        else:
+            if self.confirmed_ts is not None:
+                raise ValueError("state=ACTIVE forbids confirmed_ts")
+        return self
+
+    @staticmethod
+    def check_transition(old: CISDState, new: CISDState) -> None:
+        if old == new:
+            return
+        allowed = _CISD_TRANSITIONS[old]
+        if new not in allowed:
+            raise IllegalCISDTransitionError(
+                f"illegal CISD transition {old.value} -> {new.value}; "
+                f"allowed from {old.value}: {sorted(s.value for s in allowed)}"
+            )
+
+    def transition(
+        self,
+        new: CISDState,
+        ts: datetime,
+        *,
+        confirmed_ts: datetime | None = None,
+    ) -> CISD:
+        self.check_transition(self.state, new)
+        if new == self.state:
+            return self
+        data = self.model_dump()
+        data["state"] = new
+        data["state_history"] = [*self.state_history, (new, ts)]
+        if new == CISDState.CONFIRMED:
+            data["confirmed_ts"] = confirmed_ts if confirmed_ts is not None else ts
+        return CISD(**data)

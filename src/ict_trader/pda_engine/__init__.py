@@ -16,6 +16,7 @@ Displacement detector pulled forward from Phase 4 (Decision #23).
 from .base import PDADetector, PDAError, PDAInputError
 from .bpr import BPRConfig, BPRDetector
 from .breaker import BreakerConfig, BreakerDetector
+from .cisd import CISDConfig, CISDDetector
 from .displacement import (
     Displacement,
     DisplacementCandidate,
@@ -31,11 +32,13 @@ from .liquidity_pool import LiquidityPoolConfig, LiquidityPoolDetector
 from .liquidity_sweep import LiquiditySweepConfig, LiquiditySweepDetector
 from .models import (
     BPR,
+    CISD,
     FVG,
     IFVG,
     BPRState,
     BreakerBlock,
     BreakerState,
+    CISDState,
     EqualLevels,
     EqualLevelsState,
     EqualLevelsType,
@@ -45,6 +48,7 @@ from .models import (
     IFVGState,
     IllegalBPRTransitionError,
     IllegalBreakerTransitionError,
+    IllegalCISDTransitionError,
     IllegalEqualLevelsTransitionError,
     IllegalFVGTransitionError,
     IllegalIFVGTransitionError,
@@ -83,6 +87,7 @@ from .structure_event import (
 
 __all__ = [
     "BPR",
+    "CISD",
     "FVG",
     "IFVG",
     "BPRConfig",
@@ -92,6 +97,9 @@ __all__ = [
     "BreakerConfig",
     "BreakerDetector",
     "BreakerState",
+    "CISDConfig",
+    "CISDDetector",
+    "CISDState",
     "Displacement",
     "DisplacementCandidate",
     "DisplacementConfig",
@@ -112,6 +120,7 @@ __all__ = [
     "IFVGState",
     "IllegalBPRTransitionError",
     "IllegalBreakerTransitionError",
+    "IllegalCISDTransitionError",
     "IllegalDisplacementTransitionError",
     "IllegalEqualLevelsTransitionError",
     "IllegalFVGTransitionError",
