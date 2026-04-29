@@ -2,14 +2,19 @@
 
 > **For the next agent picking up this project**: read this file first, then follow `CLAUDE.md` MANDATORY FIRST READ.
 
-## Current state (2026-04-29 23:xx — Sprint 3.1 + 3.2 完成,Patrick audit 待回应,即将关 session)
+## Current state (2026-04-30 — Sprint 3.3.A+B 完成,系统首次端到端可 emit Setup)
 
-> **下一步**(新会话冷启动后立刻做): 回答 Patrick audit 三问("叙事/SOP/全 concepts entities 实现度"),已写在本文件 §"Patrick audit (2026-04-29)" 段(line 99 附近)。如他确认 audit 无误,继续 **Sprint 3.3 Phase 5 Confluence Engine v0**(atom 库存第一下游消费者,系统首次端到端可跑)。
+> **下一步**:启 **Sprint 3.4** — Patrick 选项之一:
+>   - **A(我倾向)Confluence Engine v0** — 给 ScoredPDA/Setup 打分 + 排序(纯代码,ADR-008),为下游 Order Engine 提供 Top-N 候选;~2 天
+>   - **B Setup state machine v1** — TRIGGERED / EXPIRED / INVALIDATED + step 7 LTF CISD trigger 监控(把 v0 ARMED-only 推进到能真触发);~2-3 天
+>   - **C 第三个 entry model**(Silver Bullet 待 time engine 或 Turtle Soup)— 进一步 atom 镜检
+>   - **D Layer 1 atom 扫荡**(RTH Opening Gap / Volume Imbalance / Suspension Block / Killzone time atom)— 各 0.5 天
+> 新会话冷启动:先读 SOUL + memory + 本文件 + project_strategic_pivot_pine_to_python.md,然后回应 Patrick 的 Sprint 3.4 方向选择。
 
-> **HEAD commit**: `503c3fb` T3.2 CISD event detector
-> **测试**: 296 unit passed(2 pre-existing TV broker e2e 环境失败,非 code 改动)
-> **mypy --strict**: 84 文件 clean
-> **ruff**: clean
+> **HEAD commit**: `66100da` T3.3.B OTE entry detector v0
+> **测试**: 353 unit passed(296 prior + 57 entry = 16 setup models + 23 Unicorn + 22 OTE)
+> **mypy --strict**: 93 文件 clean (full repo)
+> **ruff**: All checks passed
 
 > **两个连续战略调整**:
 > - **Decision #26**(2026-04-28):Pine→Python 全栈替代 from-scratch detector
@@ -199,10 +204,12 @@ Patrick 临关 session 前问:**"叙事部分做了么?SOP 部分做了么?conce
 8. ✅ **Sprint 3.1 完成**:LiquiditySweep event detector 派生于 LiquidityPool.SWEPT(commit `9327e1b`,21/21 测试,Stop Hunt 分类 had_reversal: bool quality flag)
 9. ✅ **Sprint 3.2 完成**:CISD event detector 派生于 IFVG(commit `503c3fb`,18/18 测试,sensitive_price = parent IFVG.bottom/.top)
 10. ✅ **Backup mechanism 完成**:4h shift_handoff + nightly_backup → E:/ICT_Backup/InnerCircleTrader/<YYYYMMDD>/(commit `f8e3288`)+ crontab 注册 + CLAUDE.md MFR step 0 + memory `feedback_handoff_discipline` + BACKUP_RECOVERY.md
-11. **★ 新会话续接后立刻**:回应 Patrick audit 三问(在本文件 §"Patrick audit (2026-04-29)" 段),根据他的方向选择(默认 A:Sprint 3.3 Phase 5 Confluence Engine v0)
-12. Sprint 3.3 Phase 5 Confluence Engine v0(默认下一步)— atom 库存 13 个 entity 第一个下游消费者,系统首次端到端可跑 — ~3 天
-13. Sprint 4:Phase 6 Entry Models + Phase 5 v1 + Phase 7 完善 — ~2 周
-10. Sprint 5+:Phase 10 Risk Manager + Phase 11+ 上线 + Paper Trading — ~5 周
+11. ✅ **Patrick audit 三问已回应**(2026-04-30):叙事 0/7 全 LLM 驱动留 Phase 7 v1 / SOP 1/31 因 Engine 大半未启 / atom 13/49 = atom_minimalism 体现(派生 + 未消费层)
+12. ✅ **Sprint 3.3.A 完成**(commit `9c4cb9a`):entry_engine 脚手架(Setup/SetupModel/SetupQualityFlags/SetupState + AtomSnapshot + EntryDetectorProtocol)+ Unicorn detector v0(Breaker ∩ FVG overlap,emit ARMED,confluence sweep/MSS/displacement 走 quality flag);39 测试(16 setup + 23 Unicorn)
+13. ✅ **Sprint 3.3.B 完成**(commit `66100da`):OTE detector v0(OTEZone + FVG/OB confluence,entry=0.705 sweet_spot,SL=leg_start_price±5 ticks,emit ARMED);22 测试。复用 Unicorn helpers
+14. **下一步 Sprint 3.4**(待 Patrick 选 A/B/C/D — 见 §Current state 顶);默认 A:Confluence Engine v0(打分 + 排序,为 Order Engine 提供 Top-N)
+15. Sprint 4:Phase 6 v1(Setup state machine + LTF CISD trigger)+ 第三个 entry model — ~2 周
+16. Sprint 5+:Phase 10 Risk Manager + Phase 11+ 上线 + Paper Trading — ~5 周
 11. ✅ **test_sanity yaml 计数 drift 修复**(本 commit):exact match → ≥ floor (49 concepts / 31 SOPs at present);Decision #27 corpus growth 友好
 12. M3 数据漂移(可选追溯) — TV 图表合约月份 vs MCP 拉取的 `MNQ1!` 是否同一月,1.25 tick 差从哪来
 13. Patrick review #5 ★ Daily Bias 80%+ 硬闸 — Phase 7 路径直接 cover;Sprint 1.B 启动后,3 项 OPEN_QUESTIONS 走 LLM prompt 验证
