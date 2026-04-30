@@ -2,29 +2,35 @@
 
 > **For the next agent picking up this project**: read this file first, then follow `CLAUDE.md` MANDATORY FIRST READ.
 
-## Current state (2026-04-30 — Sprint 3.4 进行中 WIP,A+B 完成,C+D 待启)
+## Current state (2026-04-30 — **Sprint 3.4 全收口**)
 
-> **下一步**(新会话冷启动后立刻做):
-> 1. 启 **Sprint 3.4.C E2E pytest** — `tests/integration/test_e2e_setup_pipeline.py`
->    用 `tests/unit/entry/_fixtures.py` 合成 active atoms + Candle stream(200 bar MNQ 5m),
->    跑全链路:`entry_engine.detect → ARMED setups → SetupStateEngine 推进 → SetupSimulator → SimulationReport`。
->    3 场:bullish / bearish / neutral bias。assert 不 crash + P&L 数字合理 + 至少一条 trade closed。
->    用法参考已写好的 `tests/unit/setup_engine/test_simulator.py`(simulator.run 接口已稳定)。
-> 2. 启 **Sprint 3.4.D 收口** — `conflicts.md #040` 留痕本 sprint 已浮现的"上下游问题 #1"
->    (ARMED INVALIDATED 误触发,详见 commit `<本 WIP commit>` 描述)+ E2E 暴露的新问题;
->    HANDOFF + memory 更新到 Sprint 3.4 完整收口。
+> **下一步**(待 Patrick 决议):
+> Sprint 3.4 setup 端到端管线收口完成 — Setup ARMED → state machine 推进 → P&L
+> simulation 全栈 green。Sprint 4 候选三选一:
+> 1. **Phase 5 Confluence Engine v0** — concept 类目 5 维评分骨架(conflicts #039 锁过设计约束),
+>    把 atom 库存→bias→entry candidate 串成"打分 + 选最强"的 deciding layer(预计 2-3 天)
+> 2. **Sprint 4.A:Setup state machine v1** — 接 LTF CISD trigger(SOP step 7)替代 v0 instant-fill;
+>    bias-flip INVALIDATED 真接 daily_bias_engine signal;risk gate(max_concurrent / per_trade_risk)
+>    enforcement;~3 天
+> 3. **第三个 entry model** — Silver Bullet 或 ICT 2022 Model(扩 entry 库存,验证 atom 类目消费契约 #039
+>    在第三模型上的稳定性);~2 天
+>
+> 我默认推 **(1) Confluence Engine v0** — atom 13 个 + entry 2 个 + bias engine 1 个齐了,
+> 缺 deciding layer 才能走完"输入 → 决策 → 输出"完整 loop;Setup state machine v1 / 第三 entry
+> model 都是已有路径的延伸,Confluence 是新角色。
 
-> **HEAD commit**: 本 WIP commit(`git log --oneline -1` 看)
-> **Sprint 3.4 进度**:A ✅(SetupStateEngine,20 测试)+ B ✅(SetupSimulator,13 测试)+ C ❌ + D ❌
-> **测试**: 386 unit passed(353 prior + 33 setup_engine)
-> **mypy --strict**: 100 文件 clean (full repo)
+> **HEAD commit**: Sprint 3.4 全收口 commit(`git log --oneline -1` 看)
+> **Sprint 3.4 进度**:A ✅ + B ✅ + C ✅(E2E pipeline,3 测试) + D ✅(conflicts #040 + HANDOFF + memory)
+> **测试**: 392 passed(386 unit + 3 E2E + 3 non-TV integration);TV-broker 3 environmental skip
+> **mypy --strict**: clean (full repo)
 > **ruff**: All checks passed
 
-> **Sprint 3.4 已浮现的"上下游问题"**(`conflicts.md #040` 待写):
-> 1. **ARMED INVALIDATED 判据误触发** — 原 v0 把 "bar.close past SL pre-fill" 当 INVALIDATED,
->    但 setup 是 passive limit-order,price 远离 entry 时不应 invalidate。修法:删除该分支,
->    ARMED 只通过 tap-fill / EXPIRED 退出。Bias-flip INVALIDATED 留 v1。
->    Patrick "早打通早发现"印证 — 上下游联调 vs 孤立单测 暴露的真问题。
+> **Sprint 3.4 浮现的"上下游问题"**(已留痕 `conflicts.md #040`):
+> 1. **ARMED INVALIDATED 判据误触发** — passive limit-order 语义锁定:ARMED 只通过 tap-fill
+>    / EXPIRED 退出;close-past-SL 不是 invalidation 信号(post-fill 才适用)。Bias-flip
+>    INVALIDATED 路径留 enum 不接代码,v1 接 bias engine 时 wire。Patrick "早打通早发现"纪律印证。
+> 2. **Multi-setup 同 bar fill 资金竞争**(隐含约束)— v0 dict 插入序决定 emit 顺序;v1 Risk
+>    Manager(Phase 10)显式化 policy。本 sprint 不修。
 
 > **两个连续战略调整**:
 > - **Decision #26**(2026-04-28):Pine→Python 全栈替代 from-scratch detector
@@ -219,8 +225,12 @@ Patrick 临关 session 前问:**"叙事部分做了么?SOP 部分做了么?conce
 13. ✅ **Sprint 3.3.B 完成**(commit `66100da`):OTE detector v0(OTEZone + FVG/OB confluence,entry=0.705 sweet_spot,SL=leg_start_price±5 ticks,emit ARMED);22 测试。复用 Unicorn helpers
 14. ✅ **Sprint 3.4.A 完成**(本 WIP commit):setup_engine SetupStateEngine 跨 bar 推进 ARMED→TRIGGERED→FILLED→CLOSED/EXPIRED;tap-fill / SL / TP1 partial / TP2 / EOD ADR-009;20 测试。**上下游问题 #1 浮现:ARMED INVALIDATED 误触发已修复。**
 15. ✅ **Sprint 3.4.B 完成**(本 WIP commit):SetupSimulator + SimulationReport;P&L points/ticks/dollars(InstrumentSpec MNQ default);partial-weighted;13 测试
-16. **★ 下一步 Sprint 3.4.C**(in-flight):E2E pytest atom fixtures → entry → setup → simulator → P&L,3 场 bullish/bearish/neutral
-17. **后续 Sprint 3.4.D**:收口 + conflicts.md #040(上下游问题 #1 + E2E 暴露的新问题)+ HANDOFF + memory 完整更新
+16. ✅ **Sprint 3.4.C 完成**(本 commit):E2E pytest pipeline `tests/integration/test_e2e_setup_pipeline.py`
+    — 3 场 bullish/bearish/neutral 全 pass;200 bar MNQ 5m;同 fixture 与 unit 测试共用;Unicorn TP2 close +
+    OTE 远离价格 EXPIRED + neutral bias 0 trade
+17. ✅ **Sprint 3.4.D 完成**(本 commit):conflicts.md #040 留痕 ARMED INVALIDATED 误触发(passive limit-
+    order 语义锁) + multi-setup 同 bar 资金竞争(v1 Risk Manager 显式化) + Sprint 3.4 永久教训四条
+    (pre-fill / post-fill 显式分相;孤立单测 ≠ pipeline;passive 语义不只对 ARMED;arch surface 比 code 长寿)
 18. Sprint 4:Phase 6 v1(Setup state machine v1 + LTF CISD trigger)+ 第三个 entry model + Confluence Engine v0 — ~2 周
 19. Sprint 5+:Phase 10 Risk Manager + Phase 11+ 上线 + Paper Trading — ~5 周
 11. ✅ **test_sanity yaml 计数 drift 修复**(本 commit):exact match → ≥ floor (49 concepts / 31 SOPs at present);Decision #27 corpus growth 友好

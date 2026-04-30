@@ -235,7 +235,7 @@ def liquidity_sweep(
         swept_bar_low=pool_price - Decimal("2"),
         swept_by_bar_close=False,
         state=state,
-        **extra,  # type: ignore[arg-type]
+        **extra,  # type: ignore[arg-type, unused-ignore]
     )
 
 

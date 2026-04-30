@@ -1097,3 +1097,65 @@ Decision #21(trigger / quality 严格分离)在新框架下 = "**trigger 类 ato
 - **Atom 利用率审计 = entry_model 启动度 × concept 类目覆盖率**:Sprint 3.3 启动 2 个 entry model,Unicorn 用 7 类 / OTE 用 6 类;启动率提升后 atom 库存利用率会自然上升,不需要"先备库存"
 - **Confluence Engine 设计骨架 = concept 类目**:5 类目 → 5 维度;不要凭空想权重维度
 - **Decision #21 的物理化**:trigger/quality 不是抽象划线,是"trigger 类 atom 进入 if 判定 + event 类 atom 进入 quality_flags 字段"的 mechanical 规则
+
+---
+
+## #040: ARMED setup INVALIDATED 误触发(passive limit-order 语义,2026-04-30 lock,Sprint 3.4 实施暴露)
+
+**位置**:Sprint 3.4.A `setup_engine/engine.py` 初版的 `_step_armed()` 写了一个 `_close_past_sl()` 分支:`bar.close < setup.sl_price`(bullish)/ `bar.close > setup.sl_price`(bearish)→ 转 `INVALIDATED` with reason `INVALIDATED_SL_BREACH`。Sprint 3.4.B Simulator 写完后第一次跑 happy-path 单测就发现:**任何 close 落在 SL 错边的 bar 都会触发 INVALIDATED**,即使 price 还在远离 entry zone(根本没 tap),setup 已经提前死了。
+
+**冲突内容**:把 "close past SL pre-fill" 当 INVALIDATED 触发 vs. ICT 操作语义里 ARMED setup = passive limit-order 的真实合同。
+
+### ICT canonical 操作语义(本条目锁定)
+
+ARMED setup = **被动 limit order**,挂在 entry_price 等待价格回踩。在 fill 之前:
+1. **唯一 closing 路径** = price tap fill(bar.low ≤ entry ≤ bar.high)→ `TRIGGERED → FILLED`,或 `entry_wait_bars` 倒数耗尽 → `EXPIRED`
+2. **SL / TP 仅 post-fill 适用** — 持仓后 protective / target,挂单状态下 SL 无意义
+3. **Bias-flip / structural break 才是真 INVALIDATED** — daily bias 翻转、breaker 失效、HTF narrative 反转 等 *外部信号*,不是价格本身
+
+把"价格目前在 SL 错边"当 INVALIDATED 是把 fill-后状态机硬塞进 fill-前状态机,语义错位。
+
+### 实测复现路径(Sprint 3.4 happy-path)
+
+Sprint 3.4.B `test_setup_invalidated_emits_no_trade` 起初用了空 candle 列表(no bars → no fills),结果 v0+ 我们考虑**任何**close-past-SL 都触发 INVALIDATED 时,以下 happy-path 会被错杀:
+
+```
+ARMED bull setup: entry=18000, sl=17985
+bar 0: o=18020, h=18025, low=18016, c=18018  ← close 18018 < entry but > sl → 不触发
+bar 1: o=18018, h=18020, low=17980, c=17982  ← close 17982 < sl 17985 → 误判 INVALIDATED!
+```
+
+但 bar 1 的 low=17980 也已经 tap 过 entry 18000(low ≤ entry ≤ high)→ 应该先 fill 再考虑 SL,而不是同 bar 直接 invalidate。
+
+实际上更糟糕的场景是 **entry zone 远高于当前价**:bull setup entry=18100,价格在 17900 一带震荡,每根 close 17900 < sl(假设 sl=17995)就 INVALIDATED — 但 setup 实际上没 tap 过、没 fill、连 trigger 机会都没给。
+
+### 修复(Sprint 3.4.A 内)
+
+`_step_armed()` 删除 `_close_past_sl()` 分支(模块层面 `_close_past_sl` 助手保留,**v1 bias-flip path 可能复用**),保留两条退出:
+1. `_bar_taps_entry()` → ARMED → TRIGGERED → FILLED(同 bar 即时 fill,v0)
+2. `bars_since_armed >= entry_wait_bars` → EXPIRED
+
+INVALIDATED 路径在 v0 仍保留 transition reason `INVALIDATED_SL_BREACH` + `BIAS_FLIPPED` 但**没有任何代码路径**走它们 — 留给 v1 bias-engine integration 用。Sprint 3.4.B Simulator 单测 `test_setup_invalidated_emits_no_trade` 已对应改成"v0 没有 INVALIDATED 路径,任何 setup 都不应进 INVALIDATED 状态"占位。
+
+代码留痕:`src/ict_trader/setup_engine/engine.py` `_step_armed()` 注释段(Sprint 3.4 上下游问题 #1 标注)。
+
+### Sprint 3.4.C E2E 暴露的二阶问题
+
+E2E 单测构造 200-bar stream,3 场 bullish/bearish/neutral 全 pass。E2E 没有暴露新的 上下游 bug — 但**确认了一个隐含约束**:`SetupStateEngine` 当前是单 setup 集合的串行推进,**多 setup 共用一个 candle bar 时,事件 emit 顺序由 `dict` 插入顺序决定**(Python 3.7+ dict 保序)。
+
+这在 v0 OK,但**v1 引入 risk gate / max_concurrent / 资金分配后**,如果两个 setup 同 bar 同时 fill,谁先获得资金额度需要 explicit policy。本 sprint 不修,**留 v1 Risk Manager 设计时显式化**。
+
+### Sprint 3.4 浮现的"上下游问题 #1"教训(永久)
+
+**永久教训**(2026-04-30 锁,跨 Engine 适用):
+- **Engine 状态机的 pre-fill / post-fill 必须显式分相**:同一字段(SL / TP)在两个相之间的语义不同,不能合用一段判定。**Pre-fill = 等待 + 超时 + 外部 INVALIDATED;Post-fill = SL / TP / EOD 退出**。把 post-fill 判据当 pre-fill INVALIDATED 是 setup 状态机最容易踩的雷
+- **孤立单测过 ≠ pipeline 过**:Sprint 3.4.A SetupStateEngine 单测全 pass,但 Sprint 3.4.B Simulator wire-up 后 happy-path 第一跑就暴露 INVALIDATED 误触发。**这印证了 Patrick "早打通早发现" 纪律** — 上下游联调必须 sprint 内做,不能全靠下游单测兜底
+- **passive limit-order 语义不是只对 ARMED**:同样原则适用于未来的 partial-fill / scale-in / re-entry — 任何"挂着等价格"的状态都是 passive,不能用主动持仓的 SL/TP 判定
+- **保留语义占位但不接代码**:transition reason `INVALIDATED_SL_BREACH` / `BIAS_FLIPPED` 留 enum 不删 — v1 真接 bias engine 时直接 wire,不用重定义。**arch surface 比 code path 长寿**
+
+**Lock 状态**:**locked**(2026-04-30,Sprint 3.4.A 修复 + 3.4.B Simulator 复跑 + 3.4.C E2E pipeline 验证;Patrick "早打通早发现" 直接锁)
+**关联**:
+- Sprint 3.4.A commit `1f20c7b`(WIP)+ A33d2c6 handoff 记录 + 本次 3.4.C E2E commit
+- ADR-009(EOD force-close 15:55 ET)— 本条目修法保留 EOD path 不动
+- `feedback_handoff_discipline`(commit before pause + 上下游问题 sprint 内闭环)
+- v1 Risk Manager(Phase 10)将处理 multi-setup 同 bar 资金竞争 policy
