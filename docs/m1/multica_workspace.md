@@ -83,19 +83,22 @@ Project purpose:
 当前状态：
 
 - 项目是本地 git repo。
-- 当前没有配置 git remote；这不代表它不是 git repo，而是 Multica 的隔离执行环境暂时缺少可 checkout 的远程来源。
+- 已新建 GitHub private remote：
+  - Web URL: `https://github.com/patrick369-ai/ict-trading-system`
+  - Git URL: `https://github.com/patrick369-ai/ict-trading-system.git`
+- 本地 `main` 已跟踪 `origin/main`。
 - Multica CLI 当前只暴露 `repo checkout <url>`，未看到 CLI 级 `repo add`。
 
 待决策：
 
 - 方式 A：在 Multica UI 中绑定该项目的仓库来源。
-- 方式 B：给项目增加一个远程仓库 URL，让 Multica runtime 可以 checkout。
+- 方式 B：在 issue / Agent 指令中明确使用 Git URL，让 Multica runtime checkout。
 - 方式 C：临时在 issue 中要求 Agent 直接进入本机绝对路径执行，但这会降低隔离性，不建议作为长期方式。
 
 建议优先级：
 
-1. 如果已有私有远程仓库，优先绑定远程仓库。
-2. 如果没有远程仓库，先由架构 Lead 继续在主工作区完成 contract/work order，Agent 暂不执行。
+1. 优先让 Multica 使用 remote repo checkout。
+2. 如果 UI 支持 repo 绑定，则绑定 `https://github.com/patrick369-ai/ict-trading-system.git`。
 3. 不建议让 Agent 长期直接改共享工作区，除非只做探索或只读分析。
 
 ## 8. Operational Rule
