@@ -43,6 +43,7 @@ Project purpose:
 
 | Agent | ID | Scope |
 | --- | --- | --- |
+| `ict-architecture-lead` | `f725f2ba-9c4d-4ba6-bf84-bf156fcc32b5` | 架构治理、领域边界、contract、work order、ADR、CCR、issue 收口记录 |
 | `ict-market-structure` | `b4672bd7-20ca-4251-a7ed-b4b60b1dc994` | detector layer、结构事件、PDA/liquidity/MSS/BOS/displacement、snapshot 输入 |
 | `ict-trading-flow` | `6a4997d6-d199-4e83-8224-03400c09467d` | setup、entry、trade candidate、risk、order、position 最小闭环 |
 | `ict-qa-replay` | `ce66be18-6280-4ff3-bce5-522892381f8e` | fixture、replay 验收、回归测试、失败定位 |
@@ -51,6 +52,7 @@ Project purpose:
 
 | Identifier | Issue ID | Title | Intended Owner |
 | --- | --- | --- | --- |
+| `INN-16` | `52a0ac75-8768-4083-8ef5-d854ff15fd49` | `[M1][LEAD] 架构 Lead 工作台账与决策同步` | Architecture Lead / `ict-architecture-lead` |
 | `INN-15` | `7a21fc17-8472-4130-ad7b-ecb6bbc9663a` | `[M1][CONTRACT] 定义 MarketStructureEvent 与 MarketStateSnapshot` | Architecture Lead + `ict-market-structure` |
 | `INN-11` | `76c02658-af76-47bc-a747-368034121b40` | `[M1][STRUCTURE] 用 market_structure 替代 pda_engine 语义` | `ict-market-structure` |
 | `INN-14` | `a0b3e618-1964-4777-8a00-acd6e4b7db3b` | `[M1][FLOW] 打通 Unicorn 从 SetupDecision 到 OrderIntent 的交易链路` | `ict-trading-flow` |
@@ -69,8 +71,13 @@ Project purpose:
 原因：
 
 - Multica Agent 被分配 issue 后会自动开始执行。
-- 当前 daemon 日志显示执行环境曾出现 `repos_available=0`。
+- 早期 daemon 日志显示执行环境曾出现 `repos_available=0`，后续已通过 GitHub remote 降低该风险。
 - 在 repo 访问方式确认前启动 Agent，容易生成没有代码上下文的执行记录。
+
+例外：
+
+- `ict-architecture-lead` 可以先被用于只读梳理、work order 起草和台账记录。
+- 但它不是当前主会话本身，只是通过 `docs/m1/architecture_lead_memory.md` 移植了显式上下文的分身。
 
 ## 7. Repository Access
 

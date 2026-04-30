@@ -93,11 +93,14 @@ M1 阶段建议只使用三个执行 Agent，加上一个架构 Lead。人数不
 | 角色 | 建议 Multica Agent / Assignee | 核心职责 | 不负责 |
 | --- | --- | --- | --- |
 | Architecture / Domain Lead | 由主架构师承担 | 领域边界、命名、主链路、契约裁决、集成验收 | 不直接承包所有实现 |
+| Architecture Lead Shadow | `ict-architecture-lead` | Multica 内的架构治理分身，维护 contract、work order、ADR、CCR、issue 台账 | 不替代 Patrick 和当前主架构师做最终裁决 |
 | Market Structure Agent | `ict-market-structure` | detector layer、结构事件、PDA/liquidity/MSS/BOS 输出、snapshot 输入 | 不生成交易计划，不下单 |
 | Trading Flow Agent | `ict-trading-flow` | setup、entry、trade candidate、risk、order、position 最小闭环 | 不定义 detector 语义，不绕过 risk |
 | QA / Replay Agent | `ict-qa-replay` | fixture、replay、端到端验收、回归测试 | 不改变领域模型，不替业务决策 |
 
 LLM narrative、n8n、飞书、通知、外部知识库暂不单独设 Agent。它们属于外围协同能力，等待 M1 主链路稳定后再拆分。
+
+`ict-architecture-lead` 是主架构师的显式上下文分身，不是当前主会话本身。它的记忆来源是 `docs/m1/architecture_lead_memory.md`、仓库文档和 Multica issue/comment。最终架构裁决仍由 Patrick 与当前主架构师确认。
 
 ## 4. 协作目标物
 
