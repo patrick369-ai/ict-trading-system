@@ -178,12 +178,19 @@ docs/m1/architecture_lead_memory.md
 
 ## 11. 当前下一步
 
-当前下一步不是立即让执行 Agent 写代码，而是先补齐：
+当前下一步不是立即让执行 Agent 写代码，而是先 review 并稳定以下 M1 baseline：
 
 1. `docs/m1/contracts.md`
 2. `docs/m1/work_orders.md`
 3. `docs/m1/contract_change_requests.md`
-4. 第一个 contract issue 的分支策略
-5. Multica issue 分配前的 repo checkout 验证
+4. `docs/m1/model_landing_plan.md`
+5. 第一个 contract issue 的分支策略
+6. Multica issue 分配前的 repo checkout 验证
 
-完成这些以后，再分配第一个实现 issue。
+当前本地治理分支：
+
+```text
+m1-inn-15-contracts
+```
+
+完成 review 后，再分配第一个实现 issue。建议启动顺序是 `INN-11` market_structure projection，`INN-13` replay skeleton 可在 contract 稳定后并行，`INN-14` trading flow 必须等待 `MarketStateSnapshot` 初版稳定。

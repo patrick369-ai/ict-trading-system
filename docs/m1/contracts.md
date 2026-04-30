@@ -1,0 +1,359 @@
+# M1 Contracts
+
+Date: 2026-05-01
+
+Status: Draft v0 for `INN-15`
+
+本文定义 M1 阶段跨 bounded context 传递的第一版 contract。代码实现可以分阶段迁移，但 Agent 讨论、replay fixture、验收断言和 contract change request 必须以本文为事实来源。
+
+## 1. Contract Principles
+
+1. Detector layer 只输出客观市场事实，不输出交易许可。
+2. Trading Flow 只能消费 `MarketStateSnapshot`、`MarketNarrative`、`TradingPlan` 和后续 contract 对象，不读取 detector 私有结构。
+3. `SetupDecision` 与 `TradeCandidate` 必须分开。前者回答 setup 是否成立，后者回答是否形成可交易候选。
+4. 任意 `OrderIntent` 必须来自 `TradeCandidate + RiskDecision`。
+5. `None` 表示未知、未回填或上游 layer 不存在，不等价于 `False`。
+6. 时间字段使用 timezone-aware UTC `datetime`。价格字段使用 `Decimal`。枚举值稳定后不得随意重命名。
+7. 所有跨 context 字段变更必须进入 `docs/m1/contract_change_requests.md`。
+
+## 2. Shared Primitives
+
+### 2.1 Direction
+
+| Value | Meaning |
+| --- | --- |
+| `bullish` | 看多方向，或向上结构事件。 |
+| `bearish` | 看空方向，或向下结构事件。 |
+| `neutral` | 只允许用于 narrative / plan，不用于 directional detector event。 |
+
+### 2.2 EventStatus
+
+| Value | Meaning |
+| --- | --- |
+| `candidate` | 条件部分满足，等待确认。 |
+| `confirmed` | 已满足 contract 定义的成立条件。 |
+| `invalidated` | 成立前或成立后被失效条件破坏。 |
+| `consumed` | 已被后续流程使用或完成生命周期。 |
+
+现有 `pda_engine` 的 `ACTIVE`、`DETECTED`、`FORMED` 可临时映射为 `confirmed`，除非具体 detector 有候选状态。
+
+### 2.3 EntityRef
+
+```text
+EntityRef
+  kind: string
+  id: UUID
+  context: string
+```
+
+`kind` 使用稳定领域名，例如 `fvg`、`breaker_block`、`liquidity_pool`、`setup_decision`。`context` 使用 bounded context 名，例如 `market_structure`、`market_state`、`trading_flow`。
+
+### 2.4 PriceZone
+
+```text
+PriceZone
+  top: Decimal
+  bottom: Decimal
+  ce: Decimal | None
+```
+
+`top` 必须大于 `bottom`。没有区域、只有单价位时使用 `price_level`，不要伪造零宽 zone。
+
+### 2.5 QualityFlags
+
+`QualityFlags` 是 `dict[str, bool | Decimal | str | None]`。字段命名必须具体，例如 `in_killzone`、`htf_aligned`、`prior_liquidity_swept`。消费者必须显式判断 `is True` 或 `is False`。
+
+### 2.6 RiskBudget
+
+```text
+RiskBudget
+  max_risk_pct_per_trade: Decimal
+  max_daily_loss_pct: Decimal | None
+  max_open_positions: int
+  allow_new_positions: bool
+```
+
+`allow_new_positions=False` 时，Trading Flow 必须在生成 `TradeCandidate` 后由 risk layer 拒绝，不能绕过 risk 直接提交订单。
+
+## 3. MarketStructureEvent
+
+`MarketStructureEvent` 是 detector layer 对外统一事件 envelope。具体 detector 可以保留自己的内部模型，但必须能投影成这个形状。
+
+```text
+MarketStructureEvent
+  id: UUID
+  symbol: str
+  timeframe: Timeframe
+  family: "structure" | "pda" | "liquidity" | "key_level"
+  event_type: str
+  direction: "bullish" | "bearish" | None
+  status: EventStatus
+  formed_at: datetime
+  confirmed_at: datetime | None
+  invalidated_at: datetime | None
+  price_zone: PriceZone | None
+  price_level: Decimal | None
+  source_refs: list[EntityRef]
+  quality_flags: QualityFlags
+  raw_ref: EntityRef | None
+```
+
+### 3.1 Event Families
+
+| Family | `event_type` examples | Notes |
+| --- | --- | --- |
+| `structure` | `mss`, `bos`, `cisd`, `displacement`, `swing_high`, `swing_low` | 结构变化和行情动作事件。 |
+| `pda` | `fvg`, `ifvg`, `order_block`, `breaker_block`, `bpr`, `opening_gap`, `ote_zone` | Premium / Discount Array 与可反应区域。 |
+| `liquidity` | `bsl`, `ssl`, `eqh`, `eql`, `liquidity_sweep` | 流动性池、等高低和 sweep。 |
+| `key_level` | `pdh`, `pdl`, `pwh`, `pwl`, `ce`, `mt`, `premium_discount` | 上游或聚合层产出的关键价位。 |
+
+### 3.2 M1 Required Event Set
+
+Unicorn 主链路至少需要：
+
+- `fvg`
+- `breaker_block` 或可解释为 breaker 的 `order_block`
+- `mss` 或 `bos`
+- `displacement`
+- `liquidity_sweep`
+- `bsl` / `ssl`
+
+OTE 第二候选至少需要：
+
+- `ote_zone`
+- `fvg` 或 `order_block`
+- `bsl` / `ssl`
+- `mss` 或 `bos`
+
+## 4. MarketStateSnapshot
+
+`MarketStateSnapshot` 是 setup / entry / QA replay 消费 detector 输出的唯一入口。
+
+```text
+MarketStateSnapshot
+  id: UUID
+  symbol: str
+  as_of: datetime
+  base_timeframe: Timeframe
+  data_watermark: datetime
+  latest_price: Decimal | None
+  timeframe_states: dict[Timeframe, TimeframeState]
+  active_events: list[MarketStructureEvent]
+  recent_events: list[MarketStructureEvent]
+  liquidity_map: LiquidityMap
+  structure_map: StructureMap
+  recent_candles: dict[Timeframe, list[Candle]]
+  build_warnings: list[str]
+```
+
+### 4.1 TimeframeState
+
+```text
+TimeframeState
+  timeframe: Timeframe
+  last_closed_candle_at: datetime
+  orderflow_direction: "bullish" | "bearish" | "neutral" | None
+  last_mss: EntityRef | None
+  last_bos: EntityRef | None
+  active_displacement: EntityRef | None
+  active_pda_refs: list[EntityRef]
+  active_liquidity_refs: list[EntityRef]
+```
+
+### 4.2 LiquidityMap
+
+```text
+LiquidityMap
+  nearest_bsl: EntityRef | None
+  nearest_ssl: EntityRef | None
+  draw_candidates: list[EntityRef]
+  recently_swept: list[EntityRef]
+```
+
+### 4.3 StructureMap
+
+```text
+StructureMap
+  primary_timeframe: Timeframe
+  current_direction: "bullish" | "bearish" | "neutral" | None
+  last_shift: EntityRef | None
+  last_continuation: EntityRef | None
+  active_breakers: list[EntityRef]
+  active_fvgs: list[EntityRef]
+  active_order_blocks: list[EntityRef]
+```
+
+`recent_candles` 允许 setup 检查最近 bar 行为，但不允许绕过 snapshot 直接重新解释 detector 私有状态。
+
+## 5. Narrative And Plan Contracts
+
+### 5.1 MarketNarrative
+
+```text
+MarketNarrative
+  id: UUID
+  snapshot_id: UUID
+  generated_at: datetime
+  directional_bias: "bullish" | "bearish" | "neutral"
+  draw_on_liquidity: EntityRef | Decimal | None
+  confidence: float
+  weekly_profile: str | None
+  daily_profile: str | None
+  session_state: str | None
+  market_regime: str | None
+  reasoning: str
+  invalidation_notes: list[str]
+  warnings: list[str]
+```
+
+M1 可以用现有 `DailyBiasOutput` 临时映射 `directional_bias`、`draw_on_liquidity`、`confidence` 和 `reasoning`。
+
+### 5.2 TradingPlan
+
+```text
+TradingPlan
+  id: UUID
+  symbol: str
+  trading_date: date
+  narrative_id: UUID | None
+  allowed_directions: list["bullish" | "bearish"]
+  allowed_setups: list["UNICORN" | "OTE"]
+  allowed_sessions: list[str]
+  draw_on_liquidity: EntityRef | Decimal | None
+  no_trade_conditions: list[str]
+  risk_budget: RiskBudget
+  invalidation_rules: list[str]
+  created_at: datetime
+```
+
+`TradingPlan` 是 setup 的硬输入。没有 plan 时，M1 flow 必须 fail closed。
+
+## 6. Setup To Order Contracts
+
+### 6.1 SetupDecision
+
+```text
+SetupDecision
+  id: UUID
+  snapshot_id: UUID
+  plan_id: UUID
+  setup_model: "UNICORN" | "OTE"
+  status: "not_applicable" | "candidate" | "confirmed" | "invalidated" | "expired"
+  direction: "bullish" | "bearish" | None
+  decided_at: datetime
+  evidence: list[EntityRef]
+  missing_requirements: list[str]
+  invalidation: list[str]
+  explain: list[str]
+```
+
+`confirmed` 只表示 setup 成立，不表示可以下单。
+
+### 6.2 TradeCandidate
+
+```text
+TradeCandidate
+  id: UUID
+  setup_decision_id: UUID
+  plan_id: UUID
+  symbol: str
+  direction: "bullish" | "bearish"
+  entry_zone: PriceZone | None
+  entry_price: Decimal
+  stop_price: Decimal
+  target_prices: list[Decimal]
+  expires_at: datetime | None
+  confluence_score: Decimal | None
+  evidence: list[EntityRef]
+  created_at: datetime
+```
+
+现有 `entry_engine.Setup` 在 M1 迁移期可视为 `TradeCandidate` 的 legacy projection，但新 flow 文档和测试必须使用 `SetupDecision -> TradeCandidate` 语义。
+
+### 6.3 RiskDecision
+
+```text
+RiskDecision
+  id: UUID
+  candidate_id: UUID
+  status: "approved" | "rejected" | "needs_review"
+  decided_at: datetime
+  rejection_reasons: list[str]
+  account_risk_pct: Decimal | None
+  position_size: Decimal | None
+  max_loss_amount: Decimal | None
+  notes: list[str]
+```
+
+### 6.4 OrderIntent
+
+```text
+OrderIntent
+  id: UUID
+  candidate_id: UUID
+  risk_decision_id: UUID
+  symbol: str
+  side: "buy" | "sell"
+  order_type: "limit" | "market" | "stop_limit"
+  quantity: Decimal
+  entry_price: Decimal
+  stop_price: Decimal
+  target_prices: list[Decimal]
+  time_in_force: str
+  status: "draft" | "ready" | "submitted" | "cancelled" | "rejected"
+  created_at: datetime
+```
+
+`RiskDecision.status != "approved"` 时不得生成 `status="ready"` 或 `status="submitted"` 的 `OrderIntent`。
+
+## 7. Position And Review Contracts
+
+### 7.1 PositionState
+
+```text
+PositionState
+  id: UUID
+  order_intent_id: UUID
+  symbol: str
+  status: "planned" | "submitted" | "open" | "partial" | "closed" | "cancelled" | "invalidated"
+  opened_at: datetime | None
+  closed_at: datetime | None
+  avg_entry_price: Decimal | None
+  realized_pnl: Decimal | None
+  lifecycle_events: list[EntityRef]
+```
+
+### 7.2 TradeReview
+
+```text
+TradeReview
+  id: UUID
+  position_state_id: UUID
+  plan_id: UUID
+  setup_decision_id: UUID
+  candidate_id: UUID
+  risk_decision_id: UUID
+  order_intent_id: UUID
+  reviewed_at: datetime
+  plan_adherence: str
+  setup_quality_notes: list[str]
+  execution_notes: list[str]
+  risk_notes: list[str]
+  lessons: list[str]
+```
+
+## 8. Forbidden Data Paths
+
+- `market_structure` event 不得直接创建 `TradeCandidate`。
+- `setup` 不得绕过 `TradingPlan`。
+- `entry` 不得绕过 `SetupDecision`。
+- `order` 不得绕过 `RiskDecision`。
+- replay fixture 不得为了通过测试而构造 contract 外字段。
+- 实现 Agent 不得直接修改本文，除非其 issue 明确允许提出并等待 CCR 裁决。
+
+## 9. Code Migration Notes
+
+- `src/ict_trader/pda_engine/` 暂时作为 legacy detector source，M1 新代码使用 `market_structure` 语义。
+- `src/ict_trader/entry_engine/base.py::AtomSnapshot` 是 legacy local snapshot。M1 目标是由 `MarketStateSnapshot` 替代或包装它。
+- `src/ict_trader/bias_engine/daily.py::DailyBiasOutput` 暂时映射到 `MarketNarrative` 的方向、DOL、confidence 和 reasoning。
+- `src/ict_trader/entry_engine/models.py::Setup` 暂时映射到 `TradeCandidate`，但不能继续被称为最终下单信号。

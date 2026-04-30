@@ -1,0 +1,273 @@
+# M1 Code Model Landing Plan
+
+Date: 2026-05-01
+
+Status: Draft v0 for `INN-15`
+
+本文把 `docs/m1/contracts.md` 转成代码落地顺序。它不是 implementation spec 的替代品，而是给 `INN-11`、`INN-14`、`INN-13` 避免写偏的工程边界。
+
+## 1. Goal
+
+M1 代码落地目标是先建立稳定 contract model 和 projection layer，再迁移实现逻辑。
+
+正确顺序：
+
+```text
+legacy detector output
+  -> market_structure projection
+  -> MarketStateSnapshot
+  -> TradingPlan
+  -> SetupDecision
+  -> TradeCandidate
+  -> RiskDecision
+  -> OrderIntent
+```
+
+禁止顺序：
+
+```text
+legacy detector output
+  -> Setup
+  -> OrderIntent
+```
+
+## 2. Target Packages
+
+### 2.1 `src/ict_trader/market_structure/`
+
+Owner: `INN-11`
+
+Purpose: 替代 `pda_engine` 作为 M1 detector layer 对外语义。
+
+Initial files:
+
+```text
+market_structure/
+  __init__.py
+  models.py
+  projections.py
+```
+
+`models.py` owns:
+
+- `Direction`
+- `EventStatus`
+- `EventFamily`
+- `EntityRef`
+- `PriceZone`
+- `MarketStructureEvent`
+
+`projections.py` owns:
+
+- legacy `FVG` -> `MarketStructureEvent`
+- legacy `BreakerBlock` -> `MarketStructureEvent`
+- legacy `StructureEvent` -> `MarketStructureEvent`
+- legacy `Displacement` -> `MarketStructureEvent`
+- legacy `LiquidityPool` -> `MarketStructureEvent`
+- legacy `LiquiditySweep` -> `MarketStructureEvent`
+
+Rules:
+
+- 不移动旧 detector 文件。
+- 不破坏 `ict_trader.pda_engine` import。
+- 新 M1 tests 和 docs 使用 `market_structure` 命名。
+- Projection 只做字段映射，不重新检测市场结构。
+
+### 2.2 `src/ict_trader/market_state/`
+
+Owner: `INN-11` initial skeleton, `INN-13` replay fixture validation
+
+Purpose: 聚合多个 `MarketStructureEvent` 成 `MarketStateSnapshot`。
+
+Initial files:
+
+```text
+market_state/
+  __init__.py
+  models.py
+  builder.py
+```
+
+`models.py` owns:
+
+- `TimeframeState`
+- `LiquidityMap`
+- `StructureMap`
+- `MarketStateSnapshot`
+
+`builder.py` owns:
+
+- minimal deterministic snapshot builder
+- no LLM call
+- no setup detection
+- no order logic
+
+Rules:
+
+- `MarketStateSnapshot` 可以包含 recent candles，但不能让 consumer 读取 detector 私有状态。
+- builder 可以先支持 M1 required event set，不需要覆盖全部 ICT concept。
+
+### 2.3 `src/ict_trader/planning/`
+
+Owner: `INN-14` prep
+
+Purpose: 承接 narrative / plan / risk budget 的结构化输入。
+
+Initial files:
+
+```text
+planning/
+  __init__.py
+  models.py
+```
+
+`models.py` owns:
+
+- `RiskBudget`
+- `MarketNarrative`
+- `TradingPlan`
+
+Compatibility:
+
+- `DailyBiasOutput` 暂时可以映射成 `MarketNarrative`。
+- M1 可以用 fixture 或人工输入 plan，不要求先实现完整 LLM pipeline。
+
+### 2.4 Existing Flow Packages
+
+Owner: `INN-14`
+
+Use existing packages first:
+
+```text
+setup_engine/
+entry_engine/
+risk_engine/
+order_engine/
+trade_manager/
+```
+
+Recommended additions:
+
+- `setup_engine/models.py` 增加或迁移 `SetupDecision`
+- `entry_engine/models.py` 保留 legacy `Setup`，新增 adapter 到 `TradeCandidate`
+- `risk_engine/models.py` 增加 `RiskDecision`
+- `order_engine/models.py` 增加 `OrderIntent`
+- `trade_manager/models.py` 或 future `positions/` 增加 `PositionState`
+
+Rules:
+
+- 不在 `entry_engine` 直接生成 ready / submitted order。
+- 风控拒绝时，`order_engine` 只能产生 `draft` / `rejected`，不能产生可提交订单。
+- 迁移期允许 legacy `Setup` 存在，但文档和新 tests 必须表达 `SetupDecision -> TradeCandidate`。
+
+## 3. Legacy Mapping
+
+| Legacy type | Target event | Family | Notes |
+| --- | --- | --- | --- |
+| `FVG` | `MarketStructureEvent(event_type="fvg")` | `pda` | `top/bottom/ce` -> `PriceZone` |
+| `BreakerBlock` | `MarketStructureEvent(event_type="breaker_block")` | `pda` | status from state |
+| `OrderBlock` | `MarketStructureEvent(event_type="order_block")` | `pda` | can support OTE confluence |
+| `StructureEvent` | `MarketStructureEvent(event_type="mss"|"bos")` | `structure` | `trigger_bar_ts` -> `confirmed_at` |
+| `Displacement` | `MarketStructureEvent(event_type="displacement")` | `structure` | close-through-anchor event |
+| `LiquidityPool` | `MarketStructureEvent(event_type="bsl"|"ssl")` | `liquidity` | `price` -> `price_level` |
+| `LiquiditySweep` | `MarketStructureEvent(event_type="liquidity_sweep")` | `liquidity` | source ref parent pool |
+| `OTEZone` | `MarketStructureEvent(event_type="ote_zone")` | `pda` | second setup candidate |
+
+## 4. Implementation Phases
+
+### Phase 0: Contract Baseline
+
+Current branch: `m1-inn-15-contracts`
+
+Deliverables:
+
+- `docs/m1/contracts.md`
+- `docs/m1/work_orders.md`
+- `docs/m1/contract_change_requests.md`
+- `docs/m1/model_landing_plan.md`
+
+### Phase 1: Event Projection
+
+Branch: `m1-inn-11-market-structure`
+
+Deliverables:
+
+- `market_structure.models`
+- `market_structure.projections`
+- unit tests for projection from legacy detector objects
+
+Acceptance:
+
+- Does not break `tests/unit/pda/`.
+- M1 required event set can be represented as `MarketStructureEvent`.
+
+### Phase 2: Snapshot Builder
+
+Branch: `m1-inn-11-market-structure` or follow-up branch if scope grows
+
+Deliverables:
+
+- `market_state.models`
+- minimal deterministic builder
+- fixture snapshot for Unicorn happy path and neutral no-trade path
+
+Acceptance:
+
+- Setup / flow tests can use `MarketStateSnapshot` without importing `pda_engine.models`.
+
+### Phase 3: Trading Flow
+
+Branch: `m1-inn-14-unicorn-flow`
+
+Deliverables:
+
+- `TradingPlan` fixture
+- `SetupDecision`
+- `TradeCandidate`
+- minimal `RiskDecision`
+- minimal `OrderIntent`
+
+Acceptance:
+
+- plan disallow / neutral direction fail closed
+- approved risk can produce ready order intent
+- rejected risk cannot produce ready or submitted order intent
+
+### Phase 4: Replay Acceptance
+
+Branch: `m1-inn-13-replay`
+
+Deliverables:
+
+- `docs/m1/acceptance_scenarios.md`
+- replay fixture
+- one command for M1 acceptance scenario
+
+Acceptance:
+
+- failure location distinguishes detector, snapshot, setup, risk, order, position, review
+
+## 5. Test Strategy
+
+Initial tests should be small and contract-focused:
+
+```text
+tests/unit/market_structure/test_projections.py
+tests/unit/market_state/test_snapshot_builder.py
+tests/unit/planning/test_models.py
+tests/unit/trading_flow/test_unicorn_flow.py
+tests/integration/test_m1_unicorn_replay.py
+```
+
+Do not start with a broad end-to-end test that forces all packages to exist at once. Build contract confidence layer by layer, then wire replay.
+
+## 6. Review Checklist
+
+Before starting `INN-11`, verify:
+
+- `MarketStructureEvent` can represent every required Unicorn event.
+- `MarketStateSnapshot` has no order permission field.
+- `TradingPlan` is mandatory before `SetupDecision`.
+- `RiskDecision` gates `OrderIntent`.
+- Legacy `pda_engine` remains import-compatible.
+- Any field missing from contracts has a CCR instead of an ad hoc implementation.

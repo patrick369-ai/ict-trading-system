@@ -61,11 +61,11 @@ Project purpose:
 
 ## 6. Assignment Gate
 
-暂不自动分配 issue 给 Agent，直到以下条件满足：
+暂不自动分配实现类 issue 给 Agent，直到以下条件满足：
 
 - 代码仓库能被 Multica 执行环境稳定访问。
-- `docs/m1/contracts.md` 初版创建。
-- `docs/m1/work_orders.md` 初版创建。
+- `docs/m1/contracts.md` 初版已创建并通过主架构师 review。
+- `docs/m1/work_orders.md` 初版已创建并通过主架构师 review。
 - 每个 Agent 的文件范围和禁止事项明确。
 
 原因：
@@ -78,6 +78,20 @@ Project purpose:
 
 - `ict-architecture-lead` 可以先被用于只读梳理、work order 起草和台账记录。
 - 但它不是当前主会话本身，只是通过 `docs/m1/architecture_lead_memory.md` 移植了显式上下文的分身。
+
+## 6.1 Branch Rules
+
+当前 M1 不直接在 `main` 开发。每个 issue 使用独立分支：
+
+```text
+m1-inn-15-contracts
+m1-inn-11-market-structure
+m1-inn-14-unicorn-flow
+m1-inn-13-replay
+m1-inn-12-ccr
+```
+
+如果 Git ref namespace 明确支持目录型分支，可使用 `m1/inn-15-contracts` 形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。
 
 ## 7. Repository Access
 
