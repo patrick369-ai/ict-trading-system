@@ -1,0 +1,119 @@
+# Multica Workspace Registry
+
+Date: 2026-05-01
+
+## 1. Workspace
+
+Multica workspace:
+
+- Name: `InnerCircleTrader`
+- Workspace ID: `2664b714-7d27-40d3-8997-6461279ece3d`
+
+## 2. Project
+
+M1 project:
+
+- Title: `ICT M1 垂直切片`
+- Project ID: `0c135ed8-8d2c-459e-a572-a1a4d95344f5`
+- Status: `planned`
+
+Project purpose:
+
+```text
+围绕 Unicorn setup 打通 Market Data -> Market Structure -> Market State -> Narrative/Plan -> Setup -> Entry -> Risk -> Order -> Position -> Review 的最小闭环。
+```
+
+## 3. Runtime
+
+当前可用的 M1 执行 runtime：
+
+- Runtime: `Codex (DESKTOP-RPUJLRL)`
+- Runtime ID: `ec63e8a3-4855-4115-9d72-2ec636f5ddae`
+- Provider: `codex`
+- Mode: `local`
+- Status: `online`
+
+说明：
+
+- 旧 Agent `Orion` 已归档，不再复用。
+- 新 M1 Agent 全部绑定到新的 `codex` runtime。
+- 每个 Agent 的 `max_concurrent_tasks` 设置为 `1`。
+
+## 4. Agents
+
+| Agent | ID | Scope |
+| --- | --- | --- |
+| `ict-market-structure` | `b4672bd7-20ca-4251-a7ed-b4b60b1dc994` | detector layer、结构事件、PDA/liquidity/MSS/BOS/displacement、snapshot 输入 |
+| `ict-trading-flow` | `6a4997d6-d199-4e83-8224-03400c09467d` | setup、entry、trade candidate、risk、order、position 最小闭环 |
+| `ict-qa-replay` | `ce66be18-6280-4ff3-bce5-522892381f8e` | fixture、replay 验收、回归测试、失败定位 |
+
+## 5. Initial Issues
+
+| Identifier | Issue ID | Title | Intended Owner |
+| --- | --- | --- | --- |
+| `INN-15` | `7a21fc17-8472-4130-ad7b-ecb6bbc9663a` | `[M1][CONTRACT] 定义 MarketStructureEvent 与 MarketStateSnapshot` | Architecture Lead + `ict-market-structure` |
+| `INN-11` | `76c02658-af76-47bc-a747-368034121b40` | `[M1][STRUCTURE] 用 market_structure 替代 pda_engine 语义` | `ict-market-structure` |
+| `INN-14` | `a0b3e618-1964-4777-8a00-acd6e4b7db3b` | `[M1][FLOW] 打通 Unicorn 从 SetupDecision 到 OrderIntent 的交易链路` | `ict-trading-flow` |
+| `INN-13` | `0043a5b3-a9a2-426a-bcbb-c1b43695bc60` | `[M1][REPLAY] 创建 Unicorn replay 验收场景` | `ict-qa-replay` |
+| `INN-12` | `9acde7ae-3fe9-45dc-9f80-9ab16731a0b0` | `[M1][CCR] 管理 Contract Change Request 队列` | Architecture Lead |
+
+## 6. Assignment Gate
+
+暂不自动分配 issue 给 Agent，直到以下条件满足：
+
+- 代码仓库能被 Multica 执行环境稳定访问。
+- `docs/m1/contracts.md` 初版创建。
+- `docs/m1/work_orders.md` 初版创建。
+- 每个 Agent 的文件范围和禁止事项明确。
+
+原因：
+
+- Multica Agent 被分配 issue 后会自动开始执行。
+- 当前 daemon 日志显示执行环境曾出现 `repos_available=0`。
+- 在 repo 访问方式确认前启动 Agent，容易生成没有代码上下文的执行记录。
+
+## 7. Repository Access
+
+当前本地项目路径：
+
+```text
+/home/patrick/InnerCircleTrader/ict-trading-system
+```
+
+当前状态：
+
+- 项目是本地 git repo。
+- 当前没有配置 git remote；这不代表它不是 git repo，而是 Multica 的隔离执行环境暂时缺少可 checkout 的远程来源。
+- Multica CLI 当前只暴露 `repo checkout <url>`，未看到 CLI 级 `repo add`。
+
+待决策：
+
+- 方式 A：在 Multica UI 中绑定该项目的仓库来源。
+- 方式 B：给项目增加一个远程仓库 URL，让 Multica runtime 可以 checkout。
+- 方式 C：临时在 issue 中要求 Agent 直接进入本机绝对路径执行，但这会降低隔离性，不建议作为长期方式。
+
+建议优先级：
+
+1. 如果已有私有远程仓库，优先绑定远程仓库。
+2. 如果没有远程仓库，先由架构 Lead 继续在主工作区完成 contract/work order，Agent 暂不执行。
+3. 不建议让 Agent 长期直接改共享工作区，除非只做探索或只读分析。
+
+## 8. Operational Rule
+
+Multica 是任务和执行平台；仓库文档是领域事实来源。所有重要结论必须回写到 `docs/m1/`，不能只存在于 Multica issue 评论中。
+
+## 9. Communication Language
+
+M1 研发协作默认使用中文：
+
+- Agent 角色说明使用中文。
+- issue 描述和评论使用中文。
+- 进度、blocker、review 结论使用中文。
+- 专业术语、代码类型、文件路径、命令、领域对象名保留英文。
+
+示例：
+
+```text
+中文表达：当前 `LiquiditySweep` 缺少 `confirmed_at`，导致 `SetupDecision` 无法区分候选状态和确认状态。
+不要表达：I think sweep is good enough for setup.
+```
