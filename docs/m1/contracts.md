@@ -35,7 +35,35 @@ Status: Draft v0 for `INN-15`
 | `invalidated` | 成立前或成立后被失效条件破坏。 |
 | `consumed` | 已被后续流程使用或完成生命周期。 |
 
-现有 `pda_engine` 的 `ACTIVE`、`DETECTED`、`FORMED` 可临时映射为 `confirmed`，除非具体 detector 有候选状态。
+现有 `pda_engine` 的 legacy state 必须按下表投影到 `EventStatus`。未列入的 legacy state 不允许由实现 Agent 自行裁决；必须先提交 CCR。
+
+| Legacy type | Legacy state | M1 `EventStatus` | Notes |
+| --- | --- | --- | --- |
+| `FVG` | `ACTIVE`, `TESTED` | `confirmed` | 仍可作为 setup evidence。 |
+| `FVG` | `MITIGATED`, `INVERTED` | `consumed` | 已被价格使用或转化，不进入 `active_events`。 |
+| `IFVG` | `FORMED`, `ACTIVE`, `TESTED` | `confirmed` | M1 视为已形成的 inversion event。 |
+| `IFVG` | `VALIDATED` | `consumed` | 可进入 `recent_events` 作为历史证据。 |
+| `IFVG` | `FAILED` | `invalidated` | 不得作为 setup 正向 evidence。 |
+| `OrderBlock` | `ACTIVE`, `TESTED`, `VALIDATED` | `confirmed` | `VALIDATED` 仍可作为反应区证据，但应携带 quality flag。 |
+| `OrderBlock` | `BROKEN` | `invalidated` | 若派生 breaker，应通过 `BreakerBlock` 表达。 |
+| `BreakerBlock` | `FORMED`, `TESTED`, `VALIDATED` | `confirmed` | Unicorn M1 可消费。 |
+| `BreakerBlock` | `INVALIDATED` | `invalidated` | 不得作为 Unicorn 正向 evidence。 |
+| `StructureEvent` | `DETECTED`, `VALIDATED` | `confirmed` | `MSS` / `BOS` 成立事件。 |
+| `StructureEvent` | `FAILED` | `invalidated` | 不得作为 setup 正向 evidence。 |
+| `Displacement` | `DETECTED`, `VALIDATED` | `confirmed` | close-through-anchor 已发生。 |
+| `Displacement` | `FADED` | `invalidated` | 不能作为动能正向 evidence。 |
+| `LiquidityPool` | `ACTIVE` | `confirmed` | 可进入 `active_events`。 |
+| `LiquidityPool` | `SWEPT` | `consumed` | 进入 `recent_events`，并由 `LiquiditySweep` 表达 sweep。 |
+| `LiquiditySweep` | `ACTIVE`, `CLASSIFIED` | `confirmed` | `had_reversal` 等作为 quality flag。 |
+| `EqualLevels` | `ACTIVE` | `confirmed` | 可作为 DOL / sweep target。 |
+| `EqualLevels` | `SWEPT` | `consumed` | 进入 `recent_events`。 |
+| `OTEZone` | `ACTIVE` | `confirmed` | OTE setup 可消费。 |
+| `OTEZone` | `ENTERED` | `consumed` | 已进入 zone，不再作为 untouched active zone。 |
+| `BPR` | `ACTIVE` | `confirmed` | 可作为反应区证据。 |
+| `BPR` | `TESTED` | `consumed` | 已测试，进入 recent context。 |
+| `OpeningGap` | `ACTIVE` | `confirmed` | 可作为 PDA / key zone。 |
+| `OpeningGap` | `FILLED` | `consumed` | 已回补。 |
+| `CISD` | `ACTIVE`, `CONFIRMED` | `confirmed` | delivery shift event。 |
 
 ### 2.3 EntityRef
 
@@ -185,6 +213,27 @@ StructureMap
 
 `recent_candles` 允许 setup 检查最近 bar 行为，但不允许绕过 snapshot 直接重新解释 detector 私有状态。
 
+### 4.4 Ref Resolution Invariant
+
+`MarketStateSnapshot` 内所有对 setup、flow、replay 可见的 `EntityRef` 必须能在同一个 snapshot 内解析到完整 `MarketStructureEvent`：
+
+- `timeframe_states[*].last_mss`
+- `timeframe_states[*].last_bos`
+- `timeframe_states[*].active_displacement`
+- `timeframe_states[*].active_pda_refs`
+- `timeframe_states[*].active_liquidity_refs`
+- `liquidity_map.nearest_bsl`
+- `liquidity_map.nearest_ssl`
+- `liquidity_map.draw_candidates`
+- `liquidity_map.recently_swept`
+- `structure_map.last_shift`
+- `structure_map.last_continuation`
+- `structure_map.active_breakers`
+- `structure_map.active_fvgs`
+- `structure_map.active_order_blocks`
+
+解析范围是 `active_events + recent_events`。如果 builder 无法解析任何 ref，必须 fail build，或把不可解析原因写入 `build_warnings` 并拒绝生成给 Trading Flow 使用的 ready snapshot。
+
 ## 5. Narrative And Plan Contracts
 
 ### 5.1 MarketNarrative
@@ -206,7 +255,7 @@ MarketNarrative
   warnings: list[str]
 ```
 
-M1 可以用现有 `DailyBiasOutput` 临时映射 `directional_bias`、`draw_on_liquidity`、`confidence` 和 `reasoning`。
+M1 可以用现有 `DailyBiasOutput` 临时映射 `directional_bias`、`draw_on_liquidity`、`confidence` 和 `reasoning`。当 `draw_on_liquidity` 使用 `Decimal` 而不是 `EntityRef` 时，该价格必须能回溯到 snapshot 中已知 liquidity / key level；否则只能作为 narrative warning，不能进入可执行 `TradingPlan`。
 
 ### 5.2 TradingPlan
 
@@ -227,6 +276,8 @@ TradingPlan
 ```
 
 `TradingPlan` 是 setup 的硬输入。没有 plan 时，M1 flow 必须 fail closed。
+
+当 `TradingPlan.draw_on_liquidity` 使用 `Decimal` 时，plan builder 必须记录它对应的 snapshot liquidity / key level 来源。无法回溯来源时，该 plan 不得进入自动执行路径。
 
 ## 6. Setup To Order Contracts
 

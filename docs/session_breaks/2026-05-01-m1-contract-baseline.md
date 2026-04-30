@@ -36,6 +36,9 @@ m1-inn-15-contracts
 - `OrderIntent` 必须来自 `TradeCandidate + RiskDecision`。
 - contract 变更统一进入 `docs/m1/contract_change_requests.md`。
 - 代码落地顺序是 legacy detector output -> market_structure projection -> MarketStateSnapshot -> TradingPlan -> SetupDecision -> TradeCandidate -> RiskDecision -> OrderIntent。
+- Multica workspace 已绑定 repo：`https://github.com/patrick369-ai/ict-trading-system.git`。
+- `EventStatus` 已补 legacy `pda_engine` state mapping。
+- `MarketStateSnapshot` 已补 ref-resolution invariant。
 
 ## 4. 下一步
 

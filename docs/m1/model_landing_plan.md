@@ -173,6 +173,8 @@ Rules:
 | `LiquiditySweep` | `MarketStructureEvent(event_type="liquidity_sweep")` | `liquidity` | source ref parent pool |
 | `OTEZone` | `MarketStructureEvent(event_type="ote_zone")` | `pda` | second setup candidate |
 
+State mapping must follow `docs/m1/contracts.md#22-eventstatus`. `INN-11` implementation must not introduce a new status mapping locally. Any unsupported legacy state must become a CCR before code changes.
+
 ## 4. Implementation Phases
 
 ### Phase 0: Contract Baseline
@@ -200,6 +202,7 @@ Acceptance:
 
 - Does not break `tests/unit/pda/`.
 - M1 required event set can be represented as `MarketStructureEvent`.
+- Projection tests cover at least `confirmed`, `consumed`, and `invalidated` mappings from legacy detector states.
 
 ### Phase 2: Snapshot Builder
 
@@ -214,6 +217,7 @@ Deliverables:
 Acceptance:
 
 - Setup / flow tests can use `MarketStateSnapshot` without importing `pda_engine.models`.
+- Every `EntityRef` exposed through snapshot maps resolves to an event in `active_events + recent_events`, or the builder fails / marks the snapshot not ready with `build_warnings`.
 
 ### Phase 3: Trading Flow
 
