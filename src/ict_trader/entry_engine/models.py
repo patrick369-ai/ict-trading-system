@@ -1,7 +1,11 @@
-"""Setup data structures — entry_engine v0 emit product.
+"""Entry model data structures and M1 candidate contract.
 
 Sprint 3.3.A scaffolding (Phase 6 entry models):
-    Setup is what an entry-model detector (Unicorn / OTE) emits when the
+    Setup is the legacy entry-model detector emit product. In M1 it is a
+    compatibility shape only: it must be projected through TradingPlan and a
+    confirmed SetupDecision before any TradeCandidate exists.
+
+    Historically, Setup was what an entry-model detector (Unicorn / OTE) emits when the
     geometric / temporal preconditions of its SOP are satisfied. v0 emits
     only the ARMED state (entry/SL/TP locked, supporting atoms recorded);
     TRIGGERED / EXPIRED / INVALIDATED state transitions are deferred to v1
@@ -26,16 +30,9 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from ..core import SetupModel
 from ..data_pipeline.models import Timeframe
 from ..market_structure.models import Direction, EntityRef, PriceZone
-from ..pda_engine.models import FVGDirection
-
-
-class SetupModel(StrEnum):
-    """Which entry-model detector produced this setup."""
-
-    UNICORN = "UNICORN"
-    OTE = "OTE"
 
 
 class SetupState(StrEnum):
@@ -117,7 +114,7 @@ class Setup(BaseModel):
     model_name: SetupModel
     symbol: str
     timeframe: Timeframe
-    direction: FVGDirection  # BULLISH = LONG, BEARISH = SHORT
+    direction: Direction  # BULLISH = LONG, BEARISH = SHORT
     formation_ts: datetime  # bar that completed all detection steps
 
     # Trade arithmetic — entry + protective + targets
@@ -138,7 +135,7 @@ class Setup(BaseModel):
         """Direction-respecting price ordering — never gates emit, but
         catches detector bugs that put SL on the wrong side of entry (would
         mean instant SL on fill — clearly broken arithmetic, not a quality flag)."""
-        if self.direction == FVGDirection.BULLISH:
+        if self.direction == Direction.BULLISH:
             if self.sl_price >= self.entry_price:
                 raise ValueError(
                     f"BULLISH setup requires sl_price ({self.sl_price}) "

@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from ..entry_engine.models import SetupModel
+from ..core import SetupModel
 from ..market_structure.models import Direction, EntityRef
 
 

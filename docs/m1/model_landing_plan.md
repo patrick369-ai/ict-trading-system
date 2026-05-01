@@ -160,6 +160,13 @@ Rules:
 - 风控拒绝时，`order_engine` 只能产生 `draft` / `rejected`，不能产生可提交订单。
 - 迁移期允许 legacy `Setup` 存在，但文档和新 tests 必须表达 `SetupDecision -> TradeCandidate`。
 
+Compatibility boundary for `INN-19`:
+
+- `entry_engine.models.Setup` 和 `entry_engine.base.AtomSnapshot` 仅作为 pre-M1 detector compatibility surface 保留，不是 M1 可下单信号。
+- legacy `Setup` 只能在已有 `TradingPlan` 与 `confirmed SetupDecision` 后，通过 adapter 投影为 `TradeCandidate`。
+- `entry_engine.__init__` 不应 eager import legacy detector modules，避免 `planning` / M1 flow 读取 detector 私有 schema。
+- contract-facing flow modules 不允许 import `pda_engine`；旧 `entry_engine.unicorn` / `entry_engine.ote` 若继续存在，只能作为兼容 detector，不进入 `TradingPlan -> SetupDecision -> TradeCandidate -> RiskDecision -> OrderIntent` 主链路。
+
 ## 3. Legacy Mapping
 
 | Legacy type | Target event | Family | Notes |

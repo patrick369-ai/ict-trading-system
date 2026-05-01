@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import datetime
+from typing import TYPE_CHECKING
 
-from ..entry_engine.models import SetupModel
+from ..core import SetupModel
 from ..market_state.models import MarketStateSnapshot
 from ..market_structure.models import Direction, EntityRef, EventStatus, MarketStructureEvent
-from ..planning.models import TradingPlan
 from .models import SetupDecision, SetupDecisionStatus
+
+if TYPE_CHECKING:
+    from ..planning.models import TradingPlan
 
 
 def decide_unicorn_setup(

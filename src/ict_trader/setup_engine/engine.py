@@ -28,7 +28,7 @@ from zoneinfo import ZoneInfo
 
 from ..data_pipeline.models import Candle
 from ..entry_engine.models import Setup, SetupState
-from ..pda_engine.models import FVGDirection
+from ..market_structure.models import Direction
 from .models import EXIT_REASONS, SetupTransitionEvent, TransitionReason
 
 _NY_TZ = ZoneInfo("America/New_York")
@@ -268,17 +268,17 @@ class SetupStateEngine:
         return bar.low <= setup.entry_price <= bar.high
 
     def _close_past_sl(self, setup: Setup, bar: Candle) -> bool:
-        if setup.direction == FVGDirection.BULLISH:
+        if setup.direction == Direction.BULLISH:
             return bar.close < setup.sl_price
         return bar.close > setup.sl_price
 
     def _bar_hits_sl(self, setup: Setup, bar: Candle) -> bool:
-        if setup.direction == FVGDirection.BULLISH:
+        if setup.direction == Direction.BULLISH:
             return bar.low <= setup.sl_price
         return bar.high >= setup.sl_price
 
     def _bar_hits_tp(self, setup: Setup, bar: Candle, tp_price: Decimal) -> bool:
-        if setup.direction == FVGDirection.BULLISH:
+        if setup.direction == Direction.BULLISH:
             return bar.high >= tp_price
         return bar.low <= tp_price
 

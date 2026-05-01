@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from ..market_state.models import MarketStateSnapshot
 from ..market_structure.models import Direction, EntityRef, MarketStructureEvent, PriceZone
-from ..planning.models import TradingPlan
 from ..setup_engine.models import SetupDecision, SetupDecisionStatus
-from .models import TradeCandidate
+from .models import Setup, TradeCandidate
+
+if TYPE_CHECKING:
+    from ..planning.models import TradingPlan
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +68,51 @@ def build_unicorn_trade_candidate(
         confluence_score=Decimal("1.0"),
         evidence=list(decision.evidence),
         created_at=snapshot.as_of,
+    )
+
+
+def project_setup_to_trade_candidate(
+    setup: Setup,
+    plan: TradingPlan,
+    decision: SetupDecision,
+    *,
+    created_at: datetime | None = None,
+    confluence_score: Decimal | None = None,
+) -> TradeCandidate:
+    """Compatibility projection from legacy ``Setup`` into ``TradeCandidate``.
+
+    This adapter is intentionally gated by ``TradingPlan`` and a confirmed
+    ``SetupDecision``. A legacy ``Setup`` is not an executable signal by itself.
+    """
+
+    if decision.status != SetupDecisionStatus.CONFIRMED:
+        raise ValueError("legacy Setup projection requires confirmed SetupDecision")
+    if decision.plan_id != plan.id:
+        raise ValueError("SetupDecision.plan_id must match TradingPlan.id")
+    if decision.setup_model != setup.model_name:
+        raise ValueError("SetupDecision.setup_model must match legacy Setup.model_name")
+    if decision.direction != setup.direction:
+        raise ValueError("SetupDecision.direction must match legacy Setup.direction")
+    if plan.symbol != setup.symbol:
+        raise ValueError("TradingPlan.symbol must match legacy Setup.symbol")
+    if setup.direction not in plan.allowed_directions:
+        raise ValueError("legacy Setup.direction must be allowed by TradingPlan")
+
+    target_prices = [price for price in (setup.tp1_price, setup.tp2_price) if price is not None]
+    if not target_prices:
+        raise ValueError("legacy Setup projection requires at least one target price")
+
+    return TradeCandidate(
+        setup_decision_id=decision.id,
+        plan_id=plan.id,
+        symbol=setup.symbol,
+        direction=setup.direction,
+        entry_price=setup.entry_price,
+        stop_price=setup.sl_price,
+        target_prices=target_prices,
+        confluence_score=confluence_score,
+        evidence=list(decision.evidence),
+        created_at=created_at or setup.formation_ts,
     )
 
 
@@ -151,4 +199,8 @@ def _target_on_profit_side(target: Decimal, entry: Decimal, direction: Direction
     return target < entry
 
 
-__all__ = ["UnicornCandidateConfig", "build_unicorn_trade_candidate"]
+__all__ = [
+    "UnicornCandidateConfig",
+    "build_unicorn_trade_candidate",
+    "project_setup_to_trade_candidate",
+]

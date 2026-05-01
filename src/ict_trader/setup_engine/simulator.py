@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..data_pipeline.models import Candle
 from ..entry_engine.models import Setup, SetupState
-from ..pda_engine.models import FVGDirection
+from ..market_structure.models import Direction
 from .engine import SetupStateEngine, SetupStateEngineConfig, _ActiveSetup
 from .models import (
     EXIT_REASONS,
@@ -218,7 +218,7 @@ class SetupSimulator:
     @staticmethod
     def _compute_pnl_points(
         *,
-        direction: FVGDirection,
+        direction: Direction,
         entry_price: Decimal,
         exit_price: Decimal,
         partial_price: Decimal | None,
@@ -229,7 +229,7 @@ class SetupSimulator:
         v0 model: TP1 closes ``partial_pct`` of position at ``partial_price``,
         the remaining ``1 - partial_pct`` closes at ``exit_price``.
         """
-        if direction == FVGDirection.BULLISH:
+        if direction == Direction.BULLISH:
             full_leg = exit_price - entry_price
             if partial_price is not None and partial_pct is not None:
                 partial_leg = partial_price - entry_price

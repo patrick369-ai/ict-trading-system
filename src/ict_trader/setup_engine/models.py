@@ -10,9 +10,9 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from ..entry_engine.models import SetupModel, SetupState
+from ..core import SetupModel
+from ..entry_engine.models import SetupState
 from ..market_structure.models import Direction, EntityRef
-from ..pda_engine.models import FVGDirection
 
 
 class TransitionReason(StrEnum):
@@ -153,7 +153,7 @@ class SimulatedTrade(BaseModel):
     setup_id: UUID
     model_name: SetupModel
     symbol: str
-    direction: FVGDirection
+    direction: Direction
 
     armed_ts: datetime
     triggered_ts: datetime
