@@ -62,7 +62,7 @@ Unicorn M1 detector output 必须包含：
 
 `liquidity_sweep` 自身应保持 `confirmed`；被 sweep 消费的 `bsl` / `ssl` source pool 应表达为 `consumed` recent evidence。若 snapshot 需要 `nearest_bsl` / `nearest_ssl`，必须使用独立的 active liquidity pool，不得把已被 sweep 消费的 pool 同时当作 nearest active liquidity。
 
-如果未来接入完整 Trading Flow，新增 scenario 必须继续把失败归因到：
+后续 lifecycle replay gate 必须继续把失败归因到：
 
 ```text
 detector / snapshot / setup / risk / order / position / review
@@ -118,3 +118,74 @@ Acceptance 断言消息必须用以下阶段前缀定位失败：
 ```text
 [detector] / [snapshot] / [setup] / [risk] / [order]
 ```
+
+## M1-RP-003 Unicorn Lifecycle Replay Gate
+
+### Purpose
+
+验证现有 Unicorn replay fixture 可以从 detector-visible evidence 一路跑到 `PositionState`
+和 `TradeReview`，并在 replay acceptance 中定位 `position` / `review` 阶段失败。
+
+### Scope
+
+本阶段覆盖完整 M1 Unicorn replay gate：
+
+```text
+detector output
+  -> MarketStructureEvent
+  -> MarketStateSnapshot
+  -> TradingPlan
+  -> SetupDecision
+  -> TradeCandidate
+  -> RiskDecision
+  -> OrderIntent
+  -> PositionState
+  -> TradeReview
+```
+
+不提交真实 broker order，不引入 `ExecutionReport` contract，不读取 legacy detector 私有结构。
+`PositionState` / `TradeReview` 只通过 `src/ict_trader/trade_manager/` 的公开 lifecycle helper
+构建。
+
+### Command
+
+```bash
+pytest tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py
+```
+
+### Fixture
+
+Fixture: `tests/fixtures/m1_unicorn_replay.py`
+
+该 gate 复用 M1 Unicorn bullish replay fixture，并只消费 contract-visible API：
+
+- `MarketStructureEvent`
+- `MarketStateSnapshot`
+- `TradingPlan`
+- `SetupDecision`
+- `TradeCandidate`
+- `RiskDecision`
+- `OrderIntent`
+- `PositionState`
+- `TradeReview`
+
+### Scenarios
+
+- bullish lifecycle happy path: `OrderIntent.ready` 进入 `planned -> submitted -> open -> closed`
+  `PositionState`，并生成可追溯完整链路的 `TradeReview` skeleton。
+- risk reject fail closed: `RiskDecision.rejected` / `OrderIntent.rejected` 只能生成
+  `PositionState.invalidated`，不得进入 `open`。
+- review traceability guard: `TradeReview` 不接受断开的
+  `PositionState -> OrderIntent` 引用链。
+
+### Failure Stages
+
+Acceptance 断言消息必须用以下阶段前缀定位失败：
+
+```text
+[detector] / [snapshot] / [setup] / [risk] / [order] / [position] / [review]
+```
+
+`[position]` 用于定位 `PositionState` 状态转换、open guard、时间字段和
+`OrderIntent` 追溯失败。`[review]` 用于定位 `TradeReview` skeleton 的 plan / setup /
+candidate / risk / order / position 引用链失败。
