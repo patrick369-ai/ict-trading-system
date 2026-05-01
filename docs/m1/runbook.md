@@ -1,8 +1,8 @@
 # M1 Replay Runbook
 
-Date: 2026-05-01
+Date: 2026-05-02
 
-Status: Draft v0 for `INN-23`
+Status: Draft v1 through `INN-24`
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -47,6 +47,14 @@ OTE lifecycle gate:
 pytest tests/acceptance/test_m1_ote_lifecycle_replay_gate.py
 ```
 
+Fourth-batch planned gates:
+
+```text
+INN-25: deterministic replay data hydration gate, command TBD by implementation.
+INN-27: paper-sim execution gate, command TBD after CCR-0002 is accepted.
+INN-28: replay observability gate, command TBD after paper-sim gate exists.
+```
+
 全部 M1 acceptance gates:
 
 ```bash
@@ -68,22 +76,26 @@ Replay acceptance 的断言消息必须带阶段前缀，便于定位责任边�
 
 | Prefix | 负责定位 |
 | --- | --- |
+| `[data]` | 本地 replay data source、fixture hydration、`Candle` / `CandleSeries` 输入是否确定性可复现。第四批 `INN-25` 引入。 |
 | `[projection]` | detector output 是否投影成 contract-visible `MarketStructureEvent`。当前只用于 Unicorn detector gate。 |
 | `[snapshot]` | replay fixture、`MarketStateSnapshot` build warning、snapshot-visible refs、required evidence。 |
 | `[plan]` | `TradingPlan` 是否存在，方向、setup allow-list、session、`draw_on_liquidity` 是否可解析。 |
 | `[setup]` | `SetupDecision` 是否 fail-closed 或 confirmed，evidence refs 是否可解析。 |
 | `[risk]` | `RiskDecision` 状态、rejection reasons、position sizing。 |
 | `[order]` | `OrderIntent` 是否只在 approved risk 后进入 `ready` / `submitted`。 |
+| `[execution]` | `ExecutionReport` / simulated fill 是否只来自 approved `OrderIntent`，以及 fill 是否能追溯到 order 和 risk。第四批 `INN-27` 在 `CCR-0002` 后引入。 |
 | `[position]` | `PositionState` lifecycle、open guard、时间字段和 `OrderIntent` traceability。 |
 | `[review]` | `TradeReview` skeleton 的 plan / setup / candidate / risk / order / position 引用链。 |
 
 定位原则：
 
+- `[data]` 失败先检查 deterministic fixture source，不接外部数据源临时补洞。
 - `[snapshot]` 失败先检查 `tests/fixtures/`，不要读取 legacy detector 私有结构补洞。
 - `[plan]` 失败先检查 plan builder 或 fixture 的 `TradingPlan` 输入，不让 setup 直接读取 narrative 文本。
 - `[setup]` 失败先检查 `setup_engine` 的 fail-closed 条件和 evidence refs。
 - `[risk]` 失败先检查 `RiskBudget`、account equity、open positions 和 daily loss 输入。
 - `[order]` 失败先检查 `RiskDecision` 与 `OrderIntent` traceability，不绕过 risk 生成 order。
+- `[execution]` 失败先检查 accepted `ExecutionReport` contract 和 paper-sim executor，不把 fill 语义塞进 `OrderIntent`。
 - `[position]` / `[review]` 失败先检查 `trade_manager` lifecycle helper，不新增 broker / paper execution contract。
 
 ## 4. Issue 启动与恢复
@@ -126,4 +138,6 @@ contract；应提交 CCR 或在 issue 评论中说明 blocker。
 - 不让 detector、setup 或 legacy `Setup` 直接生成可提交订单。
 - 不绕过 `RiskDecision` 创建 `ready` / `submitted` `OrderIntent`。
 - 不接真实 broker、paper broker、外部行情源或新增 data ingestion pipeline。
+- `INN-27` 不得在 `CCR-0002` 被接受或明确调整 scope 前启动。
+- 外部 LLM narrative pipeline、TV paper broker、live broker 和 external market-data ingestion 继续后置到第四批之后。
 - 不在 wrap-up、感谢或普通回复中使用 agent mention，避免触发无意义循环。

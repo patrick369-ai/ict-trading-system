@@ -1,8 +1,8 @@
 # M1 Code Model Landing Plan
 
-Date: 2026-05-01
+Date: 2026-05-02
 
-Status: Draft v1 for `INN-20`
+Status: Draft v2 for `INN-24`
 
 本文把 `docs/m1/contracts.md` 转成代码落地顺序。它不是 implementation spec 的替代品，而是给 `INN-11`、`INN-14`、`INN-13` 避免写偏的工程边界。
 
@@ -334,6 +334,72 @@ Acceptance:
 - assertion prefixes distinguish snapshot, plan, setup, risk, order, position, and review
 - no paper broker or data ingestion dependency is introduced in this phase
 
+### Phase 9: Deterministic Replay Data Source
+
+Branch: `m1-inn-25-deterministic-replay-data`
+
+Deliverables:
+
+- local deterministic replay candle fixture source
+- fixture hydration path from `Candle` / `CandleSeries` to `MarketStructureEvent` / `MarketStateSnapshot`
+- Unicorn and OTE replay inputs that do not depend on TradingView, MCP, live feed, or external storage
+- acceptance docs for `[data]` / hydration failures
+
+Acceptance:
+
+- one command hydrates local replay inputs and keeps Unicorn / OTE lifecycle gates passing
+- fixture source is versioned, deterministic, and network-free
+- snapshot-visible refs still resolve through `active_events + recent_events`
+
+### Phase 10: ExecutionReport Contract CCR
+
+Branch: `m1-inn-26-execution-report-ccr`
+
+Deliverables:
+
+- `CCR-0002` for `ExecutionReport` / fill / paper-sim execution boundary
+- decision on references among `OrderIntent`, `ExecutionReport`, `PositionState`, and `TradeReview`
+- accepted contract updates or explicit deferral before implementation proceeds
+
+Acceptance:
+
+- implementation Agents do not invent execution fields locally
+- `INN-27` remains blocked until the CCR is accepted or scoped down
+- replay fill and future broker fill compatibility is explicit
+
+### Phase 11: Internal Paper-Sim Execution
+
+Branch: `m1-inn-27-paper-sim-execution`
+
+Deliverables:
+
+- internal deterministic paper-sim executor
+- approved `OrderIntent -> ExecutionReport / simulated fill -> PositionState` path
+- unit tests for approved, rejected, cancelled, and no-fill / invalidated paths
+- paper-sim acceptance gate with `[execution]` failure localization
+
+Acceptance:
+
+- only approved risk and ready order intent can enter simulated execution
+- rejected risk / rejected intent cannot create a filled or open position
+- `PositionState` and `TradeReview` remain traceable to plan, setup, candidate, risk, order, and execution
+
+### Phase 12: Replay Observability
+
+Branch: `m1-inn-28-replay-observability-runbook`
+
+Deliverables:
+
+- stable replay trace / audit summary for Unicorn, OTE, and paper-sim gates
+- runbook updates for data, execution, position, and review failure triage
+- issue activation guard for fourth-batch and later execution issues
+
+Acceptance:
+
+- replay gates expose stable stage summaries or trace objects
+- failure prefixes cover `[data]` and `[execution]` without breaking existing prefixes
+- no external logging platform, metrics backend, broker telemetry, or notification system is introduced
+
 ## 5. Test Strategy
 
 Initial tests should be small and contract-focused:
@@ -358,3 +424,10 @@ Before starting `INN-11`, verify:
 - `RiskDecision` gates `OrderIntent`.
 - Legacy `pda_engine` remains import-compatible.
 - Any field missing from contracts has a CCR instead of an ad hoc implementation.
+
+Before starting fourth-batch implementation:
+
+- `INN-25` and `INN-26` may start independently, but both must remain backlog until Patrick / 主架构师 confirms activation.
+- `INN-27` must not start until deterministic replay data exists and `CCR-0002` is accepted.
+- `INN-28` must not start until paper-sim execution has a stable acceptance surface.
+- External LLM narrative pipeline, TV paper broker, live broker, and external market-data ingestion remain out of scope.

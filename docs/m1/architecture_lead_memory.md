@@ -137,13 +137,19 @@ Runtime：
 - `INN-21`: `[M1][PLAN] 固化 HTF profile/narrative 到 TradingPlan 输入边界`
 - `INN-22`: `[M1][OTE] 打通 OTE 第二候选 setup 最小链路`
 - `INN-23`: `[M1][REPLAY] 增加 OTE replay gate 与 M1 运行手册`
+- `INN-24`: `[M1][LEAD] 收口第三批并规划第四批 work orders`
+- `INN-25`: `[M1][DATA] 建立 deterministic replay data source 与 fixture hydration`
+- `INN-26`: `[M1][CCR] 裁决 ExecutionReport / paper-sim fill contract`
+- `INN-27`: `[M1][EXECUTION] 打通 OrderIntent 到 paper-sim ExecutionReport/PositionState`
+- `INN-28`: `[M1][OBS] 增加 replay observability 与第四批 runbook gate`
 
 当前状态：
 
 - `INN-15`、`INN-11`、`INN-13`、`INN-14`、`INN-12` 已完成并集成到 `main@80450b16256f03724377b7d3c67fdd7c5709a6ef`。
 - `INN-17`、`INN-18`、`INN-19` 已完成并集成到 `main@fef291019dc5f65cf42092b2082b850a1ce2bead`。
-- `INN-20` 是本轮 Lead 收口 issue，负责更新台账并规划第三批。
-- `INN-21`、`INN-22`、`INN-23` 已创建为 backlog，不会自动触发执行 Agent。
+- `INN-21`、`INN-22`、`INN-23` 已完成并集成到 `main@84d0f2b1111cd93e80bb6ab06b7cbe03fc69fce9`。
+- `INN-24` 是本轮 Lead 收口 issue，负责更新台账并规划第四批。
+- `INN-25`、`INN-26`、`INN-27`、`INN-28` 已创建为 backlog，且未分配执行 Agent，不会自动触发实现。
 - `INN-16` 继续作为 Lead 工作台账历史记录；后续以具体 Lead issue 和 session break 同步恢复上下文。
 
 ## 9. 你的职责
@@ -208,12 +214,17 @@ docs/m1/architecture_lead_memory.md
 2. `INN-18`：补 lifecycle replay gate，失败阶段能定位到 position / review。
 3. `INN-19`：收口 planning / entry dependency 和 legacy `Setup` 命名边界。
 
-第三批建议启动顺序：
+第三批已经完成：
 
 1. `INN-21`：固化 HTF profile / narrative / `TradingPlan` 输入边界。
 2. `INN-22`：接入 OTE 第二候选 setup 最小链路。
 3. `INN-23`：补 OTE replay gate 与 M1 runbook。
 
-第三批当前保持 backlog，且未分配执行 Agent。只有 Patrick / 主架构师确认后，才分配 owner 并把对应 issue 切到 todo 以触发执行 Agent。
+第四批建议启动顺序：
 
-本批暂不启动 paper execution 或 data ingestion。原因是当前核心 contract 更需要先稳定 plan 输入边界和第二候选 setup 的可验收链路；外部依赖后置。
+1. `INN-25`：建立 deterministic replay data source 与 fixture hydration。
+2. `INN-26`：裁决 `ExecutionReport` / paper-sim fill contract，可与 `INN-25` 并行。
+3. `INN-27`：在 `INN-25` 与 `INN-26` 完成后实现 internal deterministic paper-sim execution。
+4. `INN-28`：补 replay observability 与第四批 runbook gate。
+
+第四批当前保持 backlog，且未分配执行 Agent。只有 Patrick / 主架构师确认后，才分配 owner 并把对应 issue 切到 todo 以触发执行 Agent。外部 LLM narrative pipeline、TV paper broker、live broker 和外部行情源继续后置；`INN-27` 不得在 `CCR-0002` 裁决前启动。

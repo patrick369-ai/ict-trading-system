@@ -1,6 +1,6 @@
 # Multica Workspace Registry
 
-Date: 2026-05-01
+Date: 2026-05-02
 
 ## 1. Workspace
 
@@ -65,6 +65,11 @@ Project purpose:
 | `INN-21` | `cf501af4-db8d-4637-86e1-9540c99650bc` | `[M1][PLAN] 固化 HTF profile/narrative 到 TradingPlan 输入边界` | Architecture Lead + `ict-trading-flow` |
 | `INN-22` | `b41b6e27-01f7-4380-b891-d6b43c051399` | `[M1][OTE] 打通 OTE 第二候选 setup 最小链路` | `ict-trading-flow` |
 | `INN-23` | `707fed73-5b71-4da1-8aa2-f347ac3313b1` | `[M1][REPLAY] 增加 OTE replay gate 与 M1 运行手册` | `ict-qa-replay` |
+| `INN-24` | `f97d3b39-8bb8-4a62-b2a3-9725d134e5c2` | `[M1][LEAD] 收口第三批并规划第四批 work orders` | Architecture Lead / `ict-architecture-lead` |
+| `INN-25` | `1c6e9845-1ac3-4563-9356-981dd5004e9e` | `[M1][DATA] 建立 deterministic replay data source 与 fixture hydration` | `ict-qa-replay` + `ict-market-structure` review |
+| `INN-26` | `c11836ae-209d-4b30-bd06-037d83c299b0` | `[M1][CCR] 裁决 ExecutionReport / paper-sim fill contract` | Architecture Lead / `ict-architecture-lead` |
+| `INN-27` | `d4e35cb4-e4b9-45e1-87ab-ce049b7d3e53` | `[M1][EXECUTION] 打通 OrderIntent 到 paper-sim ExecutionReport/PositionState` | `ict-trading-flow` |
+| `INN-28` | `b8156c84-8c5b-4d25-b371-5c35288b26f6` | `[M1][OBS] 增加 replay observability 与第四批 runbook gate` | `ict-qa-replay` |
 
 ## 6. Assignment Gate
 
@@ -82,18 +87,26 @@ Project purpose:
 - `INN-18` lifecycle replay gate。
 - `INN-19` planning / entry cleanup。
 
-第三批 issue 当前保持 backlog，且未分配执行 Agent：
+第三批 issue 已完成并集成到 `main@84d0f2b1111cd93e80bb6ab06b7cbe03fc69fce9`：
 
 - `INN-21` plan input boundary。
 - `INN-22` OTE minimal flow。
 - `INN-23` OTE replay gate + runbook。
+
+第四批 issue 当前保持 backlog，且未分配执行 Agent：
+
+- `INN-25` deterministic replay data source。
+- `INN-26` ExecutionReport / paper-sim fill contract CCR。
+- `INN-27` internal deterministic paper-sim execution。
+- `INN-28` replay observability + fourth-batch runbook gate。
 
 Gate 规则：
 
 - 分配给 Agent 但 status 仍为 backlog 的 issue 不作为启动信号。
 - 只有 Patrick / 主架构师确认后，才分配 execution owner 并把对应 issue 切到 todo。
 - 切到 todo 前应再次确认 branch name、write scope、forbidden scope 和是否存在 open CCR。
-- 不通过 issue comment 中的 agent mention 启动第三批，除非 Patrick / 主架构师明确要求。
+- `INN-27` 不得在 `CCR-0002` 裁决前启动。
+- 不通过 issue comment 中的 agent mention 启动第四批，除非 Patrick / 主架构师明确要求。
 
 ## 6.1 Branch Rules
 
@@ -112,6 +125,11 @@ m1-inn-20-third-batch-work-orders
 m1-inn-21-plan-input-boundary
 m1-inn-22-ote-min-flow
 m1-inn-23-ote-replay-runbook
+m1-inn-24-fourth-batch-work-orders
+m1-inn-25-deterministic-replay-data
+m1-inn-26-execution-report-ccr
+m1-inn-27-paper-sim-execution
+m1-inn-28-replay-observability-runbook
 ```
 
 如果 Git ref namespace 明确支持目录型分支，可使用 `m1/inn-15-contracts` 形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。

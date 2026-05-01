@@ -1,8 +1,8 @@
 # M1 Acceptance Scenarios
 
-Date: 2026-05-01
+Date: 2026-05-02
 
-Status: Draft v0 for `INN-13`
+Status: Draft v1 through `INN-24`
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -265,3 +265,97 @@ Acceptance 断言消息必须用以下阶段前缀定位失败：
 `[snapshot]` 用于定位 replay fixture、snapshot build warning、snapshot-visible refs 和
 OTE 所需 contract evidence。`[plan]` 用于定位 `TradingPlan` 缺失、方向、setup allow-list、
 session 和 `draw_on_liquidity` 解析问题。后续阶段沿用 Unicorn lifecycle gate 的语义。
+
+## Planned Fourth-Batch Gates
+
+第四批 gates 只有在对应 backlog issue 被 Patrick / 主架构师确认并切到 todo 后才实现。当前记录的是 acceptance surface，不是已完成能力。
+
+### M1-RP-005 Deterministic Replay Data Hydration Gate
+
+Related issue: `INN-25`
+
+Purpose:
+
+验证本地、可版本化、无网络依赖的 replay data source 可以 hydrate Unicorn / OTE replay 输入，并继续生成 contract-visible `MarketStateSnapshot`。
+
+Target flow:
+
+```text
+local replay candle fixture
+  -> Candle / CandleSeries
+  -> MarketStructureEvent
+  -> MarketStateSnapshot
+  -> existing Unicorn / OTE lifecycle gates
+```
+
+Failure stages must include:
+
+```text
+[data] / [snapshot] / [plan] / [setup] / [risk] / [order] / [position] / [review]
+```
+
+Forbidden:
+
+- 不依赖 TradingView、MCP、live feed、broker feed 或外部数据库。
+- 不读取 legacy detector 私有结构绕过 `MarketStateSnapshot`。
+- 不改变 setup / risk / order / position 业务语义。
+
+### M1-RP-006 Paper-Sim Execution Gate
+
+Related issues: `INN-26`, `INN-27`
+
+Purpose:
+
+在 `CCR-0002` 被接受后，验证 internal deterministic paper-sim execution 能把 approved `OrderIntent` 转成 accepted execution report / simulated fill，并进入 `PositionState` 与 `TradeReview`。
+
+Target flow:
+
+```text
+MarketStateSnapshot
+  -> TradingPlan
+  -> SetupDecision
+  -> TradeCandidate
+  -> RiskDecision
+  -> OrderIntent
+  -> ExecutionReport / simulated fill
+  -> PositionState
+  -> TradeReview
+```
+
+Failure stages must include:
+
+```text
+[data] / [snapshot] / [plan] / [setup] / [risk] / [order] / [execution] / [position] / [review]
+```
+
+Forbidden:
+
+- 不接 TV paper broker、live broker、Tradovate 或外部 broker API。
+- 不把 fill 语义塞进 `OrderIntent.status`。
+- 不允许 rejected risk / rejected order 生成 filled 或 open position。
+
+### M1-RP-007 Replay Observability Gate
+
+Related issue: `INN-28`
+
+Purpose:
+
+验证 Unicorn / OTE / paper-sim replay gate 能输出稳定、可断言的阶段摘要或 trace 对象，用于 issue review 和失败归因。
+
+Required trace coverage:
+
+- replay data source / fixture id
+- snapshot id and build warnings
+- plan id and allowed setup / direction
+- setup decision id and status
+- candidate id
+- risk decision id and status
+- order intent id and status
+- execution report id and status, when `CCR-0002` is accepted
+- position state id and status
+- trade review id
+
+Forbidden:
+
+- 不接外部日志平台、metrics backend、broker telemetry 或通知系统。
+- 不调用 LLM 生成复盘解释。
