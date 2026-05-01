@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from ict_trader.setup_engine.ote import decide_ote_setup
 from ict_trader.setup_engine.unicorn import decide_unicorn_setup
 
 
@@ -20,6 +21,7 @@ def test_contract_facing_flow_modules_do_not_import_detector_private_schemas() -
     modules = [
         SRC / "planning" / "models.py",
         SRC / "planning" / "flow.py",
+        SRC / "setup_engine" / "ote.py",
         SRC / "setup_engine" / "unicorn.py",
         SRC / "entry_engine" / "models.py",
         SRC / "entry_engine" / "candidates.py",
@@ -98,11 +100,12 @@ def test_entry_engine_does_not_create_order_intents() -> None:
 
 
 def test_setup_decision_entrypoint_requires_trading_plan() -> None:
-    signature = inspect.signature(decide_unicorn_setup)
+    for entrypoint in (decide_unicorn_setup, decide_ote_setup):
+        signature = inspect.signature(entrypoint)
 
-    assert "snapshot" in signature.parameters
-    assert "plan" in signature.parameters
-    assert signature.parameters["plan"].annotation == "TradingPlan"
+        assert "snapshot" in signature.parameters
+        assert "plan" in signature.parameters
+        assert signature.parameters["plan"].annotation == "TradingPlan"
 
 
 def _tree(path: Path) -> ast.Module:

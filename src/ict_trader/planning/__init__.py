@@ -17,7 +17,9 @@ from .models import (
 )
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "OTETradingFlowResult": (".flow", "OTETradingFlowResult"),
     "UnicornTradingFlowResult": (".flow", "UnicornTradingFlowResult"),
+    "run_ote_trading_flow": (".flow", "run_ote_trading_flow"),
     "run_unicorn_trading_flow": (".flow", "run_unicorn_trading_flow"),
 }
 
@@ -39,8 +41,10 @@ __all__ = [
     "SessionState",
     "TradingPlan",
     "TradingPlanBuildResult",
+    "OTETradingFlowResult",
     "UnicornTradingFlowResult",
     "WeeklyProfile",
     "build_trading_plan_from_narrative",
+    "run_ote_trading_flow",
     "run_unicorn_trading_flow",
 ]
