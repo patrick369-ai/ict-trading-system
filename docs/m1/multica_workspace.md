@@ -61,6 +61,10 @@ Project purpose:
 | `INN-17` | `849e30a6-edb1-4d91-833c-a09d4ebc703b` | `[M1][LIFECYCLE] 打通 PositionState 与 TradeReview 最小生命周期` | `ict-trading-flow` |
 | `INN-18` | `9a8d9dff-5621-4afe-99c9-c96fb281409c` | `[M1][REPLAY] 增加 PositionState/TradeReview lifecycle replay gate` | `ict-qa-replay` |
 | `INN-19` | `c264a03f-aa3c-45f8-9f47-c7d95d2c79d9` | `[M1][CLEANUP] 收口 planning/entry 依赖与 legacy Setup 命名边界` | `ict-trading-flow` |
+| `INN-20` | `fa081673-26c5-4d12-85ca-41b49479c816` | `[M1][LEAD] 收口第二批并规划第三批 work orders` | Architecture Lead / `ict-architecture-lead` |
+| `INN-21` | `cf501af4-db8d-4637-86e1-9540c99650bc` | `[M1][PLAN] 固化 HTF profile/narrative 到 TradingPlan 输入边界` | Architecture Lead + `ict-trading-flow` |
+| `INN-22` | `b41b6e27-01f7-4380-b891-d6b43c051399` | `[M1][OTE] 打通 OTE 第二候选 setup 最小链路` | `ict-trading-flow` |
+| `INN-23` | `707fed73-5b71-4da1-8aa2-f347ac3313b1` | `[M1][REPLAY] 增加 OTE replay gate 与 M1 运行手册` | `ict-qa-replay` |
 
 ## 6. Assignment Gate
 
@@ -72,17 +76,24 @@ Project purpose:
 - `INN-14` Unicorn trading flow 到 `OrderIntent`。
 - `INN-12` CCR baseline，无 open CCR。
 
-第二批 issue 当前保持 backlog：
+第二批 issue 已完成并集成到 `main@fef291019dc5f65cf42092b2082b850a1ce2bead`：
 
 - `INN-17` lifecycle。
 - `INN-18` lifecycle replay gate。
 - `INN-19` planning / entry cleanup。
 
+第三批 issue 当前保持 backlog，且未分配执行 Agent：
+
+- `INN-21` plan input boundary。
+- `INN-22` OTE minimal flow。
+- `INN-23` OTE replay gate + runbook。
+
 Gate 规则：
 
 - 分配给 Agent 但 status 仍为 backlog 的 issue 不作为启动信号。
-- 只有 Patrick / 主架构师确认后，才把对应 issue 切到 todo。
+- 只有 Patrick / 主架构师确认后，才分配 execution owner 并把对应 issue 切到 todo。
 - 切到 todo 前应再次确认 branch name、write scope、forbidden scope 和是否存在 open CCR。
+- 不通过 issue comment 中的 agent mention 启动第三批，除非 Patrick / 主架构师明确要求。
 
 ## 6.1 Branch Rules
 
@@ -97,6 +108,10 @@ m1-inn-12-ccr
 m1-inn-17-position-review-lifecycle
 m1-inn-18-lifecycle-replay-gate
 m1-inn-19-planning-entry-cleanup
+m1-inn-20-third-batch-work-orders
+m1-inn-21-plan-input-boundary
+m1-inn-22-ote-min-flow
+m1-inn-23-ote-replay-runbook
 ```
 
 如果 Git ref namespace 明确支持目录型分支，可使用 `m1/inn-15-contracts` 形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。

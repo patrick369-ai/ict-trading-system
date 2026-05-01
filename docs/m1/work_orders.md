@@ -2,15 +2,16 @@
 
 Date: 2026-05-01
 
-Status: Draft v0
+Status: Draft v1 for `INN-20`
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
 Update 2026-05-01:
 
 - 第一批主链路 work orders `INN-15`、`INN-11`、`INN-13`、`INN-14`、`INN-12` 已集成到 `main@80450b16256f03724377b7d3c67fdd7c5709a6ef` 并在 Multica 标记为 done。
-- 第二批 work orders 已创建为 backlog：`INN-17` lifecycle、`INN-18` lifecycle replay gate、`INN-19` planning / entry cleanup。
-- 第二批 issue 只有在 Patrick / 主架构师确认后才从 backlog 切到 todo，避免自动触发执行 Agent。
+- 第二批 work orders `INN-17`、`INN-18`、`INN-19` 已集成到 `main@fef291019dc5f65cf42092b2082b850a1ce2bead` 并在 Multica 标记为 done。
+- 第三批 work orders 已创建为 backlog：`INN-21` plan input boundary、`INN-22` OTE minimal flow、`INN-23` OTE replay gate + runbook。
+- 第三批 issue 只有在 Patrick / 主架构师确认后才分配执行 Agent 并从 backlog 切到 todo，避免自动触发实现 Agent。
 
 ## 1. Branch Rules
 
@@ -27,6 +28,10 @@ m1-inn-12-ccr
 m1-inn-17-position-review-lifecycle
 m1-inn-18-lifecycle-replay-gate
 m1-inn-19-planning-entry-cleanup
+m1-inn-20-third-batch-work-orders
+m1-inn-21-plan-input-boundary
+m1-inn-22-ote-min-flow
+m1-inn-23-ote-replay-runbook
 ```
 
 如果远端和本地 Git ref namespace 明确支持目录型分支，也可以使用 `m1/inn-15-contracts` 这种形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。
@@ -286,11 +291,19 @@ Branch: `m1-inn-12-ccr`
 5. `INN-13` detector / snapshot replay gate 与 full-flow replay gate。
 6. `INN-14` Unicorn trading flow 到 `OrderIntent`。
 
-第二批建议启动顺序：
+第二批已完成：
 
-1. `INN-17` 先补 `PositionState` / `TradeReview` lifecycle。
-2. `INN-18` 在 `INN-17` 可测试后补 lifecycle replay gate。
-3. `INN-19` 可与 `INN-17` 串行或短并行，但不得与 lifecycle issue 修改同一文件；主要收口 planning / entry dependency 和 legacy `Setup` 兼容边界。
+1. `INN-17` 补齐 `PositionState` / `TradeReview` 最小 lifecycle。
+2. `INN-18` 补齐 lifecycle replay gate。
+3. `INN-19` 收口 planning / entry dependency 和 legacy `Setup` 兼容边界。
+
+第三批启动顺序：
+
+1. `INN-21` 先固化 HTF profile / narrative / `TradingPlan` 输入边界。
+2. `INN-22` 在 `INN-21` 后接入 OTE 第二候选 setup 最小链路。
+3. `INN-23` 在 `INN-22` 后补 OTE replay gate 与 M1 runbook。
+
+本批暂不启动 paper execution 或 data ingestion。原因是当前 M1 更需要先稳定 plan 输入边界与第二候选 setup 的可验收链路；外部 broker / data dependency 后置，避免在核心 contract 尚未稳定时扩大故障面。
 
 ## 10. Work Order INN-17
 
@@ -300,7 +313,7 @@ Owner: `ict-trading-flow`
 
 Issue ID: `849e30a6-edb1-4d91-833c-a09d4ebc703b`
 
-Status: backlog
+Status: done
 
 Branch: `m1-inn-17-position-review-lifecycle`
 
@@ -344,7 +357,7 @@ Owner: `ict-qa-replay`
 
 Issue ID: `9a8d9dff-5621-4afe-99c9-c96fb281409c`
 
-Status: backlog
+Status: done
 
 Branch: `m1-inn-18-lifecycle-replay-gate`
 
@@ -386,7 +399,7 @@ Owner: `ict-trading-flow`
 
 Issue ID: `c264a03f-aa3c-45f8-9f47-c7d95d2c79d9`
 
-Status: backlog
+Status: done
 
 Branch: `m1-inn-19-planning-entry-cleanup`
 
@@ -425,3 +438,192 @@ Branch: `m1-inn-19-planning-entry-cleanup`
 - `entry_engine` 不创建 `ready` / `submitted` `OrderIntent`。
 - `setup_engine` 不绕过 `TradingPlan`。
 - 现有 M1 replay gates 继续通过。
+
+## 13. Work Order INN-20
+
+Title: `[M1][LEAD] 收口第二批并规划第三批 work orders`
+
+Owner: Architecture Lead
+
+Issue ID: `fa081673-26c5-4d12-85ca-41b49479c816`
+
+Status: in_review
+
+Branch: `m1-inn-20-third-batch-work-orders`
+
+### 13.1 Goal
+
+更新第二批完成状态，裁决第三批 M1 work orders，并把第三批 issue 保持在 backlog，不自动触发实现 Agent。
+
+### 13.2 Write Scope
+
+- `docs/m1/work_orders.md`
+- `docs/m1/multica_workspace.md`
+- `docs/m1/architecture_lead_memory.md`
+- `docs/m1/model_landing_plan.md`
+- `docs/session_breaks/`
+- Multica issue comments / status
+
+### 13.3 Forbidden
+
+- 不改生产代码。
+- 不直接启动第三批实现 Agent。
+- 不私改跨 context contract；如第三批实施中需要 contract 变化，先记录 CCR / ADR。
+
+### 13.4 Acceptance
+
+- `INN-17`、`INN-18`、`INN-19` 在台账中标记 done。
+- 第三批 work orders 明确 owner、branch、write scope、forbidden scope、验收标准和启动顺序。
+- 如创建第三批 issues，状态保持 backlog。
+- 在 `INN-20` 写回中文决策摘要和验证结果。
+
+## 14. Work Order INN-21
+
+Title: `[M1][PLAN] 固化 HTF profile/narrative 到 TradingPlan 输入边界`
+
+Owner: Architecture Lead + `ict-trading-flow`
+
+Issue ID: `cf501af4-db8d-4637-86e1-9540c99650bc`
+
+Status: backlog
+
+Branch: `m1-inn-21-plan-input-boundary`
+
+### 14.1 Goal
+
+在扩展 OTE 或 paper execution 前，先固化 `WeeklyProfile`、`DailyProfile`、`SessionState`、`MarketRegime`、`MarketNarrative` 到 `TradingPlan` 的输入边界，让 setup flow 只消费可校验的 plan，不直接读取 LLM 文本或 detector 私有状态。
+
+### 14.2 Inputs
+
+- `docs/m1/contracts.md`
+- `docs/bounded_contexts.md`
+- `docs/domain_dictionary.md`
+- `src/ict_trader/planning/`
+- `src/ict_trader/market_state/`
+- `tests/unit/planning/`
+- 现有 Unicorn replay gates
+
+### 14.3 Write Scope
+
+- 明确 profile / narrative / plan 的 contract-facing 字段和 fail-closed 规则。
+- 必要的 `planning` model / builder / validation tests。
+- 必要的小范围文档更新。
+
+### 14.4 Forbidden
+
+- 不实现完整 LLM narrative pipeline。
+- 不调用外部 LLM 或 broker。
+- 不新增 setup model。
+- 不改变 detector / snapshot contract，除非先提交并接受 CCR。
+
+### 14.5 Acceptance
+
+- `TradingPlan` 可以从结构化 narrative / profile 输入生成或拒绝。
+- `draw_on_liquidity` 若为 `EntityRef` 必须能在 snapshot 中解析；无法解析时 fail closed。
+- neutral / no-trade / session 不允许时不得进入 setup confirmation。
+- 既有 Unicorn lifecycle replay gate 继续通过。
+
+## 15. Work Order INN-22
+
+Title: `[M1][OTE] 打通 OTE 第二候选 setup 最小链路`
+
+Owner: `ict-trading-flow`
+
+Issue ID: `b41b6e27-01f7-4380-b891-d6b43c051399`
+
+Status: backlog
+
+Branch: `m1-inn-22-ote-min-flow`
+
+### 15.1 Goal
+
+在 `TradingPlan` 输入边界稳定后，把 OTE 作为 M1 第二候选 setup 接入 contract-facing 主链路：
+
+```text
+MarketStateSnapshot + TradingPlan
+  -> SetupDecision(OTE)
+  -> TradeCandidate
+  -> RiskDecision
+  -> OrderIntent
+```
+
+### 15.2 Inputs
+
+- `docs/m1/contracts.md`
+- `docs/m1/work_orders.md`
+- `src/ict_trader/setup_engine/`
+- `src/ict_trader/entry_engine/`
+- `src/ict_trader/planning/`
+- `src/ict_trader/risk_engine/`
+- `src/ict_trader/order_engine/`
+- existing legacy `entry_engine.ote` tests
+
+### 15.3 Write Scope
+
+- 新增 contract-facing OTE `SetupDecision` 判定。
+- 新增 OTE `TradeCandidate` builder 或最小 adapter。
+- 复用现有 `RiskDecision` 与 `OrderIntent` gate。
+- 对应 unit tests。
+
+### 15.4 Forbidden
+
+- 不重写 legacy `OTEEntryDetector`。
+- 不读取 `pda_engine` / detector 私有模型作为 M1 主链路输入。
+- 不提交 paper / live broker order。
+- 不改变 Unicorn flow 语义。
+- 不改变 `MarketStructureEvent` 或 `MarketStateSnapshot` contract，除非先提交并接受 CCR。
+
+### 15.5 Acceptance
+
+- `TradingPlan.allowed_setups=[OTE]` 且 snapshot 含 `ote_zone`、反应区和目标流动性时，可生成 OTE `SetupDecision.confirmed`。
+- 缺 plan、方向不允许、缺 `ote_zone` 或缺目标流动性时 fail closed。
+- 风控拒绝时不得生成 `ready` / `submitted` `OrderIntent`。
+- legacy `entry_engine.ote` 只能作为 compatibility，不成为可下单信号。
+- 既有 Unicorn lifecycle replay gate 继续通过。
+
+## 16. Work Order INN-23
+
+Title: `[M1][REPLAY] 增加 OTE replay gate 与 M1 运行手册`
+
+Owner: `ict-qa-replay`
+
+Issue ID: `707fed73-5b71-4da1-8aa2-f347ac3313b1`
+
+Status: backlog
+
+Branch: `m1-inn-23-ote-replay-runbook`
+
+### 16.1 Goal
+
+在 OTE contract-facing flow 可运行后，补 OTE replay acceptance gate，并新增 M1 runbook，记录本阶段如何运行 Unicorn / OTE gates、如何判断失败阶段、如何恢复 issue 状态。
+
+第三批在 paper execution / data ingestion / runbook 三者中选择 runbook：paper execution 和数据接入先后置，避免在 OTE 与 plan 输入边界稳定前扩大外部依赖。
+
+### 16.2 Inputs
+
+- `docs/m1/acceptance_scenarios.md`
+- `docs/m1/work_orders.md`
+- `tests/acceptance/`
+- `tests/fixtures/`
+- `INN-21` / `INN-22` 交付物
+
+### 16.3 Write Scope
+
+- OTE replay fixture。
+- OTE acceptance gate。
+- `docs/m1/acceptance_scenarios.md` 更新。
+- 新增或更新 M1 runbook 文档。
+
+### 16.4 Forbidden
+
+- 不修改 production flow 语义来迁就测试。
+- 不读取 legacy detector 私有结构。
+- 不接真实 broker、paper broker 或外部行情源。
+- 不新增 data ingestion pipeline。
+
+### 16.5 Acceptance
+
+- 一条命令可以运行 OTE replay gate，覆盖 `snapshot -> plan -> setup -> candidate -> risk -> order -> position -> review`。
+- 断言失败信息必须能区分 `[snapshot]`、`[plan]`、`[setup]`、`[risk]`、`[order]`、`[position]`、`[review]`。
+- runbook 记录 Unicorn / OTE gates、常用测试命令、issue 启动 gate 和禁止事项。
+- 既有 Unicorn lifecycle replay gate 继续通过。

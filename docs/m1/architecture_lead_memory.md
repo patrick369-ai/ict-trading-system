@@ -133,12 +133,18 @@ Runtime：
 - `INN-17`: `[M1][LIFECYCLE] 打通 PositionState 与 TradeReview 最小生命周期`
 - `INN-18`: `[M1][REPLAY] 增加 PositionState/TradeReview lifecycle replay gate`
 - `INN-19`: `[M1][CLEANUP] 收口 planning/entry 依赖与 legacy Setup 命名边界`
+- `INN-20`: `[M1][LEAD] 收口第二批并规划第三批 work orders`
+- `INN-21`: `[M1][PLAN] 固化 HTF profile/narrative 到 TradingPlan 输入边界`
+- `INN-22`: `[M1][OTE] 打通 OTE 第二候选 setup 最小链路`
+- `INN-23`: `[M1][REPLAY] 增加 OTE replay gate 与 M1 运行手册`
 
 当前状态：
 
 - `INN-15`、`INN-11`、`INN-13`、`INN-14`、`INN-12` 已完成并集成到 `main@80450b16256f03724377b7d3c67fdd7c5709a6ef`。
-- `INN-17`、`INN-18`、`INN-19` 已创建为 backlog，不会自动触发执行 Agent。
-- `INN-16` 继续作为 Lead 工作台账和下一步计划同步 issue。
+- `INN-17`、`INN-18`、`INN-19` 已完成并集成到 `main@fef291019dc5f65cf42092b2082b850a1ce2bead`。
+- `INN-20` 是本轮 Lead 收口 issue，负责更新台账并规划第三批。
+- `INN-21`、`INN-22`、`INN-23` 已创建为 backlog，不会自动触发执行 Agent。
+- `INN-16` 继续作为 Lead 工作台账历史记录；后续以具体 Lead issue 和 session break 同步恢复上下文。
 
 ## 9. 你的职责
 
@@ -194,12 +200,20 @@ docs/m1/architecture_lead_memory.md
 2. `MarketStateSnapshot` builder。
 3. `TradingPlan` / `SetupDecision` / `TradeCandidate` / `RiskDecision` / `OrderIntent`。
 4. Unicorn detector snapshot gate 和 full-flow replay gate。
-5. 365 个相关测试通过，保留 1 个既有 `asyncio_mode` warning。
+5. 第一批曾验证 365 个相关测试通过，第二批合并后验证提升到 382 passed，保留既有 warning。
 
-第二批建议启动顺序：
+第二批已经完成：
 
 1. `INN-17`：补 `PositionState` 与 `TradeReview` 最小 lifecycle。
-2. `INN-18`：补 lifecycle replay gate，失败阶段必须能定位到 position / review。
+2. `INN-18`：补 lifecycle replay gate，失败阶段能定位到 position / review。
 3. `INN-19`：收口 planning / entry dependency 和 legacy `Setup` 命名边界。
 
-第二批 issue 当前保持 backlog。只有 Patrick / 主架构师确认后，才把对应 issue 切到 todo 以触发执行 Agent。
+第三批建议启动顺序：
+
+1. `INN-21`：固化 HTF profile / narrative / `TradingPlan` 输入边界。
+2. `INN-22`：接入 OTE 第二候选 setup 最小链路。
+3. `INN-23`：补 OTE replay gate 与 M1 runbook。
+
+第三批当前保持 backlog，且未分配执行 Agent。只有 Patrick / 主架构师确认后，才分配 owner 并把对应 issue 切到 todo 以触发执行 Agent。
+
+本批暂不启动 paper execution 或 data ingestion。原因是当前核心 contract 更需要先稳定 plan 输入边界和第二候选 setup 的可验收链路；外部依赖后置。

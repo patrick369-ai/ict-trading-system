@@ -2,7 +2,7 @@
 
 Date: 2026-05-01
 
-Status: Draft v0 for `INN-15`
+Status: Draft v1 for `INN-20`
 
 本文把 `docs/m1/contracts.md` 转成代码落地顺序。它不是 implementation spec 的替代品，而是给 `INN-11`、`INN-14`、`INN-13` 避免写偏的工程边界。
 
@@ -257,6 +257,55 @@ Deliverables:
 Acceptance:
 
 - failure location distinguishes detector, snapshot, setup, risk, order, position, review
+
+### Phase 5: Plan Input Boundary
+
+Branch: `m1-inn-21-plan-input-boundary`
+
+Deliverables:
+
+- structure-to-plan input boundary for `WeeklyProfile`, `DailyProfile`, `SessionState`, `MarketRegime`, and `MarketNarrative`
+- fail-closed `TradingPlan` validation or builder path
+- unit tests for neutral / no-trade / unresolved DOL inputs
+
+Acceptance:
+
+- setup flow still consumes only `TradingPlan` and `MarketStateSnapshot`
+- unresolved `draw_on_liquidity` cannot enter an executable plan
+- existing Unicorn lifecycle replay gate still passes
+
+### Phase 6: OTE Minimal Flow
+
+Branch: `m1-inn-22-ote-min-flow`
+
+Deliverables:
+
+- contract-facing OTE `SetupDecision`
+- OTE `TradeCandidate` builder or minimal adapter
+- reuse of existing `RiskDecision` and `OrderIntent` gates
+- unit tests for happy path and fail-closed paths
+
+Acceptance:
+
+- OTE uses `MarketStateSnapshot + TradingPlan`, not legacy detector private models
+- missing `ote_zone` / target liquidity / allowed setup fails closed
+- rejected risk cannot produce ready or submitted order intent
+
+### Phase 7: OTE Replay And Runbook
+
+Branch: `m1-inn-23-ote-replay-runbook`
+
+Deliverables:
+
+- OTE replay fixture
+- OTE acceptance gate through `PositionState` and `TradeReview`
+- M1 runbook for Unicorn / OTE gates and issue activation rules
+
+Acceptance:
+
+- one command runs the OTE lifecycle replay gate
+- assertion prefixes distinguish snapshot, plan, setup, risk, order, position, and review
+- no paper broker or data ingestion dependency is introduced in this phase
 
 ## 5. Test Strategy
 

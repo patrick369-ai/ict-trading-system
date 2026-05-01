@@ -82,3 +82,5 @@ Accepted / Rejected / Deferred，附理由。
 - `PositionState.lifecycle_events` 是否需要固定 event kind / status 词表。
 - 是否需要在 `PositionState` 前新增独立 `ExecutionReport` contract，避免把 broker / replay fill 语义塞进 `OrderIntent`。
 - `TradeReview.plan_adherence` 是否需要从自由文本收敛为 enum。
+- `INN-21` 是否需要把 `WeeklyProfile`、`DailyProfile`、`SessionState`、`MarketRegime` 从 `MarketNarrative` 的 string 字段收敛为独立 enum / model。
+- `INN-22` 如发现 OTE 需要 `TradingPlan` 或 `MarketStateSnapshot` 新字段，必须先提出 CCR，不得在 OTE flow 中私加 contract。
