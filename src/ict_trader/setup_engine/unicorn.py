@@ -1,0 +1,198 @@
+"""Deterministic Unicorn setup decision over M1 contracts."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import datetime
+
+from ..entry_engine.models import SetupModel
+from ..market_state.models import MarketStateSnapshot
+from ..market_structure.models import Direction, EntityRef, EventStatus, MarketStructureEvent
+from ..planning.models import TradingPlan
+from .models import SetupDecision, SetupDecisionStatus
+
+
+def decide_unicorn_setup(
+    snapshot: MarketStateSnapshot,
+    plan: TradingPlan,
+    *,
+    decided_at: datetime | None = None,
+) -> SetupDecision:
+    """Return a fail-closed Unicorn ``SetupDecision`` from public contracts only."""
+
+    missing: list[str] = []
+    invalidation: list[str] = []
+    explain: list[str] = []
+
+    if plan.symbol != snapshot.symbol:
+        invalidation.append("TradingPlan.symbol does not match MarketStateSnapshot.symbol")
+    if SetupModel.UNICORN not in plan.allowed_setups:
+        missing.append("TradingPlan.allowed_setups does not include UNICORN")
+    if plan.no_trade_conditions:
+        invalidation.extend(
+            f"no_trade_condition: {condition}" for condition in plan.no_trade_conditions
+        )
+
+    direction = _select_direction(snapshot, plan, missing, invalidation)
+    evidence: list[EntityRef] = []
+    if direction is not None:
+        visible_events = [*snapshot.active_events, *snapshot.recent_events]
+        fvg = _latest_confirmed_event(visible_events, event_types={"fvg"}, direction=direction)
+        reaction = _latest_confirmed_event(
+            visible_events,
+            event_types={"breaker_block", "order_block"},
+            direction=direction,
+        )
+        shift = _latest_confirmed_event(
+            visible_events,
+            event_types={"mss", "bos"},
+            direction=direction,
+        )
+        displacement = _latest_confirmed_event(
+            visible_events,
+            event_types={"displacement"},
+            direction=direction,
+        )
+        sweep = _latest_confirmed_event(
+            visible_events,
+            event_types={"liquidity_sweep"},
+            direction=_opposite(direction),
+        )
+        target_liquidity = _target_liquidity(snapshot, direction)
+
+        _require_event(missing, "confirmed bullish/bearish fvg", fvg)
+        _require_event(missing, "confirmed breaker_block or order_block", reaction)
+        _require_event(missing, "confirmed mss or bos", shift)
+        _require_event(missing, "confirmed displacement", displacement)
+        _require_event(missing, "confirmed prior liquidity_sweep", sweep)
+        _require_event(missing, "confirmed opposing liquidity target", target_liquidity)
+
+        if fvg is not None and fvg.price_zone is None:
+            missing.append("fvg.price_zone is required")
+        if reaction is not None and reaction.price_zone is None:
+            missing.append("breaker_block/order_block.price_zone is required")
+        if target_liquidity is not None and target_liquidity.price_level is None:
+            missing.append("opposing liquidity target price_level is required")
+
+        evidence = _dedupe_refs(
+            event.ref
+            for event in (fvg, reaction, shift, displacement, sweep, target_liquidity)
+            if event is not None
+        )
+        if sweep is not None:
+            evidence = _dedupe_refs([*evidence, *sweep.source_refs])
+
+    if missing:
+        explain.append("Unicorn setup failed closed because required contract evidence is missing")
+    elif invalidation:
+        explain.append("Unicorn setup invalidated by plan or symbol constraints")
+    else:
+        explain.append("Unicorn setup confirmed from MarketStateSnapshot and TradingPlan")
+
+    status = SetupDecisionStatus.CONFIRMED
+    if missing:
+        status = SetupDecisionStatus.NOT_APPLICABLE
+    elif invalidation:
+        status = SetupDecisionStatus.INVALIDATED
+
+    return SetupDecision(
+        snapshot_id=snapshot.id,
+        plan_id=plan.id,
+        setup_model=SetupModel.UNICORN,
+        status=status,
+        direction=direction,
+        decided_at=decided_at or snapshot.as_of,
+        evidence=evidence if status == SetupDecisionStatus.CONFIRMED else [],
+        missing_requirements=missing,
+        invalidation=invalidation,
+        explain=explain,
+    )
+
+
+def _select_direction(
+    snapshot: MarketStateSnapshot,
+    plan: TradingPlan,
+    missing: list[str],
+    invalidation: list[str],
+) -> Direction | None:
+    if not plan.allowed_directions:
+        missing.append("TradingPlan.allowed_directions is empty")
+        return None
+
+    snapshot_direction = snapshot.structure_map.current_direction
+    if snapshot_direction is None or snapshot_direction == Direction.NEUTRAL:
+        missing.append("MarketStateSnapshot.structure_map.current_direction is not directional")
+        return None
+    if snapshot_direction not in plan.allowed_directions:
+        invalidation.append(
+            "snapshot direction "
+            f"{snapshot_direction.value} is not allowed by TradingPlan.allowed_directions"
+        )
+        return snapshot_direction
+    return snapshot_direction
+
+
+def _latest_confirmed_event(
+    events: Iterable[MarketStructureEvent],
+    *,
+    event_types: set[str],
+    direction: Direction,
+) -> MarketStructureEvent | None:
+    matches = [
+        event
+        for event in events
+        if event.event_type in event_types
+        and event.direction == direction
+        and event.status == EventStatus.CONFIRMED
+    ]
+    if not matches:
+        return None
+    return max(matches, key=lambda event: event.confirmed_at or event.formed_at)
+
+
+def _target_liquidity(
+    snapshot: MarketStateSnapshot,
+    direction: Direction,
+) -> MarketStructureEvent | None:
+    ref = (
+        snapshot.liquidity_map.nearest_bsl
+        if direction == Direction.BULLISH
+        else snapshot.liquidity_map.nearest_ssl
+    )
+    if ref is None:
+        return None
+    event = snapshot.resolve_ref(ref)
+    if (
+        event is None
+        or event.status != EventStatus.CONFIRMED
+        or event.direction != direction
+    ):
+        return None
+    return event
+
+
+def _require_event(
+    missing: list[str],
+    requirement: str,
+    event: MarketStructureEvent | None,
+) -> None:
+    if event is None:
+        missing.append(requirement)
+
+
+def _opposite(direction: Direction) -> Direction:
+    return Direction.BEARISH if direction == Direction.BULLISH else Direction.BULLISH
+
+
+def _dedupe_refs(refs: Iterable[EntityRef]) -> list[EntityRef]:
+    out: list[EntityRef] = []
+    seen: set[EntityRef] = set()
+    for ref in refs:
+        if ref in seen:
+            continue
+        out.append(ref)
+        seen.add(ref)
+    return out
+
+
+__all__ = ["decide_unicorn_setup"]

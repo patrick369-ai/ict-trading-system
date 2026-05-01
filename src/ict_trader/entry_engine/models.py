@@ -24,9 +24,10 @@ from enum import StrEnum
 from typing import Any
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..data_pipeline.models import Timeframe
+from ..market_structure.models import Direction, EntityRef, PriceZone
 from ..pda_engine.models import FVGDirection
 
 
@@ -207,3 +208,63 @@ class Setup(BaseModel):
             "explain": list(self.explain),
             "supporting": {k: str(v) for k, v in self.supporting_atom_refs.items()},
         }
+
+
+class TradeCandidate(BaseModel):
+    """M1 contract: setup wrapped into a risk-ready trade candidate."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    setup_decision_id: UUID
+    plan_id: UUID
+    symbol: str
+    direction: Direction
+    entry_zone: PriceZone | None = None
+    entry_price: Decimal
+    stop_price: Decimal
+    target_prices: list[Decimal] = Field(min_length=1)
+    expires_at: datetime | None = None
+    confluence_score: Decimal | None = None
+    evidence: list[EntityRef] = Field(default_factory=list)
+    created_at: datetime
+
+    @field_validator("direction")
+    @classmethod
+    def _disallow_neutral_direction(cls, value: Direction) -> Direction:
+        if value == Direction.NEUTRAL:
+            raise ValueError("TradeCandidate.direction cannot be neutral")
+        return value
+
+    @field_validator("created_at", "expires_at")
+    @classmethod
+    def _require_aware_datetimes(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("TradeCandidate datetime fields must be timezone-aware")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_trade_arithmetic(self) -> TradeCandidate:
+        if self.direction == Direction.BULLISH:
+            if self.stop_price >= self.entry_price:
+                raise ValueError("bullish TradeCandidate requires stop_price < entry_price")
+            wrong_side_targets = [
+                target for target in self.target_prices if target <= self.entry_price
+            ]
+            if wrong_side_targets:
+                raise ValueError("bullish TradeCandidate targets must be above entry_price")
+        else:
+            if self.stop_price <= self.entry_price:
+                raise ValueError("bearish TradeCandidate requires stop_price > entry_price")
+            wrong_side_targets = [
+                target for target in self.target_prices if target >= self.entry_price
+            ]
+            if wrong_side_targets:
+                raise ValueError("bearish TradeCandidate targets must be below entry_price")
+        return self
+
+    @property
+    def risk_per_unit(self) -> Decimal:
+        return abs(self.entry_price - self.stop_price)

@@ -23,6 +23,8 @@ from .engine import SetupStateEngine, SetupStateEngineConfig
 from .models import (
     EXIT_REASONS,
     InstrumentSpec,
+    SetupDecision,
+    SetupDecisionStatus,
     SetupTransitionEvent,
     SimulatedTrade,
     TransitionReason,
@@ -33,6 +35,8 @@ __all__ = [
     "EXIT_REASONS",
     "InstrumentSpec",
     "SetupSimulator",
+    "SetupDecision",
+    "SetupDecisionStatus",
     "SetupStateEngine",
     "SetupStateEngineConfig",
     "SetupTransitionEvent",

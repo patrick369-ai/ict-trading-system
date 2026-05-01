@@ -14,7 +14,7 @@ in v1.
 """
 
 from .base import AtomSnapshot, EntryDetectorError, EntryDetectorProtocol
-from .models import Setup, SetupModel, SetupQualityFlags, SetupState
+from .models import Setup, SetupModel, SetupQualityFlags, SetupState, TradeCandidate
 from .ote import OTEEntryConfig, OTEEntryDetector
 from .unicorn import UnicornEntryConfig, UnicornEntryDetector
 
@@ -28,6 +28,7 @@ __all__ = [
     "SetupModel",
     "SetupQualityFlags",
     "SetupState",
+    "TradeCandidate",
     "UnicornEntryConfig",
     "UnicornEntryDetector",
 ]

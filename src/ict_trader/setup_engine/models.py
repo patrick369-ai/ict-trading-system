@@ -8,9 +8,10 @@ from enum import StrEnum
 from typing import Final
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..entry_engine.models import SetupModel, SetupState
+from ..market_structure.models import Direction, EntityRef
 from ..pda_engine.models import FVGDirection
 
 
@@ -27,6 +28,61 @@ class TransitionReason(StrEnum):
     EXPIRED_NO_TRIGGER = "expired_no_trigger"  # ARMED → EXPIRED (entry_wait_bars)
     INVALIDATED_SL_BREACH = "invalidated_sl_breach"  # ARMED → INVALIDATED (close past SL)
     BIAS_FLIPPED = "bias_flipped"  # ARMED/FILLED → INVALIDATED (v1; placeholder)
+
+
+class SetupDecisionStatus(StrEnum):
+    """Contract status for setup-level decisions."""
+
+    NOT_APPLICABLE = "not_applicable"
+    CANDIDATE = "candidate"
+    CONFIRMED = "confirmed"
+    INVALIDATED = "invalidated"
+    EXPIRED = "expired"
+
+
+class SetupDecision(BaseModel):
+    """M1 contract: setup validity before a trade candidate exists."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    snapshot_id: UUID
+    plan_id: UUID
+    setup_model: SetupModel
+    status: SetupDecisionStatus
+    direction: Direction | None = None
+    decided_at: datetime
+    evidence: list[EntityRef] = Field(default_factory=list)
+    missing_requirements: list[str] = Field(default_factory=list)
+    invalidation: list[str] = Field(default_factory=list)
+    explain: list[str] = Field(default_factory=list)
+
+    @field_validator("direction")
+    @classmethod
+    def _disallow_neutral_direction(cls, value: Direction | None) -> Direction | None:
+        if value == Direction.NEUTRAL:
+            raise ValueError("SetupDecision.direction cannot be neutral")
+        return value
+
+    @field_validator("decided_at")
+    @classmethod
+    def _require_aware_decided_at(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("decided_at must be timezone-aware")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_confirmed_decision(self) -> SetupDecision:
+        if self.status == SetupDecisionStatus.CONFIRMED:
+            if self.direction is None:
+                raise ValueError("confirmed SetupDecision requires direction")
+            if not self.evidence:
+                raise ValueError("confirmed SetupDecision requires evidence")
+            if self.missing_requirements:
+                raise ValueError("confirmed SetupDecision cannot have missing requirements")
+            if self.invalidation:
+                raise ValueError("confirmed SetupDecision cannot have invalidation")
+        return self
 
 
 # Aggregate exit_reasons surface in SimulatedTrade — subset of TransitionReason
