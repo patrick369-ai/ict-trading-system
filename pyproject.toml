@@ -59,6 +59,7 @@ warn_unused_configs = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+pythonpath = ["src"]
 testpaths = ["tests"]
 markers = [
     "requires_tv: integration test that needs a live TradingView Desktop + CDP:9222 + tradingview-mcp",
