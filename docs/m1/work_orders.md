@@ -1,12 +1,12 @@
 # M1 Work Orders
 
-Date: 2026-05-02
+Date: 2026-05-01
 
 Status: Draft v2 for `INN-24`
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
-Update 2026-05-02:
+Update 2026-05-01:
 
 - 第一批主链路 work orders `INN-15`、`INN-11`、`INN-13`、`INN-14`、`INN-12` 已集成到 `main@80450b16256f03724377b7d3c67fdd7c5709a6ef` 并在 Multica 标记为 done。
 - 第二批 work orders `INN-17`、`INN-18`、`INN-19` 已集成到 `main@fef291019dc5f65cf42092b2082b850a1ce2bead` 并在 Multica 标记为 done。

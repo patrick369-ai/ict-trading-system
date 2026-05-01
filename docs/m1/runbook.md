@@ -1,6 +1,6 @@
 # M1 Replay Runbook
 
-Date: 2026-05-02
+Date: 2026-05-01
 
 Status: Draft v1 through `INN-24`
 

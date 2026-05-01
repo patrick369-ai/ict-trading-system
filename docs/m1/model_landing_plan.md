@@ -1,6 +1,6 @@
 # M1 Code Model Landing Plan
 
-Date: 2026-05-02
+Date: 2026-05-01
 
 Status: Draft v2 for `INN-24`
 
