@@ -67,3 +67,54 @@ Unicorn M1 detector output 必须包含：
 ```text
 detector / snapshot / setup / risk / order / position / review
 ```
+
+## M1-RP-002 Unicorn Full Flow Replay Gate
+
+### Purpose
+
+验证第一阶段 `MarketStateSnapshot` fixture 可以作为 Trading Flow 输入，确定性跑通：
+
+```text
+MarketStateSnapshot + TradingPlan
+  -> SetupDecision
+  -> TradeCandidate
+  -> RiskDecision
+  -> OrderIntent
+```
+
+### Scope
+
+本阶段覆盖 `setup`、`risk`、`order` gate，不覆盖 broker submission、`PositionState` 或 `TradeReview`。
+
+测试只消费 contract-visible API：
+
+- `MarketStateSnapshot`
+- `TradingPlan`
+- `run_unicorn_trading_flow`
+- `SetupDecision`
+- `TradeCandidate`
+- `RiskDecision`
+- `OrderIntent`
+
+不得读取 `pda_engine` 或 detector 私有模型，也不得为了测试通过修改 production flow 语义。
+
+### Command
+
+```bash
+pytest tests/acceptance/test_m1_unicorn_full_flow_replay_gate.py
+```
+
+### Scenarios
+
+- bullish happy path: `SetupDecision.confirmed`、`TradeCandidate`、`RiskDecision.approved`、`OrderIntent.ready`。
+- no-plan fail closed: 不生成 `SetupDecision`、`TradeCandidate`、`RiskDecision` 或 `OrderIntent`。
+- empty-direction plan fail closed: 生成 `not_applicable` `SetupDecision`，不得生成 `TradeCandidate` 或 order。
+- risk reject: 允许生成 `TradeCandidate`，但 `RiskDecision.rejected` 时不得生成 `ready` / `submitted` `OrderIntent`。
+
+### Failure Stages
+
+Acceptance 断言消息必须用以下阶段前缀定位失败：
+
+```text
+[detector] / [snapshot] / [setup] / [risk] / [order]
+```

@@ -8,6 +8,7 @@ from decimal import Decimal
 from uuid import NAMESPACE_URL, uuid5
 
 from ict_trader.data_pipeline.models import Candle, Timeframe
+from ict_trader.entry_engine import SetupModel
 from ict_trader.market_state import MarketStateSnapshot, build_market_state_snapshot
 from ict_trader.market_structure import (
     Direction,
@@ -17,6 +18,7 @@ from ict_trader.market_structure import (
     MarketStructureEvent,
     PriceZone,
 )
+from ict_trader.planning.models import RiskBudget, TradingPlan
 
 SYMBOL = "MNQ"
 BASE_TIMEFRAME = Timeframe.M1
@@ -43,6 +45,37 @@ class M1UnicornReplayFixture:
             data_watermark=self.data_watermark,
             events=self.detector_events,
             recent_candles=self.recent_candles,
+        )
+
+    def build_trading_plan(
+        self,
+        snapshot: MarketStateSnapshot,
+        *,
+        allowed_directions: list[Direction] | None = None,
+        allowed_setups: list[SetupModel] | None = None,
+        allow_new_positions: bool = True,
+        max_risk_pct_per_trade: Decimal = Decimal("1"),
+        max_daily_loss_pct: Decimal | None = Decimal("3"),
+        max_open_positions: int = 1,
+        no_trade_conditions: list[str] | None = None,
+    ) -> TradingPlan:
+        return TradingPlan(
+            symbol=snapshot.symbol,
+            trading_date=snapshot.as_of.date(),
+            allowed_directions=(
+                [Direction.BULLISH] if allowed_directions is None else allowed_directions
+            ),
+            allowed_setups=[SetupModel.UNICORN] if allowed_setups is None else allowed_setups,
+            allowed_sessions=["NY"],
+            draw_on_liquidity=snapshot.liquidity_map.nearest_bsl,
+            no_trade_conditions=no_trade_conditions or [],
+            risk_budget=RiskBudget(
+                max_risk_pct_per_trade=max_risk_pct_per_trade,
+                max_daily_loss_pct=max_daily_loss_pct,
+                max_open_positions=max_open_positions,
+                allow_new_positions=allow_new_positions,
+            ),
+            created_at=snapshot.as_of,
         )
 
 
