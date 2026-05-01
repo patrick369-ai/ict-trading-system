@@ -21,6 +21,8 @@ legacy detector output
   -> TradeCandidate
   -> RiskDecision
   -> OrderIntent
+  -> PositionState
+  -> TradeReview
 ```
 
 禁止顺序：
@@ -258,7 +260,32 @@ Acceptance:
 
 - failure location distinguishes detector, snapshot, setup, risk, order, position, review
 
-### Phase 5: Plan Input Boundary
+### Phase 5: Lifecycle And Boundary Cleanup
+
+Branches:
+
+```text
+m1-inn-17-position-review-lifecycle
+m1-inn-18-lifecycle-replay-gate
+m1-inn-19-planning-entry-cleanup
+```
+
+Deliverables:
+
+- minimal `PositionState` lifecycle from `OrderIntent`
+- minimal `TradeReview` skeleton linked to plan, setup, candidate, risk, order, and position
+- lifecycle replay gate with position / review failure localization
+- planning / entry / setup import boundary tests
+- legacy `entry_engine.Setup` compatibility boundary
+
+Acceptance:
+
+- non-approved risk or rejected order intent cannot create open position
+- replay gate covers order, position, and review stages
+- contract-facing packages import without planning / order / risk cycles
+- existing Unicorn detector snapshot and full-flow gates still pass
+
+### Phase 6: Plan Input Boundary
 
 Branch: `m1-inn-21-plan-input-boundary`
 
@@ -274,7 +301,7 @@ Acceptance:
 - unresolved `draw_on_liquidity` cannot enter an executable plan
 - existing Unicorn lifecycle replay gate still passes
 
-### Phase 6: OTE Minimal Flow
+### Phase 7: OTE Minimal Flow
 
 Branch: `m1-inn-22-ote-min-flow`
 
@@ -291,7 +318,7 @@ Acceptance:
 - missing `ote_zone` / target liquidity / allowed setup fails closed
 - rejected risk cannot produce ready or submitted order intent
 
-### Phase 7: OTE Replay And Runbook
+### Phase 8: OTE Replay And Runbook
 
 Branch: `m1-inn-23-ote-replay-runbook`
 

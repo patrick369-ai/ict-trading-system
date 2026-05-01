@@ -136,11 +136,11 @@ m1-inn-23-ote-replay-runbook
   - Description: `ICT Trading System repository for M1 vertical slice`
 - Multica CLI 当前只暴露 `repo checkout <url>`，未看到 CLI 级 `repo add`。本次通过 workspace API 写入 `repos` 字段完成绑定。
 
-待决策：
+已验证：
 
-- 验证 Agent task 内 `multica repo checkout https://github.com/patrick369-ai/ict-trading-system.git` 可以成功创建 worktree。
+- Agent task 内 `multica repo checkout https://github.com/patrick369-ai/ict-trading-system.git` 可以成功创建专用 worktree。
 
-建议优先级：
+操作规则：
 
 1. 优先让 Multica 使用 remote repo checkout。
 2. 不建议让 Agent 长期直接改共享工作区，除非只做探索或只读分析。

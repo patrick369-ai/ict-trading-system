@@ -447,7 +447,7 @@ Owner: Architecture Lead
 
 Issue ID: `fa081673-26c5-4d12-85ca-41b49479c816`
 
-Status: in_review
+Status: done
 
 Branch: `m1-inn-20-third-batch-work-orders`
 
