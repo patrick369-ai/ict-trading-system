@@ -3,7 +3,18 @@
 from importlib import import_module
 from typing import Any
 
-from .models import MarketNarrative, RiskBudget, TradingPlan
+from .builder import build_trading_plan_from_narrative
+from .models import (
+    DailyProfile,
+    MarketNarrative,
+    MarketRegime,
+    RiskBudget,
+    SessionPermission,
+    SessionState,
+    TradingPlan,
+    TradingPlanBuildResult,
+    WeeklyProfile,
+)
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "UnicornTradingFlowResult": (".flow", "UnicornTradingFlowResult"),
@@ -20,9 +31,16 @@ def __getattr__(name: str) -> Any:
     return value
 
 __all__ = [
+    "DailyProfile",
     "MarketNarrative",
+    "MarketRegime",
     "RiskBudget",
+    "SessionPermission",
+    "SessionState",
     "TradingPlan",
+    "TradingPlanBuildResult",
     "UnicornTradingFlowResult",
+    "WeeklyProfile",
+    "build_trading_plan_from_narrative",
     "run_unicorn_trading_flow",
 ]

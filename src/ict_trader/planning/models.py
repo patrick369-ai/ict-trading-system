@@ -4,12 +4,84 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
+from enum import StrEnum
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..core import SetupModel
 from ..market_structure.models import Direction, EntityRef
+
+
+class WeeklyProfile(StrEnum):
+    """Contract-facing weekly profile variants allowed into plan building."""
+
+    UNKNOWN = "unknown"
+    I_CLASSIC_TUESDAY_LOW = "I_CLASSIC_TUESDAY_LOW"
+    II_CLASSIC_TUESDAY_HIGH = "II_CLASSIC_TUESDAY_HIGH"
+    III_WEDNESDAY_LOW = "III_WEDNESDAY_LOW"
+    IV_WEDNESDAY_HIGH = "IV_WEDNESDAY_HIGH"
+    V_CONSOLIDATION_THU_BULLISH_REVERSAL = "V_CONSOLIDATION_THU_BULLISH_REVERSAL"
+    VI_CONSOLIDATION_THU_BEARISH_REVERSAL = "VI_CONSOLIDATION_THU_BEARISH_REVERSAL"
+    VII_CONSOLIDATION_MIDWEEK_RALLY = "VII_CONSOLIDATION_MIDWEEK_RALLY"
+    VIII_CONSOLIDATION_MIDWEEK_DECLINE = "VIII_CONSOLIDATION_MIDWEEK_DECLINE"
+    IX_SEEK_AND_DESTROY_BULLISH_FRIDAY = "IX_SEEK_AND_DESTROY_BULLISH_FRIDAY"
+    X_SEEK_AND_DESTROY_BEARISH_FRIDAY = "X_SEEK_AND_DESTROY_BEARISH_FRIDAY"
+    XI_WEDNESDAY_WEEKLY_BULLISH_REVERSAL = "XI_WEDNESDAY_WEEKLY_BULLISH_REVERSAL"
+    XII_WEDNESDAY_WEEKLY_BEARISH_REVERSAL = "XII_WEDNESDAY_WEEKLY_BEARISH_REVERSAL"
+
+
+class DailyProfile(StrEnum):
+    """Contract-facing daily candle delivery profile variants."""
+
+    UNKNOWN = "unknown"
+    T1_TREND_BULLISH_OLHC = "T1_TREND_BULLISH_OLHC"
+    T2_TREND_BEARISH_OHLC = "T2_TREND_BEARISH_OHLC"
+    T3_NY_REVERSAL_BULLISH = "T3_NY_REVERSAL_BULLISH"
+    T4_NY_REVERSAL_BEARISH = "T4_NY_REVERSAL_BEARISH"
+    T5_NY_MANIPULATION_BULLISH = "T5_NY_MANIPULATION_BULLISH"
+    T6_NY_MANIPULATION_BEARISH = "T6_NY_MANIPULATION_BEARISH"
+    T7_RANGE_OR_INSIDE_DAY = "T7_RANGE_OR_INSIDE_DAY"
+    T8_REVERSAL_DAY_MIDDAY_PIVOT = "T8_REVERSAL_DAY_MIDDAY_PIVOT"
+
+
+class SessionPermission(StrEnum):
+    """Whether a structured session state permits new setup confirmation."""
+
+    ALLOWED = "allowed"
+    BLOCKED = "blocked"
+    INACTIVE = "inactive"
+
+
+class SessionState(BaseModel):
+    """Contract-facing session state emitted by narrative/session analysis."""
+
+    model_config = ConfigDict(frozen=True)
+
+    session: str
+    permission: SessionPermission
+    direction: Direction | None = None
+    reason: str = ""
+    no_trade_reasons: list[str] = Field(default_factory=list)
+
+    @field_validator("session")
+    @classmethod
+    def _validate_session(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("SessionState.session must be non-empty")
+        return value
+
+
+class MarketRegime(StrEnum):
+    """System-level market environment label consumed by plan building."""
+
+    UNKNOWN = "unknown"
+    TRENDING = "trending"
+    RANGING = "ranging"
+    NEWS_DRIVEN = "news_driven"
+    DELIVERY_TO_PREMIUM = "delivery_to_premium"
+    DELIVERY_TO_DISCOUNT = "delivery_to_discount"
+    NO_TRADE = "no_trade"
 
 
 class RiskBudget(BaseModel):
@@ -45,7 +117,7 @@ class RiskBudget(BaseModel):
 
 
 class MarketNarrative(BaseModel):
-    """Structured narrative input for a future plan builder."""
+    """Structured narrative input for the plan builder boundary."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -55,10 +127,10 @@ class MarketNarrative(BaseModel):
     directional_bias: Direction
     draw_on_liquidity: EntityRef | Decimal | None = None
     confidence: float
-    weekly_profile: str | None = None
-    daily_profile: str | None = None
-    session_state: str | None = None
-    market_regime: str | None = None
+    weekly_profile: WeeklyProfile | None = None
+    daily_profile: DailyProfile | None = None
+    session_state: SessionState | None = None
+    market_regime: MarketRegime | None = None
     reasoning: str = ""
     invalidation_notes: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
@@ -111,4 +183,32 @@ class TradingPlan(BaseModel):
         return value
 
 
-__all__ = ["MarketNarrative", "RiskBudget", "TradingPlan"]
+class TradingPlanBuildResult(BaseModel):
+    """Fail-closed result of converting structured narrative/profile input."""
+
+    model_config = ConfigDict(frozen=True)
+
+    plan: TradingPlan | None = None
+    rejection_reasons: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_result(self) -> TradingPlanBuildResult:
+        if self.plan is None and not self.rejection_reasons:
+            raise ValueError("rejected TradingPlanBuildResult requires rejection_reasons")
+        if self.plan is not None and self.rejection_reasons:
+            raise ValueError("created TradingPlanBuildResult cannot carry rejection_reasons")
+        return self
+
+
+__all__ = [
+    "DailyProfile",
+    "MarketNarrative",
+    "MarketRegime",
+    "RiskBudget",
+    "SessionPermission",
+    "SessionState",
+    "TradingPlan",
+    "TradingPlanBuildResult",
+    "WeeklyProfile",
+]

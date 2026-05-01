@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+from uuid import uuid4
 
 from ict_trader.entry_engine import SetupModel
 from ict_trader.market_state import MarketStateSnapshot
-from ict_trader.market_structure import Direction
+from ict_trader.market_structure import Direction, EntityRef
 from ict_trader.order_engine import OrderIntentStatus, build_order_intent
 from ict_trader.planning import RiskBudget, TradingPlan, run_unicorn_trading_flow
 from ict_trader.risk_engine import RiskDecision, RiskDecisionStatus
@@ -51,6 +52,49 @@ def test_unicorn_flow_empty_direction_plan_fails_closed() -> None:
     assert result.trade_candidate is None
     assert result.order_intent is None
     assert "TradingPlan.allowed_directions is empty" in result.rejection_reasons
+
+
+def test_unicorn_flow_unresolved_plan_dol_ref_fails_closed() -> None:
+    snapshot = _snapshot()
+    missing_ref = EntityRef(kind="bsl", id=uuid4(), context="market_structure")
+    plan = _plan(snapshot, draw_on_liquidity=missing_ref)
+
+    result = run_unicorn_trading_flow(snapshot, plan)
+
+    assert result.setup_decision is not None
+    assert result.setup_decision.status == SetupDecisionStatus.NOT_APPLICABLE
+    assert result.trade_candidate is None
+    assert result.order_intent is None
+    assert any("draw_on_liquidity EntityRef" in reason for reason in result.rejection_reasons)
+
+
+def test_unicorn_flow_session_not_allowed_fails_closed() -> None:
+    snapshot = _snapshot()
+    plan = _plan(snapshot, allowed_sessions=["NY_AM"])
+
+    result = run_unicorn_trading_flow(snapshot, plan, current_session="LONDON")
+
+    assert result.setup_decision is not None
+    assert result.setup_decision.status == SetupDecisionStatus.INVALIDATED
+    assert result.trade_candidate is None
+    assert result.order_intent is None
+    assert any(
+        "current session LONDON is not allowed" in reason
+        for reason in result.rejection_reasons
+    )
+
+
+def test_unicorn_flow_no_trade_condition_fails_closed() -> None:
+    snapshot = _snapshot()
+    plan = _plan(snapshot, no_trade_conditions=["news blackout"])
+
+    result = run_unicorn_trading_flow(snapshot, plan)
+
+    assert result.setup_decision is not None
+    assert result.setup_decision.status == SetupDecisionStatus.INVALIDATED
+    assert result.trade_candidate is None
+    assert result.order_intent is None
+    assert "no_trade_condition: news blackout" in result.rejection_reasons
 
 
 def test_bullish_unicorn_fixture_produces_candidate_and_ready_order() -> None:
@@ -122,7 +166,10 @@ def _plan(
     *,
     allowed_directions: list[Direction] | None = None,
     allowed_setups: list[SetupModel] | None = None,
+    allowed_sessions: list[str] | None = None,
+    draw_on_liquidity: EntityRef | Decimal | None = None,
     allow_new_positions: bool = True,
+    no_trade_conditions: list[str] | None = None,
 ) -> TradingPlan:
     return TradingPlan(
         symbol=snapshot.symbol,
@@ -131,8 +178,13 @@ def _plan(
             [Direction.BULLISH] if allowed_directions is None else allowed_directions
         ),
         allowed_setups=[SetupModel.UNICORN] if allowed_setups is None else allowed_setups,
-        allowed_sessions=["NY"],
-        draw_on_liquidity=snapshot.liquidity_map.nearest_bsl,
+        allowed_sessions=["NY"] if allowed_sessions is None else allowed_sessions,
+        draw_on_liquidity=(
+            snapshot.liquidity_map.nearest_bsl
+            if draw_on_liquidity is None
+            else draw_on_liquidity
+        ),
+        no_trade_conditions=no_trade_conditions or [],
         risk_budget=RiskBudget(
             max_risk_pct_per_trade=Decimal("1"),
             max_daily_loss_pct=Decimal("3"),

@@ -68,6 +68,7 @@ Accepted / Rejected / Deferred，附理由。
 | ID | Title | Status | Related Issues | Notes |
 | --- | --- | --- | --- | --- |
 | `CCR-0000` | Establish M1 contract baseline | Accepted | `INN-15`, `INN-11`, `INN-14`, `INN-13`, `INN-12` | 以 `docs/m1/contracts.md` v0 作为初始 contract。 |
+| `CCR-0001` | Solidify plan input boundary | Accepted | `INN-21`, `INN-22`, `INN-23` | 将 `MarketNarrative.weekly_profile`、`daily_profile`、`session_state`、`market_regime` 收敛为结构化 contract input；新增 `build_trading_plan_from_narrative` fail-closed 边界，并要求 DOL ref 在 snapshot 内可解析。 |
 
 当前没有 open CCR。
 
@@ -77,10 +78,8 @@ Accepted / Rejected / Deferred，附理由。
 
 - `MarketStateSnapshot.recent_candles` 的最大窗口长度是否需要 contract 固定。
 - legacy `entry_engine.Setup` 是继续保留兼容名，还是迁移为 `TradeCandidate`。
-- `MarketNarrative` 是否需要拆分 `WeeklyProfile`、`DailyProfile`、`SessionState` 的独立模型文件。
 - `OrderIntent` 是否需要在 M1 明确 bracket order / OCO 结构。
 - `PositionState.lifecycle_events` 是否需要固定 event kind / status 词表。
 - 是否需要在 `PositionState` 前新增独立 `ExecutionReport` contract，避免把 broker / replay fill 语义塞进 `OrderIntent`。
 - `TradeReview.plan_adherence` 是否需要从自由文本收敛为 enum。
-- `INN-21` 是否需要把 `WeeklyProfile`、`DailyProfile`、`SessionState`、`MarketRegime` 从 `MarketNarrative` 的 string 字段收敛为独立 enum / model。
 - `INN-22` 如发现 OTE 需要 `TradingPlan` 或 `MarketStateSnapshot` 新字段，必须先提出 CCR，不得在 OTE flow 中私加 contract。

@@ -19,6 +19,7 @@ def decide_unicorn_setup(
     snapshot: MarketStateSnapshot,
     plan: TradingPlan,
     *,
+    current_session: str | None = None,
     decided_at: datetime | None = None,
 ) -> SetupDecision:
     """Return a fail-closed Unicorn ``SetupDecision`` from public contracts only."""
@@ -31,10 +32,17 @@ def decide_unicorn_setup(
         invalidation.append("TradingPlan.symbol does not match MarketStateSnapshot.symbol")
     if SetupModel.UNICORN not in plan.allowed_setups:
         missing.append("TradingPlan.allowed_setups does not include UNICORN")
+    if not plan.allowed_sessions:
+        missing.append("TradingPlan.allowed_sessions is empty")
+    elif current_session is not None and current_session not in plan.allowed_sessions:
+        invalidation.append(
+            f"current session {current_session} is not allowed by TradingPlan.allowed_sessions"
+        )
     if plan.no_trade_conditions:
         invalidation.extend(
             f"no_trade_condition: {condition}" for condition in plan.no_trade_conditions
         )
+    _validate_plan_draw_on_liquidity(snapshot, plan, missing)
 
     direction = _select_direction(snapshot, plan, missing, invalidation)
     evidence: list[EntityRef] = []
@@ -133,6 +141,18 @@ def _select_direction(
         )
         return snapshot_direction
     return snapshot_direction
+
+
+def _validate_plan_draw_on_liquidity(
+    snapshot: MarketStateSnapshot,
+    plan: TradingPlan,
+    missing: list[str],
+) -> None:
+    target = plan.draw_on_liquidity
+    if isinstance(target, EntityRef) and snapshot.resolve_ref(target) is None:
+        missing.append(
+            "TradingPlan.draw_on_liquidity EntityRef cannot be resolved in MarketStateSnapshot"
+        )
 
 
 def _latest_confirmed_event(

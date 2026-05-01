@@ -38,6 +38,7 @@ def run_unicorn_trading_flow(
     account_equity: Decimal | None = Decimal("100000"),
     open_positions: int = 0,
     current_daily_loss_pct: Decimal = Decimal("0"),
+    current_session: str | None = None,
     decided_at: datetime | None = None,
 ) -> UnicornTradingFlowResult:
     """Run ``snapshot + plan -> setup -> candidate -> risk -> order``."""
@@ -45,7 +46,12 @@ def run_unicorn_trading_flow(
     if plan is None:
         return UnicornTradingFlowResult(rejection_reasons=["TradingPlan is required"])
 
-    setup_decision = decide_unicorn_setup(snapshot, plan, decided_at=decided_at)
+    setup_decision = decide_unicorn_setup(
+        snapshot,
+        plan,
+        current_session=current_session,
+        decided_at=decided_at,
+    )
     if setup_decision.status != SetupDecisionStatus.CONFIRMED:
         return UnicornTradingFlowResult(
             setup_decision=setup_decision,

@@ -2,7 +2,7 @@
 
 Date: 2026-05-01
 
-Status: Draft v0 for `INN-15`
+Status: Draft v0 for `INN-15`; plan input boundary extended by `INN-21`
 
 本文定义 M1 阶段跨 bounded context 传递的第一版 contract。代码实现可以分阶段迁移，但 Agent 讨论、replay fixture、验收断言和 contract change request 必须以本文为事实来源。
 
@@ -236,6 +236,59 @@ StructureMap
 
 ## 5. Narrative And Plan Contracts
 
+### 5.0 Profile / Regime Input Boundary
+
+`TradingPlan` 只能由结构化 profile / narrative 输入生成，不能从 LLM 自由文本、detector 私有对象或未校验字段直接生成。
+
+M1 contract-facing fields:
+
+```text
+WeeklyProfile
+  "I_CLASSIC_TUESDAY_LOW"
+  "II_CLASSIC_TUESDAY_HIGH"
+  "III_WEDNESDAY_LOW"
+  "IV_WEDNESDAY_HIGH"
+  "V_CONSOLIDATION_THU_BULLISH_REVERSAL"
+  "VI_CONSOLIDATION_THU_BEARISH_REVERSAL"
+  "VII_CONSOLIDATION_MIDWEEK_RALLY"
+  "VIII_CONSOLIDATION_MIDWEEK_DECLINE"
+  "IX_SEEK_AND_DESTROY_BULLISH_FRIDAY"
+  "X_SEEK_AND_DESTROY_BEARISH_FRIDAY"
+  "XI_WEDNESDAY_WEEKLY_BULLISH_REVERSAL"
+  "XII_WEDNESDAY_WEEKLY_BEARISH_REVERSAL"
+  "unknown"
+
+DailyProfile
+  "T1_TREND_BULLISH_OLHC"
+  "T2_TREND_BEARISH_OHLC"
+  "T3_NY_REVERSAL_BULLISH"
+  "T4_NY_REVERSAL_BEARISH"
+  "T5_NY_MANIPULATION_BULLISH"
+  "T6_NY_MANIPULATION_BEARISH"
+  "T7_RANGE_OR_INSIDE_DAY"
+  "T8_REVERSAL_DAY_MIDDAY_PIVOT"
+  "unknown"
+
+SessionState
+  session: string
+  permission: "allowed" | "blocked" | "inactive"
+  direction: "bullish" | "bearish" | "neutral" | None
+  no_trade_reasons: list[str]
+
+MarketRegime
+  "trending" | "ranging" | "news_driven"
+  "delivery_to_premium" | "delivery_to_discount"
+  "no_trade" | "unknown"
+```
+
+Fail-closed rules:
+
+- `weekly_profile`, `daily_profile`, `session_state`, and `market_regime` must be present and not `unknown`.
+- `directional_bias="neutral"` must not generate an executable `TradingPlan`.
+- `market_regime="no_trade"` must not generate an executable `TradingPlan`.
+- `SessionState.permission!="allowed"`, `SessionState.direction="neutral"`, or a current session outside `allowed_sessions` must not generate an executable `TradingPlan`.
+- `draw_on_liquidity` must be present. If it is an `EntityRef`, it must resolve inside the same `MarketStateSnapshot`. If it is a `Decimal`, the builder must trace it back to a snapshot-visible liquidity or key-level event and store that event `EntityRef` in the generated `TradingPlan`.
+
 ### 5.1 MarketNarrative
 
 ```text
@@ -246,10 +299,10 @@ MarketNarrative
   directional_bias: "bullish" | "bearish" | "neutral"
   draw_on_liquidity: EntityRef | Decimal | None
   confidence: float
-  weekly_profile: str | None
-  daily_profile: str | None
-  session_state: str | None
-  market_regime: str | None
+  weekly_profile: WeeklyProfile | None
+  daily_profile: DailyProfile | None
+  session_state: SessionState | None
+  market_regime: MarketRegime | None
   reasoning: str
   invalidation_notes: list[str]
   warnings: list[str]
@@ -278,6 +331,8 @@ TradingPlan
 `TradingPlan` 是 setup 的硬输入。没有 plan 时，M1 flow 必须 fail closed。
 
 当 `TradingPlan.draw_on_liquidity` 使用 `Decimal` 时，plan builder 必须记录它对应的 snapshot liquidity / key level 来源。无法回溯来源时，该 plan 不得进入自动执行路径。
+
+Setup flow 必须重新校验 `TradingPlan.draw_on_liquidity` 中的 `EntityRef` 能在当前 `MarketStateSnapshot` 内解析；无法解析时不得进入 setup confirmation。
 
 ## 6. Setup To Order Contracts
 
