@@ -79,3 +79,6 @@ Accepted / Rejected / Deferred，附理由。
 - legacy `entry_engine.Setup` 是继续保留兼容名，还是迁移为 `TradeCandidate`。
 - `MarketNarrative` 是否需要拆分 `WeeklyProfile`、`DailyProfile`、`SessionState` 的独立模型文件。
 - `OrderIntent` 是否需要在 M1 明确 bracket order / OCO 结构。
+- `PositionState.lifecycle_events` 是否需要固定 event kind / status 词表。
+- 是否需要在 `PositionState` 前新增独立 `ExecutionReport` contract，避免把 broker / replay fill 语义塞进 `OrderIntent`。
+- `TradeReview.plan_adherence` 是否需要从自由文本收敛为 enum。

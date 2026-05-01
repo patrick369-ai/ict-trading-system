@@ -6,6 +6,12 @@ Status: Draft v0
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
+Update 2026-05-01:
+
+- 第一批主链路 work orders `INN-15`、`INN-11`、`INN-13`、`INN-14`、`INN-12` 已集成到 `main@80450b16256f03724377b7d3c67fdd7c5709a6ef` 并在 Multica 标记为 done。
+- 第二批 work orders 已创建为 backlog：`INN-17` lifecycle、`INN-18` lifecycle replay gate、`INN-19` planning / entry cleanup。
+- 第二批 issue 只有在 Patrick / 主架构师确认后才从 backlog 切到 todo，避免自动触发执行 Agent。
+
 ## 1. Branch Rules
 
 当前 M1 不直接在 `main` 开发。每个 issue 使用独立分支，完成后进入 review，再由 Patrick / 主架构师合并。
@@ -18,6 +24,9 @@ m1-inn-11-market-structure
 m1-inn-14-unicorn-flow
 m1-inn-13-replay
 m1-inn-12-ccr
+m1-inn-17-position-review-lifecycle
+m1-inn-18-lifecycle-replay-gate
+m1-inn-19-planning-entry-cleanup
 ```
 
 如果远端和本地 Git ref namespace 明确支持目录型分支，也可以使用 `m1/inn-15-contracts` 这种形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。
@@ -268,9 +277,151 @@ Branch: `m1-inn-12-ccr`
 
 ## 9. Launch Sequence
 
-1. 完成 `INN-15` contract baseline。
-2. 完成 `INN-12` CCR baseline。
-3. 完成 `docs/m1/model_landing_plan.md`。
-4. 允许 `INN-11` 启动 market_structure projection。
-5. `INN-13` 可并行准备 replay skeleton，但不能改 contract。
-6. `INN-14` 等 `MarketStateSnapshot` 初版和 Unicorn fixture 稳定后启动。
+第一批已完成：
+
+1. `INN-15` contract baseline。
+2. `INN-12` CCR baseline。
+3. `docs/m1/model_landing_plan.md`。
+4. `INN-11` market_structure projection。
+5. `INN-13` detector / snapshot replay gate 与 full-flow replay gate。
+6. `INN-14` Unicorn trading flow 到 `OrderIntent`。
+
+第二批建议启动顺序：
+
+1. `INN-17` 先补 `PositionState` / `TradeReview` lifecycle。
+2. `INN-18` 在 `INN-17` 可测试后补 lifecycle replay gate。
+3. `INN-19` 可与 `INN-17` 串行或短并行，但不得与 lifecycle issue 修改同一文件；主要收口 planning / entry dependency 和 legacy `Setup` 兼容边界。
+
+## 10. Work Order INN-17
+
+Title: `[M1][LIFECYCLE] 打通 PositionState 与 TradeReview 最小生命周期`
+
+Owner: `ict-trading-flow`
+
+Issue ID: `849e30a6-edb1-4d91-833c-a09d4ebc703b`
+
+Status: backlog
+
+Branch: `m1-inn-17-position-review-lifecycle`
+
+### 10.1 Goal
+
+在 M1 Unicorn flow 已能生成 `OrderIntent` 的基础上，补齐最小 `PositionState` 与 `TradeReview` lifecycle，使 replay / paper 环境可以表达从订单意图到持仓状态再到复盘骨架的闭环。
+
+### 10.2 Inputs
+
+- `docs/m1/contracts.md`
+- `docs/m1/acceptance_scenarios.md`
+- `src/ict_trader/order_engine/`
+- `src/ict_trader/trade_manager/`
+- `tests/fixtures/m1_unicorn_replay.py`
+
+### 10.3 Write Scope
+
+- `src/ict_trader/trade_manager/`
+- 必要的 lifecycle model / factory
+- 对应 unit tests
+
+### 10.4 Forbidden
+
+- 不提交真实 broker order。
+- 不改变 detector、setup、candidate、risk、order contract。
+- 不绕过 `OrderIntent` 或 `RiskDecision` 创建持仓。
+- 不实现复杂绩效归因。
+
+### 10.5 Acceptance
+
+- `OrderIntent.ready` 可以进入 planned / submitted / open / closed lifecycle。
+- `OrderIntent.rejected` 或 non-approved risk 不得生成 open position。
+- `TradeReview` 必须能追溯 `TradingPlan`、`SetupDecision`、`TradeCandidate`、`RiskDecision`、`OrderIntent` 和 `PositionState`。
+- 如发现 contract 字段不足，必须先提交 CCR，不得在实现里私加跨 context 字段。
+
+## 11. Work Order INN-18
+
+Title: `[M1][REPLAY] 增加 PositionState/TradeReview lifecycle replay gate`
+
+Owner: `ict-qa-replay`
+
+Issue ID: `9a8d9dff-5621-4afe-99c9-c96fb281409c`
+
+Status: backlog
+
+Branch: `m1-inn-18-lifecycle-replay-gate`
+
+### 11.1 Goal
+
+在现有 Unicorn full-flow replay gate 基础上，新增 lifecycle replay gate，覆盖 `OrderIntent -> PositionState -> TradeReview`，让 M1 replay 能定位 position / review 阶段失败。
+
+### 11.2 Inputs
+
+- `docs/m1/contracts.md`
+- `docs/m1/acceptance_scenarios.md`
+- `tests/acceptance/test_m1_unicorn_full_flow_replay_gate.py`
+- `tests/fixtures/m1_unicorn_replay.py`
+- `INN-17` lifecycle 实现交付物
+
+### 11.3 Write Scope
+
+- `tests/acceptance/`
+- `tests/fixtures/`
+- `docs/m1/acceptance_scenarios.md`
+
+### 11.4 Forbidden
+
+- 不修改领域命名。
+- 不为了通过测试而改变 business semantics。
+- 不私改 `PositionState` / `TradeReview` contract。
+
+### 11.5 Acceptance
+
+- 一条命令可以运行 detector / snapshot / setup / risk / order / position / review 的完整 replay gate。
+- 断言失败信息必须能区分 `[position]` 与 `[review]` 阶段。
+- replay 不读取 legacy detector 私有结构，也不构造 contract 外字段。
+
+## 12. Work Order INN-19
+
+Title: `[M1][CLEANUP] 收口 planning/entry 依赖与 legacy Setup 命名边界`
+
+Owner: `ict-trading-flow`
+
+Issue ID: `c264a03f-aa3c-45f8-9f47-c7d95d2c79d9`
+
+Status: backlog
+
+Branch: `m1-inn-19-planning-entry-cleanup`
+
+### 12.1 Goal
+
+在第一批 M1 主链路合入后，清理 planning / setup / entry / order 之间的依赖和命名边界，确保新代码继续以 `TradingPlan -> SetupDecision -> TradeCandidate -> RiskDecision -> OrderIntent` 为唯一主链路。
+
+### 12.2 Inputs
+
+- `docs/m1/contracts.md`
+- `docs/bounded_contexts.md`
+- `docs/m1/model_landing_plan.md`
+- `src/ict_trader/planning/`
+- `src/ict_trader/setup_engine/`
+- `src/ict_trader/entry_engine/`
+- `src/ict_trader/order_engine/`
+- 现有 unit / acceptance tests
+
+### 12.3 Write Scope
+
+- dependency import audit
+- legacy `entry_engine.Setup` compatibility 边界说明或 adapter tests
+- planning / entry / setup 相关 unit tests
+- 必要的小范围文档更新
+
+### 12.4 Forbidden
+
+- 不改 `MarketStructureEvent` 或 `MarketStateSnapshot` contract。
+- 不新增 setup model。
+- 不新增 broker execution 能力。
+- 不做大目录迁移。
+
+### 12.5 Acceptance
+
+- `entry_engine` 不直接读取 detector 私有模型。
+- `entry_engine` 不创建 `ready` / `submitted` `OrderIntent`。
+- `setup_engine` 不绕过 `TradingPlan`。
+- 现有 M1 replay gates 继续通过。

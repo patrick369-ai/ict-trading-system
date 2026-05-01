@@ -122,13 +122,23 @@ Runtime：
 
 - `ict-architecture-lead`
 
-## 8. 初始 Issues
+## 8. M1 Issues
 
 - `INN-15`: `[M1][CONTRACT] 定义 MarketStructureEvent 与 MarketStateSnapshot`
 - `INN-11`: `[M1][STRUCTURE] 用 market_structure 替代 pda_engine 语义`
 - `INN-14`: `[M1][FLOW] 打通 Unicorn 从 SetupDecision 到 OrderIntent 的交易链路`
 - `INN-13`: `[M1][REPLAY] 创建 Unicorn replay 验收场景`
 - `INN-12`: `[M1][CCR] 管理 Contract Change Request 队列`
+- `INN-16`: `[M1][LEAD] 架构 Lead 工作台账与决策同步`
+- `INN-17`: `[M1][LIFECYCLE] 打通 PositionState 与 TradeReview 最小生命周期`
+- `INN-18`: `[M1][REPLAY] 增加 PositionState/TradeReview lifecycle replay gate`
+- `INN-19`: `[M1][CLEANUP] 收口 planning/entry 依赖与 legacy Setup 命名边界`
+
+当前状态：
+
+- `INN-15`、`INN-11`、`INN-13`、`INN-14`、`INN-12` 已完成并集成到 `main@80450b16256f03724377b7d3c67fdd7c5709a6ef`。
+- `INN-17`、`INN-18`、`INN-19` 已创建为 backlog，不会自动触发执行 Agent。
+- `INN-16` 继续作为 Lead 工作台账和下一步计划同步 issue。
 
 ## 9. 你的职责
 
@@ -178,19 +188,18 @@ docs/m1/architecture_lead_memory.md
 
 ## 11. 当前下一步
 
-当前下一步不是立即让执行 Agent 写代码，而是先 review 并稳定以下 M1 baseline：
+第一批 M1 主链路已经完成：
 
-1. `docs/m1/contracts.md`
-2. `docs/m1/work_orders.md`
-3. `docs/m1/contract_change_requests.md`
-4. `docs/m1/model_landing_plan.md`
-5. 第一个 contract issue 的分支策略
-6. Multica issue 分配前的 repo checkout 验证
+1. `MarketStructureEvent` projection。
+2. `MarketStateSnapshot` builder。
+3. `TradingPlan` / `SetupDecision` / `TradeCandidate` / `RiskDecision` / `OrderIntent`。
+4. Unicorn detector snapshot gate 和 full-flow replay gate。
+5. 365 个相关测试通过，保留 1 个既有 `asyncio_mode` warning。
 
-当前本地治理分支：
+第二批建议启动顺序：
 
-```text
-m1-inn-15-contracts
-```
+1. `INN-17`：补 `PositionState` 与 `TradeReview` 最小 lifecycle。
+2. `INN-18`：补 lifecycle replay gate，失败阶段必须能定位到 position / review。
+3. `INN-19`：收口 planning / entry dependency 和 legacy `Setup` 命名边界。
 
-完成 review 后，再分配第一个实现 issue。建议启动顺序是 `INN-11` market_structure projection，`INN-13` replay skeleton 可在 contract 稳定后并行，`INN-14` trading flow 必须等待 `MarketStateSnapshot` 初版稳定。
+第二批 issue 当前保持 backlog。只有 Patrick / 主架构师确认后，才把对应 issue 切到 todo 以触发执行 Agent。

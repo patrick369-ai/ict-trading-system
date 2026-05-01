@@ -15,7 +15,7 @@ M1 project:
 
 - Title: `ICT M1 垂直切片`
 - Project ID: `0c135ed8-8d2c-459e-a572-a1a4d95344f5`
-- Status: `planned`
+- Status: `active`
 
 Project purpose:
 
@@ -48,7 +48,7 @@ Project purpose:
 | `ict-trading-flow` | `6a4997d6-d199-4e83-8224-03400c09467d` | setup、entry、trade candidate、risk、order、position 最小闭环 |
 | `ict-qa-replay` | `ce66be18-6280-4ff3-bce5-522892381f8e` | fixture、replay 验收、回归测试、失败定位 |
 
-## 5. Initial Issues
+## 5. M1 Issues
 
 | Identifier | Issue ID | Title | Intended Owner |
 | --- | --- | --- | --- |
@@ -58,26 +58,31 @@ Project purpose:
 | `INN-14` | `a0b3e618-1964-4777-8a00-acd6e4b7db3b` | `[M1][FLOW] 打通 Unicorn 从 SetupDecision 到 OrderIntent 的交易链路` | `ict-trading-flow` |
 | `INN-13` | `0043a5b3-a9a2-426a-bcbb-c1b43695bc60` | `[M1][REPLAY] 创建 Unicorn replay 验收场景` | `ict-qa-replay` |
 | `INN-12` | `9acde7ae-3fe9-45dc-9f80-9ab16731a0b0` | `[M1][CCR] 管理 Contract Change Request 队列` | Architecture Lead |
+| `INN-17` | `849e30a6-edb1-4d91-833c-a09d4ebc703b` | `[M1][LIFECYCLE] 打通 PositionState 与 TradeReview 最小生命周期` | `ict-trading-flow` |
+| `INN-18` | `9a8d9dff-5621-4afe-99c9-c96fb281409c` | `[M1][REPLAY] 增加 PositionState/TradeReview lifecycle replay gate` | `ict-qa-replay` |
+| `INN-19` | `c264a03f-aa3c-45f8-9f47-c7d95d2c79d9` | `[M1][CLEANUP] 收口 planning/entry 依赖与 legacy Setup 命名边界` | `ict-trading-flow` |
 
 ## 6. Assignment Gate
 
-暂不自动分配实现类 issue 给 Agent，直到以下条件满足：
+第一批实现类 issue 已完成并集成到 `main@80450b16256f03724377b7d3c67fdd7c5709a6ef`：
 
-- 代码仓库能被 Multica 执行环境稳定访问。
-- `docs/m1/contracts.md` 初版已创建并通过主架构师 review。
-- `docs/m1/work_orders.md` 初版已创建并通过主架构师 review。
-- 每个 Agent 的文件范围和禁止事项明确。
+- `INN-15` contract baseline。
+- `INN-11` market_structure projection。
+- `INN-13` detector / snapshot gate 与 full-flow replay gate。
+- `INN-14` Unicorn trading flow 到 `OrderIntent`。
+- `INN-12` CCR baseline，无 open CCR。
 
-原因：
+第二批 issue 当前保持 backlog：
 
-- Multica Agent 被分配 issue 后会自动开始执行。
-- 早期 daemon 日志显示执行环境曾出现 `repos_available=0`，后续已通过 GitHub remote 降低该风险。
-- 在 repo 访问方式确认前启动 Agent，容易生成没有代码上下文的执行记录。
+- `INN-17` lifecycle。
+- `INN-18` lifecycle replay gate。
+- `INN-19` planning / entry cleanup。
 
-例外：
+Gate 规则：
 
-- `ict-architecture-lead` 可以先被用于只读梳理、work order 起草和台账记录。
-- 但它不是当前主会话本身，只是通过 `docs/m1/architecture_lead_memory.md` 移植了显式上下文的分身。
+- 分配给 Agent 但 status 仍为 backlog 的 issue 不作为启动信号。
+- 只有 Patrick / 主架构师确认后，才把对应 issue 切到 todo。
+- 切到 todo 前应再次确认 branch name、write scope、forbidden scope 和是否存在 open CCR。
 
 ## 6.1 Branch Rules
 
@@ -89,6 +94,9 @@ m1-inn-11-market-structure
 m1-inn-14-unicorn-flow
 m1-inn-13-replay
 m1-inn-12-ccr
+m1-inn-17-position-review-lifecycle
+m1-inn-18-lifecycle-replay-gate
+m1-inn-19-planning-entry-cleanup
 ```
 
 如果 Git ref namespace 明确支持目录型分支，可使用 `m1/inn-15-contracts` 形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。
