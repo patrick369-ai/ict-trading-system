@@ -1,0 +1,239 @@
+"""M1 OTE replay fixture built only from public contracts."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import cast
+from uuid import NAMESPACE_URL, uuid5
+
+from ict_trader.data_pipeline.models import Candle, Timeframe
+from ict_trader.entry_engine import SetupModel
+from ict_trader.market_state import MarketStateSnapshot, build_market_state_snapshot
+from ict_trader.market_structure import (
+    Direction,
+    EntityRef,
+    EventFamily,
+    EventStatus,
+    MarketStructureEvent,
+    PriceZone,
+)
+from ict_trader.planning.models import RiskBudget, TradingPlan
+
+SYMBOL = "MNQ"
+BASE_TIMEFRAME = Timeframe.M1
+SCENARIO_ID = "m1-ote-bullish-lifecycle-replay-gate"
+T0 = datetime(2026, 5, 1, 13, 30, tzinfo=UTC)
+_UNSET_DOL = object()
+
+
+@dataclass(frozen=True)
+class M1OTEReplayFixture:
+    """Replay fixture for the OTE lifecycle acceptance gate."""
+
+    symbol: str
+    base_timeframe: Timeframe
+    as_of: datetime
+    data_watermark: datetime
+    detector_events: tuple[MarketStructureEvent, ...]
+    recent_candles: dict[Timeframe, list[Candle]]
+
+    def build_snapshot(self) -> MarketStateSnapshot:
+        return build_market_state_snapshot(
+            symbol=self.symbol,
+            as_of=self.as_of,
+            base_timeframe=self.base_timeframe,
+            data_watermark=self.data_watermark,
+            events=self.detector_events,
+            recent_candles=self.recent_candles,
+        )
+
+    def build_trading_plan(
+        self,
+        snapshot: MarketStateSnapshot,
+        *,
+        allowed_directions: list[Direction] | None = None,
+        allowed_setups: list[SetupModel] | None = None,
+        allow_new_positions: bool = True,
+        max_risk_pct_per_trade: Decimal = Decimal("1"),
+        max_daily_loss_pct: Decimal | None = Decimal("3"),
+        max_open_positions: int = 1,
+        no_trade_conditions: list[str] | None = None,
+        draw_on_liquidity: EntityRef | Decimal | None | object = _UNSET_DOL,
+    ) -> TradingPlan:
+        plan_dol: EntityRef | Decimal | None
+        if draw_on_liquidity is _UNSET_DOL:
+            plan_dol = snapshot.liquidity_map.nearest_bsl
+        else:
+            plan_dol = cast(EntityRef | Decimal | None, draw_on_liquidity)
+
+        return TradingPlan(
+            symbol=snapshot.symbol,
+            trading_date=snapshot.as_of.date(),
+            allowed_directions=(
+                [Direction.BULLISH] if allowed_directions is None else allowed_directions
+            ),
+            allowed_setups=[SetupModel.OTE] if allowed_setups is None else allowed_setups,
+            allowed_sessions=["NY"],
+            draw_on_liquidity=plan_dol,
+            no_trade_conditions=no_trade_conditions or [],
+            risk_budget=RiskBudget(
+                max_risk_pct_per_trade=max_risk_pct_per_trade,
+                max_daily_loss_pct=max_daily_loss_pct,
+                max_open_positions=max_open_positions,
+                allow_new_positions=allow_new_positions,
+            ),
+            created_at=snapshot.as_of,
+        )
+
+
+def m1_ote_bullish_replay_fixture() -> M1OTEReplayFixture:
+    """Return the focused OTE M1 replay fixture for lifecycle QA acceptance."""
+
+    swept_ssl = _event(
+        "ssl",
+        EventFamily.LIQUIDITY,
+        offset=0,
+        direction=Direction.BEARISH,
+        price_level=Decimal("17895.00"),
+        status=EventStatus.CONSUMED,
+        quality_flags={"swept_by_bar_close": False, "in_killzone": True},
+    )
+    liquidity_sweep = _event(
+        "liquidity_sweep",
+        EventFamily.LIQUIDITY,
+        offset=1,
+        direction=Direction.BEARISH,
+        price_level=Decimal("17895.00"),
+        source_refs=[swept_ssl.ref],
+        quality_flags={"had_reversal": True, "swept_by_bar_close": False},
+    )
+    mss = _event(
+        "mss",
+        EventFamily.STRUCTURE,
+        offset=2,
+        direction=Direction.BULLISH,
+        price_level=Decimal("18008.00"),
+        source_refs=[liquidity_sweep.ref],
+        quality_flags={"prior_liquidity_swept": True},
+    )
+    displacement = _event(
+        "displacement",
+        EventFamily.STRUCTURE,
+        offset=3,
+        direction=Direction.BULLISH,
+        price_level=Decimal("18008.00"),
+        source_refs=[mss.ref],
+        quality_flags={"in_killzone": True, "htf_aligned": True},
+    )
+    ote_zone = _event(
+        "ote_zone",
+        EventFamily.PDA,
+        offset=4,
+        direction=Direction.BULLISH,
+        price_zone=PriceZone(
+            top=Decimal("17976.00"),
+            bottom=Decimal("17942.00"),
+            ce=Decimal("17959.00"),
+        ),
+        source_refs=[displacement.ref],
+        quality_flags={
+            "sweet_spot_price": Decimal("17959.000"),
+            "leg_start_price": Decimal("17900.00"),
+            "leg_end_price": Decimal("18100.00"),
+            "in_discount": True,
+        },
+    )
+    fvg = _event(
+        "fvg",
+        EventFamily.PDA,
+        offset=5,
+        direction=Direction.BULLISH,
+        price_zone=PriceZone(
+            top=Decimal("17970.00"),
+            bottom=Decimal("17950.00"),
+            ce=Decimal("17960.00"),
+        ),
+        source_refs=[displacement.ref, ote_zone.ref],
+        quality_flags={"overlaps_ote_zone": True, "has_displacement": True},
+    )
+    active_bsl = _event(
+        "bsl",
+        EventFamily.LIQUIDITY,
+        offset=6,
+        direction=Direction.BULLISH,
+        price_level=Decimal("18030.00"),
+        quality_flags={"in_killzone": True, "htf_aligned": True},
+    )
+
+    return M1OTEReplayFixture(
+        symbol=SYMBOL,
+        base_timeframe=BASE_TIMEFRAME,
+        as_of=T0 + timedelta(minutes=7),
+        data_watermark=T0 + timedelta(minutes=6),
+        detector_events=(
+            swept_ssl,
+            liquidity_sweep,
+            mss,
+            displacement,
+            ote_zone,
+            fvg,
+            active_bsl,
+        ),
+        recent_candles={BASE_TIMEFRAME: _candles()},
+    )
+
+def _event(
+    event_type: str,
+    family: EventFamily,
+    *,
+    offset: int,
+    direction: Direction,
+    price_level: Decimal | None = None,
+    price_zone: PriceZone | None = None,
+    status: EventStatus = EventStatus.CONFIRMED,
+    source_refs: list[EntityRef] | None = None,
+    quality_flags: dict[str, bool | Decimal | str | None] | None = None,
+) -> MarketStructureEvent:
+    formed_at = T0 + timedelta(minutes=offset)
+    return MarketStructureEvent(
+        id=uuid5(NAMESPACE_URL, f"{SCENARIO_ID}:{event_type}:{offset}"),
+        symbol=SYMBOL,
+        timeframe=BASE_TIMEFRAME,
+        family=family,
+        event_type=event_type,
+        direction=direction,
+        status=status,
+        formed_at=formed_at,
+        confirmed_at=formed_at if status != EventStatus.CANDIDATE else None,
+        price_level=price_level,
+        price_zone=price_zone,
+        source_refs=source_refs or [],
+        quality_flags=quality_flags or {},
+    )
+
+
+def _candles() -> list[Candle]:
+    bars = [
+        (Decimal("17982.00"), Decimal("17988.00"), Decimal("17895.00"), Decimal("17906.00")),
+        (Decimal("17906.00"), Decimal("18008.00"), Decimal("17902.00"), Decimal("17996.00")),
+        (Decimal("17996.00"), Decimal("18024.00"), Decimal("17988.00"), Decimal("18014.00")),
+        (Decimal("18014.00"), Decimal("18018.00"), Decimal("17976.00"), Decimal("17982.00")),
+        (Decimal("17982.00"), Decimal("17988.00"), Decimal("17950.00"), Decimal("17962.00")),
+        (Decimal("17962.00"), Decimal("17998.00"), Decimal("17954.00"), Decimal("17990.00")),
+    ]
+    return [
+        Candle(
+            symbol=SYMBOL,
+            timeframe=BASE_TIMEFRAME,
+            ts_utc=T0 + timedelta(minutes=idx),
+            open=open_,
+            high=high,
+            low=low,
+            close=close,
+            volume=Decimal("100"),
+            source="fixture",
+        )
+        for idx, (open_, high, low, close) in enumerate(bars)
+    ]

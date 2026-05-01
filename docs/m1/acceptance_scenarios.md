@@ -189,3 +189,79 @@ Acceptance 断言消息必须用以下阶段前缀定位失败：
 `[position]` 用于定位 `PositionState` 状态转换、open guard、时间字段和
 `OrderIntent` 追溯失败。`[review]` 用于定位 `TradeReview` skeleton 的 plan / setup /
 candidate / risk / order / position 引用链失败。
+
+## M1-RP-004 OTE Lifecycle Replay Gate
+
+### Purpose
+
+验证 OTE 作为 M1 第二候选 setup 时，可以从 contract-visible replay fixture 跑通：
+
+```text
+MarketStateSnapshot
+  -> TradingPlan
+  -> SetupDecision(OTE)
+  -> TradeCandidate
+  -> RiskDecision
+  -> OrderIntent
+  -> PositionState
+  -> TradeReview
+```
+
+### Scope
+
+本阶段覆盖 OTE replay acceptance gate，不提交真实 broker order，不引入 paper broker、
+外部行情源或 data ingestion pipeline。测试只消费 contract-visible API：
+
+- `MarketStructureEvent`
+- `MarketStateSnapshot`
+- `TradingPlan`
+- `run_ote_trading_flow`
+- `SetupDecision`
+- `TradeCandidate`
+- `RiskDecision`
+- `OrderIntent`
+- `PositionState`
+- `TradeReview`
+
+不得读取 `pda_engine`、legacy `OTEEntryDetector` 私有结构或 detector 私有模型来让验收通过。
+
+### Command
+
+```bash
+pytest tests/acceptance/test_m1_ote_lifecycle_replay_gate.py
+```
+
+### Fixture
+
+Fixture: `tests/fixtures/m1_ote_replay.py`
+
+该 fixture 使用 public contract 构造 OTE replay 所需的最小证据：
+
+- `ote_zone`
+- `fvg` 或 `order_block` 反应区
+- `mss` 或 `bos`
+- 目标流动性 `bsl` / `ssl`
+- 可选的 `liquidity_sweep` / `displacement` traceability evidence
+
+### Scenarios
+
+- bullish lifecycle happy path: `SetupDecision(OTE).confirmed`、`TradeCandidate`、
+  `RiskDecision.approved`、`OrderIntent.ready`，并进入 `planned -> submitted -> open -> closed`
+  `PositionState`，最终生成 `TradeReview` skeleton。
+- no-plan fail closed: 缺 `TradingPlan` 时不得生成 setup、candidate、risk 或 order。
+- risk reject fail closed: `RiskDecision.rejected` / `OrderIntent.rejected` 只能生成
+  `PositionState.invalidated`，不得进入 `open`。
+- review traceability guard: `TradeReview` 不接受断开的
+  `PositionState -> OrderIntent` 引用链。
+
+### Failure Stages
+
+Acceptance 断言消息必须用以下阶段前缀定位失败：
+
+```text
+[snapshot] / [plan] / [setup] / [risk] / [order] / [position] / [review]
+```
+
+`[snapshot]` 用于定位 replay fixture、snapshot build warning、snapshot-visible refs 和
+OTE 所需 contract evidence。`[plan]` 用于定位 `TradingPlan` 缺失、方向、setup allow-list、
+session 和 `draw_on_liquidity` 解析问题。后续阶段沿用 Unicorn lifecycle gate 的语义。

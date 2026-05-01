@@ -1,0 +1,129 @@
+# M1 Replay Runbook
+
+Date: 2026-05-01
+
+Status: Draft v0 for `INN-23`
+
+本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
+仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
+
+## 1. 必读约束
+
+执行 M1 replay / QA 任务前必须先读：
+
+- `docs/domain_dictionary.md`
+- `docs/bounded_contexts.md`
+- `docs/m1/agent_collaboration_model.md`
+- `docs/m1/contracts.md`
+- `docs/m1/acceptance_scenarios.md`
+- 当前 issue 对应的 `docs/m1/work_orders.md` 条目
+
+禁止为了让测试通过而改变领域命名、业务语义或跨 context contract。若验收场景需要
+contract 变更，先提交 Contract Change Request。
+
+## 2. Gate 命令
+
+Unicorn detector -> snapshot gate:
+
+```bash
+pytest tests/acceptance/test_m1_unicorn_detector_snapshot_gate.py
+```
+
+Unicorn setup -> order gate:
+
+```bash
+pytest tests/acceptance/test_m1_unicorn_full_flow_replay_gate.py
+```
+
+Unicorn lifecycle gate:
+
+```bash
+pytest tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py
+```
+
+OTE lifecycle gate:
+
+```bash
+pytest tests/acceptance/test_m1_ote_lifecycle_replay_gate.py
+```
+
+全部 M1 acceptance gates:
+
+```bash
+pytest tests/acceptance
+```
+
+相关 focused 回归:
+
+```bash
+pytest tests/unit/trading_flow/test_ote_flow.py
+pytest tests/unit/trading_flow/test_unicorn_flow.py
+pytest tests/unit/trade_manager/test_lifecycle.py
+pytest tests/unit/planning
+```
+
+## 3. 失败阶段定位
+
+Replay acceptance 的断言消息必须带阶段前缀，便于定位责任边界。
+
+| Prefix | 负责定位 |
+| --- | --- |
+| `[projection]` | detector output 是否投影成 contract-visible `MarketStructureEvent`。当前只用于 Unicorn detector gate。 |
+| `[snapshot]` | replay fixture、`MarketStateSnapshot` build warning、snapshot-visible refs、required evidence。 |
+| `[plan]` | `TradingPlan` 是否存在，方向、setup allow-list、session、`draw_on_liquidity` 是否可解析。 |
+| `[setup]` | `SetupDecision` 是否 fail-closed 或 confirmed，evidence refs 是否可解析。 |
+| `[risk]` | `RiskDecision` 状态、rejection reasons、position sizing。 |
+| `[order]` | `OrderIntent` 是否只在 approved risk 后进入 `ready` / `submitted`。 |
+| `[position]` | `PositionState` lifecycle、open guard、时间字段和 `OrderIntent` traceability。 |
+| `[review]` | `TradeReview` skeleton 的 plan / setup / candidate / risk / order / position 引用链。 |
+
+定位原则：
+
+- `[snapshot]` 失败先检查 `tests/fixtures/`，不要读取 legacy detector 私有结构补洞。
+- `[plan]` 失败先检查 plan builder 或 fixture 的 `TradingPlan` 输入，不让 setup 直接读取 narrative 文本。
+- `[setup]` 失败先检查 `setup_engine` 的 fail-closed 条件和 evidence refs。
+- `[risk]` 失败先检查 `RiskBudget`、account equity、open positions 和 daily loss 输入。
+- `[order]` 失败先检查 `RiskDecision` 与 `OrderIntent` traceability，不绕过 risk 生成 order。
+- `[position]` / `[review]` 失败先检查 `trade_manager` lifecycle helper，不新增 broker / paper execution contract。
+
+## 4. Issue 启动与恢复
+
+启动 issue:
+
+```bash
+multica issue get <issue-id> --output json
+multica issue status <issue-id> in_progress
+multica issue comment list <issue-id> --output json
+```
+
+所有 Multica read 命令使用 `--output json`。如果仓库未 checkout，使用：
+
+```bash
+multica repo checkout https://github.com/patrick369-ai/ict-trading-system.git
+```
+
+完成时必须先发中文结果评论，再置为 review：
+
+```bash
+multica issue comment add <issue-id> --content "..."
+multica issue status <issue-id> in_review
+```
+
+阻塞时必须说明 blocker 并置为 blocked：
+
+```bash
+multica issue comment add <issue-id> --content "..."
+multica issue status <issue-id> blocked
+```
+
+若测试失败来自当前改动，保持 `in_progress` 并修复。若失败来自上游 contract 缺口，不能私改
+contract；应提交 CCR 或在 issue 评论中说明 blocker。
+
+## 5. 禁止事项
+
+- 不修改 production flow 语义来迁就 replay 测试。
+- 不读取 `pda_engine`、legacy detector 或 private model 结构作为 M1 主链路输入。
+- 不让 detector、setup 或 legacy `Setup` 直接生成可提交订单。
+- 不绕过 `RiskDecision` 创建 `ready` / `submitted` `OrderIntent`。
+- 不接真实 broker、paper broker、外部行情源或新增 data ingestion pipeline。
+- 不在 wrap-up、感谢或普通回复中使用 agent mention，避免触发无意义循环。
