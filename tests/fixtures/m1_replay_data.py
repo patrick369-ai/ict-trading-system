@@ -1,0 +1,25 @@
+"""Shared M1 deterministic replay candle fixture source."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ict_trader.data_pipeline import LocalReplayCandleFixtureSource, ReplayCandleFixture
+from ict_trader.market_structure import EntityRef
+
+M1_REPLAY_CANDLE_FIXTURE_PATH = Path(__file__).parent / "replay_data" / "m1_replay_candles.json"
+
+
+def load_m1_replay_candle_fixture(scenario_id: str) -> ReplayCandleFixture:
+    return LocalReplayCandleFixtureSource(M1_REPLAY_CANDLE_FIXTURE_PATH).load_fixture(scenario_id)
+
+
+def candle_series_ref(fixture: ReplayCandleFixture) -> EntityRef:
+    return EntityRef(kind="candle_series", id=fixture.series.id, context="market_data")
+
+
+__all__ = [
+    "M1_REPLAY_CANDLE_FIXTURE_PATH",
+    "candle_series_ref",
+    "load_m1_replay_candle_fixture",
+]

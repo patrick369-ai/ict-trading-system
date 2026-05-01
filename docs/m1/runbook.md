@@ -2,7 +2,7 @@
 
 Date: 2026-05-01
 
-Status: Draft v1 through `INN-24`
+Status: Draft v2 through `INN-25`
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -47,10 +47,15 @@ OTE lifecycle gate:
 pytest tests/acceptance/test_m1_ote_lifecycle_replay_gate.py
 ```
 
+Deterministic replay data hydration gate:
+
+```bash
+pytest tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py
+```
+
 Fourth-batch planned gates:
 
 ```text
-INN-25: deterministic replay data hydration gate, command TBD by implementation.
 INN-27: paper-sim execution gate, command TBD after CCR-0002 is accepted.
 INN-28: replay observability gate, command TBD after paper-sim gate exists.
 ```
@@ -76,7 +81,7 @@ Replay acceptance 的断言消息必须带阶段前缀，便于定位责任边�
 
 | Prefix | 负责定位 |
 | --- | --- |
-| `[data]` | 本地 replay data source、fixture hydration、`Candle` / `CandleSeries` 输入是否确定性可复现。第四批 `INN-25` 引入。 |
+| `[data]` | 本地 replay data source、fixture hydration、`Candle` / `CandleSeries` 输入是否确定性可复现。 |
 | `[projection]` | detector output 是否投影成 contract-visible `MarketStructureEvent`。当前只用于 Unicorn detector gate。 |
 | `[snapshot]` | replay fixture、`MarketStateSnapshot` build warning、snapshot-visible refs、required evidence。 |
 | `[plan]` | `TradingPlan` 是否存在，方向、setup allow-list、session、`draw_on_liquidity` 是否可解析。 |
@@ -98,7 +103,30 @@ Replay acceptance 的断言消息必须带阶段前缀，便于定位责任边�
 - `[execution]` 失败先检查 accepted `ExecutionReport` contract 和 paper-sim executor，不把 fill 语义塞进 `OrderIntent`。
 - `[position]` / `[review]` 失败先检查 `trade_manager` lifecycle helper，不新增 broker / paper execution contract。
 
-## 4. Issue 启动与恢复
+## 4. Deterministic Replay Data Source
+
+`INN-25` 的本地行情来源是：
+
+```text
+tests/fixtures/replay_data/m1_replay_candles.json
+```
+
+公开 hydration path：
+
+```text
+LocalReplayCandleFixtureSource
+  -> ReplayCandleFixture
+  -> CandleSeries
+  -> tests/fixtures/m1_unicorn_replay.py 或 tests/fixtures/m1_ote_replay.py
+  -> MarketStructureEvent.raw_ref(candle_series)
+  -> build_market_state_snapshot(...)
+```
+
+该 source 是本地 JSON fixture，不访问 TradingView、MCP、live feed、broker feed 或外部数据库。
+Unicorn / OTE fixture builder 只能把它 hydrate 成 `CandleSeries` 和 snapshot-visible contract
+对象，不得读取 legacy detector 私有状态绕过 `MarketStateSnapshot`。
+
+## 5. Issue 启动与恢复
 
 启动 issue:
 
@@ -131,7 +159,7 @@ multica issue status <issue-id> blocked
 若测试失败来自当前改动，保持 `in_progress` 并修复。若失败来自上游 contract 缺口，不能私改
 contract；应提交 CCR 或在 issue 评论中说明 blocker。
 
-## 5. 禁止事项
+## 6. 禁止事项
 
 - 不修改 production flow 语义来迁就 replay 测试。
 - 不读取 `pda_engine`、legacy detector 或 private model 结构作为 M1 主链路输入。

@@ -2,7 +2,7 @@
 
 Date: 2026-05-01
 
-Status: Draft v1 through `INN-24`
+Status: Draft v2 through `INN-25`
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -266,9 +266,11 @@ Acceptance 断言消息必须用以下阶段前缀定位失败：
 OTE 所需 contract evidence。`[plan]` 用于定位 `TradingPlan` 缺失、方向、setup allow-list、
 session 和 `draw_on_liquidity` 解析问题。后续阶段沿用 Unicorn lifecycle gate 的语义。
 
-## Planned Fourth-Batch Gates
+## Fourth-Batch Gates
 
-第四批 gates 只有在对应 backlog issue 被 Patrick / 主架构师确认并切到 todo 后才实现。当前记录的是 acceptance surface，不是已完成能力。
+第四批 gates 只有在对应 backlog issue 被 Patrick / 主架构师确认并切到 todo 后才实现。
+`M1-RP-005` 已由 `INN-25` 实现；后续 paper-sim / observability gate 仍按各自 issue 和
+CCR 状态推进。
 
 ### M1-RP-005 Deterministic Replay Data Hydration Gate
 
@@ -277,6 +279,30 @@ Related issue: `INN-25`
 Purpose:
 
 验证本地、可版本化、无网络依赖的 replay data source 可以 hydrate Unicorn / OTE replay 输入，并继续生成 contract-visible `MarketStateSnapshot`。
+
+### Command
+
+```bash
+pytest tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py
+```
+
+### Fixture Source
+
+Fixture source: `tests/fixtures/replay_data/m1_replay_candles.json`
+
+Hydration path:
+
+```text
+LocalReplayCandleFixtureSource
+  -> ReplayCandleFixture
+  -> CandleSeries
+  -> recent_candles on Unicorn / OTE fixture builders
+  -> MarketStructureEvent.raw_ref(candle_series)
+  -> MarketStateSnapshot
+```
+
+The fixture source is a versioned local JSON file and must not read TradingView,
+MCP, live feed, broker feed or an external database.
 
 Target flow:
 
@@ -293,6 +319,23 @@ Failure stages must include:
 ```text
 [data] / [snapshot] / [plan] / [setup] / [risk] / [order] / [position] / [review]
 ```
+
+### Scenarios
+
+- Unicorn happy path: local replay candle source hydrates `CandleSeries`, builds
+  `MarketStateSnapshot`, and reaches `TradeReview` through the existing Unicorn lifecycle flow.
+- OTE happy path: local replay candle source hydrates `CandleSeries`, builds
+  `MarketStateSnapshot`, and reaches `TradeReview` through the existing OTE lifecycle flow.
+
+### Failure Stages
+
+- `[data]`: local JSON fixture source, scenario lookup, deterministic `CandleSeries`,
+  candle source tags and `MarketStructureEvent.raw_ref` traceability.
+- `[snapshot]`: snapshot build warnings, `recent_candles` hydration, latest price,
+  required evidence and snapshot-visible `EntityRef` resolution.
+- `[plan]`: `TradingPlan` symbol, setup allow-list, direction and `draw_on_liquidity`.
+- `[setup]` / `[risk]` / `[order]` / `[position]` / `[review]`: same lifecycle
+  semantics as `M1-RP-003` and `M1-RP-004`.
 
 Forbidden:
 

@@ -13,8 +13,9 @@ from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any
+from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class Timeframe(StrEnum):
@@ -61,6 +62,43 @@ class Candle(BaseModel):
     source: str = "tv_mcp"
     is_closed: bool = True
     raw: dict[str, Any] | None = None
+
+
+class CandleSeries(BaseModel):
+    """Deterministic sequence of normalized candles for one symbol/timeframe."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    source_id: str
+    symbol: str
+    timeframe: Timeframe
+    candles: tuple[Candle, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_series(self) -> CandleSeries:
+        previous_ts: datetime | None = None
+        seen_ts: set[datetime] = set()
+        for candle in self.candles:
+            if candle.symbol != self.symbol:
+                raise ValueError(
+                    f"CandleSeries contains symbol {candle.symbol!r} outside {self.symbol!r}"
+                )
+            if candle.timeframe != self.timeframe:
+                raise ValueError(
+                    "CandleSeries contains timeframe "
+                    f"{candle.timeframe.value!r} outside {self.timeframe.value!r}"
+                )
+            if candle.ts_utc in seen_ts:
+                raise ValueError(f"CandleSeries has duplicate candle timestamp {candle.ts_utc}")
+            if previous_ts is not None and candle.ts_utc < previous_ts:
+                raise ValueError("CandleSeries candles must be sorted by ts_utc ascending")
+            seen_ts.add(candle.ts_utc)
+            previous_ts = candle.ts_utc
+        return self
+
+    def as_recent_candles(self) -> dict[Timeframe, list[Candle]]:
+        return {self.timeframe: list(self.candles)}
 
 
 class OHLCVQuery(BaseModel):
