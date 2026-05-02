@@ -163,7 +163,8 @@ Runtime：
 - `INN-29` 已完成第四批收口并规划第五批。
 - `INN-30` 已完成 structured profile / narrative -> `TradingPlan` deterministic gate，并通过 M1 focused 回归。
 - `INN-31` 已完成 local historical market data ingestion boundary，并通过 M1 focused 回归。
-- `INN-32`、`INN-33` 仍为第五批 backlog issues，不能仅因分配给 Agent 就自动启动。
+- `INN-32` 已接受 `CCR-0003`，裁决 broker adapter -> `ExecutionReport` projection boundary，并通过 M1 focused 回归。
+- `INN-33` 仍为第五批 backlog issue，不能仅因分配给 Agent 就自动启动。
 - `INN-16` 继续作为 Lead 工作台账历史记录；后续以具体 Lead issue 和 session break 同步恢复上下文。
 
 ## 9. 你的职责
@@ -253,7 +254,7 @@ docs/m1/architecture_lead_memory.md
 
 1. `INN-30`：固化 structured profile / narrative 到 `TradingPlan` 的 deterministic builder 和 fail-closed gate。
 2. `INN-31`：在 `INN-30` 后扩展本地 historical market data ingestion 边界，只使用本地版本化数据。
-3. `INN-32`：在 `INN-30` 后启动 broker adapter 到 `ExecutionReport` projection 的 CCR / ADR，不实现 broker adapter。
+3. `INN-32`：已接受 broker adapter 到 `ExecutionReport` projection 的 `CCR-0003` / ADR-007；不实现 broker adapter。
 4. `INN-33`：最后收口第五批 replay regression matrix 与 readiness runbook。
 
-外部 LLM 调用、TV paper broker、live broker、外部行情源和真实订单继续后置。后续若需要改变 broker projection 或 market data contract，必须先走 CCR。
+外部 LLM 调用、TV paper broker、live broker、外部行情源和真实订单继续后置。后续 broker adapter implementation 需单独 issue 激活，并遵守 `CCR-0003`；若需要改变 broker projection 或 market data contract，必须先走 CCR。

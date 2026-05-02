@@ -1,8 +1,8 @@
 # M1 Contracts
 
-Date: 2026-05-01
+Date: 2026-05-02
 
-Status: Draft v0 for `INN-15`; plan input boundary extended by `INN-21`; execution boundary extended by `INN-26` / `CCR-0002`
+Status: Draft v0 for `INN-15`; plan input boundary extended by `INN-21`; execution boundary extended by `INN-26` / `CCR-0002`; broker projection boundary extended by `INN-32` / `CCR-0003`
 
 本文定义 M1 阶段跨 bounded context 传递的第一版 contract。代码实现可以分阶段迁移，但 Agent 讨论、replay fixture、验收断言和 contract change request 必须以本文为事实来源。
 
@@ -453,7 +453,7 @@ Source semantics:
 | --- | --- |
 | `replay` | legacy / historical replay helper 产生的 deterministic fill evidence，不代表 broker confirmation。 |
 | `paper_sim` | internal deterministic paper-sim executor 产生的 simulated fill evidence。 |
-| `broker` | future broker adapter projection。`INN-27` 不得使用该 source，不得接 TV paper broker、live broker 或外部 broker API。 |
+| `broker` | future broker adapter projection。Broker raw payload、native state 和 adapter-private order models 不进入 M1 core；只通过 `ExecutionReport` projection 暴露。`INN-27` 不得使用该 source，不得接 TV paper broker、live broker 或外部 broker API。 |
 
 Validation rules:
 
@@ -466,7 +466,8 @@ Validation rules:
 - `status in {"accepted", "cancelled", "rejected", "expired"}` 时，M1 不允许携带 fill；`filled_at`、`filled_quantity`、`avg_fill_price` 必须为 `None`。
 - `status="rejected"` 时，`rejection_reasons` 不得为空。
 - `source in {"replay", "paper_sim"}` 时，`raw_ref` 不得指向 live broker confirmation。
-- `source="broker"` 仅作 future compatibility，不得由 `INN-27` 使用。
+- future `source="broker"` projection 必须携带 `raw_ref`，指向 adapter-local sanitized broker evidence；不得把 raw payload 内嵌到 contract fields。
+- `source="broker"` 不得由 `INN-27` 使用。
 
 Traceability:
 
@@ -481,6 +482,46 @@ Traceability:
 - 不得绕过 approved `RiskDecision` 产生 filled `ExecutionReport`。
 - replay / paper-sim fill 不得伪装成 live broker confirmation。
 - `adapters/broker.models.Order` / `OrderResponse` 不得直接作为 M1 contract 暴露给 Trading Flow；只能在 future broker path 中投影成 `ExecutionReport`。
+
+### 6.5.1 Broker Projection Boundary
+
+`CCR-0003` 接受最小 broker projection contract：现有 `ExecutionReport.source="broker"` 足够，M1 不新增 broker-specific fields。
+
+Future broker adapter 可以保留 adapter-local `BrokerOrder`、`OrderResponse`、broker event、native order id、DOM / API payload 和 broker state machine，但进入 M1 主链路前必须投影为 `ExecutionReport`。
+
+Contract-visible flow:
+
+```text
+OrderIntent + RiskDecision
+  -> adapter-local BrokerOrder / OrderResponse / BrokerEvent
+  -> ExecutionReport(source="broker")
+  -> PositionState
+  -> TradeReview
+```
+
+Broker projection rules:
+
+- `OrderIntent` 只有在 `RiskDecision.status="approved"` 且 `OrderIntent.status in {"ready", "submitted"}` 时才能进入 broker projection path。
+- `ExecutionReport.source` 必须为 `broker`；TV paper broker、Tradovate 或 future live broker 不得伪装成 `paper_sim`。
+- `ExecutionReport.order_intent_id`、`symbol`、`side` 必须来自并匹配 `OrderIntent`，不得由 broker raw payload 覆盖。
+- `ExecutionReport.raw_ref` 必须存在，并指向 adapter-local sanitized evidence record。推荐 `raw_ref.context="broker_adapter"`，`raw_ref.kind` 使用 `broker_submission`、`broker_order`、`broker_order_event`、`broker_fill` 或 `broker_rejection` 等稳定名称。
+- Broker-native order id、account id、DOM selector、raw response dict、raw text 和 adapter-private state 不进入 `OrderIntent`、`ExecutionReport` fill fields 以外的 contract fields、`PositionState` 或 `TradeReview`。
+- M1 consumer 只能根据 `ExecutionReport.status`、fill fields、`rejection_reasons` 和 `raw_ref` 做 traceability，不得解析 broker-native status。
+
+Broker status mapping:
+
+| Adapter-local evidence | `ExecutionReport.status` | Notes |
+| --- | --- | --- |
+| adapter validation failure、broker explicit reject、`OrderResponse.accepted=False` | `rejected` | `rejection_reasons` 必填。 |
+| broker / adapter accepted submission but no fill evidence yet | `accepted` | 不足以打开 `PositionState`。TV UI click accepted 不等于 fill。 |
+| broker order confirmed / resting, no fill yet | `accepted` | M1 不新增 `confirmed` status；order-resting 细节留在 adapter-local evidence。 |
+| cumulative fill quantity `> 0` 且 `< OrderIntent.quantity` | `partially_filled` | 可驱动 `PositionState.partial`。 |
+| cumulative entry fill quantity `== OrderIntent.quantity` | `filled` | 可驱动 `PositionState.open`。 |
+| broker confirms cancel before fill | `cancelled` | 不得打开 position。 |
+| time-in-force / execution window expired without fill | `expired` | 不得打开 position。 |
+| transport error or ambiguous broker state | no fill projection; or `rejected` / `expired` only when adapter has enough evidence | 不得投影为 `filled`；如需 `unknown` / reconciliation state，必须走 future CCR。 |
+
+Future broker adapter implementation must first prove this projection with local / fake adapter evidence tests before any TV paper broker、Tradovate、live broker、external API、token、secret or real order handling is activated.
 
 ## 7. Position And Review Contracts
 

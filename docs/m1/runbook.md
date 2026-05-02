@@ -2,7 +2,7 @@
 
 Date: 2026-05-02
 
-Status: Draft v3 through `INN-29`; fifth-batch readiness rules added
+Status: Draft v4 through `INN-32`; broker projection readiness rules added
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -58,6 +58,11 @@ Paper-sim execution gate:
 ```bash
 pytest tests/acceptance/test_m1_paper_sim_execution_gate.py
 ```
+
+Broker projection contract review gate:
+
+- `INN-32` / `CCR-0003` 是文档治理 gate，没有 broker adapter runtime command。
+- Future broker adapter implementation issue 必须先新增 fake / local adapter projection tests，再接任何 real paper / live broker。
 
 Replay observability gate:
 
@@ -219,7 +224,28 @@ pytest tests/acceptance/test_m1_local_historical_data_ingestion_gate.py
 
 该 gate 不访问 TradingView、MCP、live feed、broker feed、外部数据库或网络下载。
 
-## 6. Issue 启动与恢复
+## 6. Broker Projection Readiness
+
+`INN-32` / `CCR-0003` 已接受 broker adapter -> `ExecutionReport` projection boundary。该结论不启动 broker adapter implementation，也不授权接 TV paper broker、Tradovate、live broker、external API、token、secret 或真实订单。
+
+Future broker adapter activation gate:
+
+- `CCR-0003` / ADR-007 已合入主分支。
+- 新 issue 明确 owner、branch、write scope、forbidden scope 和 target broker stage。
+- 首个实现必须先用 fake / local adapter evidence tests 验证 projection。
+- M1 core 只接收 `ExecutionReport(source="broker")`；不得让 Trading Flow、`PositionState` 或 `TradeReview` 依赖 `adapters/broker.models.Order`、`OrderResponse`、native broker status 或 raw payload。
+- `source="broker"` report 必须携带 `raw_ref`，指向 adapter-local sanitized evidence。
+- `PositionState.open` / `partial` 只能由 `filled` / `partially_filled` `ExecutionReport` 驱动。
+
+Projection failure triage:
+
+- `[execution]` rejected：先看 adapter projection 是否正确映射 explicit broker rejection / validation failure，并确认 `rejection_reasons` 非空。
+- `[execution]` accepted：只说明 broker / adapter 接受或确认了订单但没有 fill，不得打开 position。
+- `[execution]` expired / cancelled：不得携带 fill fields，不得打开 position。
+- `[position]` open 出现在非 fill broker report 后，属于 contract violation。
+- 发现需要 `unknown` state、native broker id、multi-fill ledger、replace / OCO / bracket lifecycle 或 account sync 字段时，停止实现并提交新的 CCR。
+
+## 7. Issue 启动与恢复
 
 第四批 completion record：
 
@@ -233,8 +259,8 @@ pytest tests/acceptance/test_m1_local_historical_data_ingestion_gate.py
 
 - `INN-30` 是第五批第一个实现 issue；启动前确认 branch `m1-inn-30-structured-narrative-profile-gate`、write scope 和 no external LLM 约束。
 - `INN-31` 依赖 `INN-30` 稳定；只处理本地版本化 historical data ingestion，不接 live feed / MCP / broker feed / 外部数据库。
-- `INN-32` 是治理 issue，可在 `INN-30` 后启动，但只允许裁决 broker adapter -> `ExecutionReport` projection CCR / ADR，不实现 broker adapter。
-- `INN-33` 最后启动，依赖 `INN-30` / `INN-31` 并读取 `INN-32` CCR 结论。
+- `INN-32` 已接受 `CCR-0003`，只裁决 broker adapter -> `ExecutionReport` projection CCR / ADR，不实现 broker adapter。
+- `INN-33` 最后启动，依赖 `INN-30` / `INN-31` 并读取 `INN-32` / `CCR-0003` 结论。
 - 任何第五批 backlog issue 只有 Patrick / 主架构师确认后才能切到 `todo`；不要用 agent mention 启动。
 
 启动 issue:
@@ -268,7 +294,7 @@ multica issue status <issue-id> blocked
 若测试失败来自当前改动，保持 `in_progress` 并修复。若失败来自上游 contract 缺口，不能私改
 contract；应提交 CCR 或在 issue 评论中说明 blocker。
 
-## 7. 禁止事项
+## 8. 禁止事项
 
 - 不修改 production flow 语义来迁就 replay 测试。
 - 不读取 `pda_engine`、legacy detector 或 private model 结构作为 M1 主链路输入。
@@ -277,6 +303,6 @@ contract；应提交 CCR 或在 issue 评论中说明 blocker。
 - 不接真实 broker、paper broker、外部行情源或新增 data ingestion pipeline。
 - `INN-30` 不得调用外部 LLM；只能做 deterministic structured profile / narrative builder 和 validation gate。
 - `INN-31` 不得接外部行情源；只能做本地 historical data ingestion boundary。
-- `INN-32` 不得实现 broker adapter；只能裁决 broker projection CCR / ADR。
+- `INN-32` 不得实现 broker adapter；只能裁决 broker projection CCR / ADR。后续 broker adapter implementation 必须单独 issue 激活并遵守 `CCR-0003`。
 - 外部 LLM 调用、TV paper broker、live broker、external market-data ingestion 和真实订单继续后置到第五批之后。
 - 不在 wrap-up、感谢或普通回复中使用 agent mention，避免触发无意义循环。

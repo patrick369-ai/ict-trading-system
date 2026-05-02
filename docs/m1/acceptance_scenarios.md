@@ -2,7 +2,7 @@
 
 Date: 2026-05-02
 
-Status: Draft v3 through `INN-29`; fifth-batch planned gates added
+Status: Draft v4 through `INN-32`; broker projection review gate added
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -577,7 +577,45 @@ Forbidden:
 - 不绕过 `MarketStateSnapshot` 读取 detector 私有状态。
 - 不引入 full backtest engine。
 
-### M1-RP-010 Fifth-Batch Regression / Readiness Matrix
+### M1-RP-010 Broker Projection Contract Review Gate
+
+Related issue: `INN-32`
+
+Purpose:
+
+验证 future broker adapter 在进入 M1 core 前只能输出 `ExecutionReport(source="broker")`
+projection，不能让 Trading Flow、`PositionState` 或 `TradeReview` 依赖 adapter-local broker models。
+
+Scope:
+
+本 gate 是 contract / ADR review gate，不实现 broker adapter，不接 TV paper broker、Tradovate、
+live broker、external API、token、secret 或真实订单。
+
+Accepted contract assertions after `CCR-0003`:
+
+- 当前 `ExecutionReport.source="broker"` 足够；M1 不新增 broker-specific fields。
+- Future broker adapter local `BrokerOrder` / `OrderResponse` / broker event 必须投影为
+  `ExecutionReport` 后才能进入 M1 core。
+- `source="broker"` report 必须携带 `raw_ref`，指向 adapter-local sanitized evidence。
+- Raw broker payload、DOM text、adapter dict、native broker IDs 和 broker state machine 不得进入
+  `OrderIntent`、`PositionState` 或 `TradeReview`。
+- Future implementation issue 必须先用 fake / local adapter evidence tests 验证 projection，再考虑任何
+  real paper / live broker integration。
+
+Future implementation expected test coverage:
+
+- approved `RiskDecision` + `OrderIntent.ready/submitted` gate。
+- rejected / accepted / partially_filled / filled / cancelled / expired status mapping。
+- broker projection `raw_ref` required and raw payload leak guards。
+- filled / partially filled broker `ExecutionReport` 才能驱动 `PositionState.open` / `partial`。
+
+Forbidden:
+
+- 不把 broker adapter implementation、external API 或真实订单作为本 gate 的通过条件。
+- 不用 broker raw payload 填充 M1 contract fields。
+- 不新增 `ExecutionReport` 字段来绕过 `CCR-0003`。
+
+### M1-RP-011 Fifth-Batch Regression / Readiness Matrix
 
 Related issue: `INN-33`
 
@@ -592,7 +630,7 @@ Expected coverage:
 - existing M1 acceptance gates: Unicorn、OTE、deterministic data、paper-sim execution、replay observability。
 - fifth-batch narrative / plan gate。
 - fifth-batch local historical data ingestion gate。
-- `INN-32` broker projection CCR 结论和 blocker 状态。
+- `INN-32` / `CCR-0003` broker projection CCR 结论、activation gate 和 blocker 状态。
 
 Forbidden:
 
