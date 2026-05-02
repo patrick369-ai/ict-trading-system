@@ -7,6 +7,7 @@ from .base import (
     BrokerError,
     BrokerOrderError,
 )
+from .evidence import FakeBrokerEvidence, FakeBrokerEvidenceKind, FakeBrokerEvidenceStatus
 from .factory import build_tv_paper_adapter, create_broker, load_tv_config
 from .models import (
     BrokerCapabilities,
@@ -29,6 +30,9 @@ __all__ = [
     "BrokerConnectionError",
     "BrokerError",
     "BrokerOrderError",
+    "FakeBrokerEvidence",
+    "FakeBrokerEvidenceKind",
+    "FakeBrokerEvidenceStatus",
     "HealthStatus",
     "IllegalStatusTransitionError",
     "Order",

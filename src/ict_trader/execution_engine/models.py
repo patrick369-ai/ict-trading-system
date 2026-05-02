@@ -103,6 +103,9 @@ class ExecutionReport(BaseModel):
         if self.status == ExecutionReportStatus.REJECTED and not self.rejection_reasons:
             raise ValueError("rejected ExecutionReport requires rejection_reasons")
 
+        if self.source == ExecutionSource.BROKER and self.raw_ref is None:
+            raise ValueError("broker ExecutionReport requires raw_ref")
+
         if self.raw_ref is not None and self.source in {
             ExecutionSource.REPLAY,
             ExecutionSource.PAPER_SIM,
