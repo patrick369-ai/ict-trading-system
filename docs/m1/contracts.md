@@ -2,7 +2,7 @@
 
 Date: 2026-05-01
 
-Status: Draft v0 for `INN-15`; plan input boundary extended by `INN-21`
+Status: Draft v0 for `INN-15`; plan input boundary extended by `INN-21`; execution boundary extended by `INN-26` / `CCR-0002`
 
 本文定义 M1 阶段跨 bounded context 传递的第一版 contract。代码实现可以分阶段迁移，但 Agent 讨论、replay fixture、验收断言和 contract change request 必须以本文为事实来源。
 
@@ -412,6 +412,76 @@ OrderIntent
 
 `RiskDecision.status != "approved"` 时不得生成 `status="ready"` 或 `status="submitted"` 的 `OrderIntent`。
 
+### 6.5 ExecutionReport
+
+`ExecutionReport` 是 execution context 对 `OrderIntent` 的 contract-facing 回报。它表达 replay / paper-sim / future broker execution 的接受、拒绝、过期、取消或成交事实。
+
+`OrderIntent` 继续只表达内部订单意图，不表达成交。`ExecutionReport.status` 不替代 `OrderIntent.status`。
+
+```text
+ExecutionReport
+  id: UUID
+  order_intent_id: UUID
+  symbol: str
+  side: "buy" | "sell"
+  status: "accepted" | "filled" | "partially_filled" | "cancelled" | "rejected" | "expired"
+  source: "replay" | "paper_sim" | "broker"
+  reported_at: datetime
+  filled_at: datetime | None
+  filled_quantity: Decimal | None
+  avg_fill_price: Decimal | None
+  fees: Decimal | None
+  slippage: Decimal | None
+  rejection_reasons: list[str]
+  raw_ref: EntityRef | None
+```
+
+Status semantics:
+
+| Value | Meaning |
+| --- | --- |
+| `accepted` | execution boundary 接受了 `OrderIntent`，但尚无 fill；不足以打开 `PositionState`。 |
+| `filled` | entry quantity 已完成 fill，可驱动 `PositionState.open`。 |
+| `partially_filled` | entry quantity 部分成交，可驱动 `PositionState.partial`。 |
+| `cancelled` | intent 已在 fill 前取消，不得打开 position。 |
+| `rejected` | execution boundary 拒绝该 intent，必须记录 `rejection_reasons`。 |
+| `expired` | intent 到期或 deterministic replay 窗口结束仍未 fill，不得打开 position。 |
+
+Source semantics:
+
+| Value | Meaning |
+| --- | --- |
+| `replay` | legacy / historical replay helper 产生的 deterministic fill evidence，不代表 broker confirmation。 |
+| `paper_sim` | internal deterministic paper-sim executor 产生的 simulated fill evidence。 |
+| `broker` | future broker adapter projection。`INN-27` 不得使用该 source，不得接 TV paper broker、live broker 或外部 broker API。 |
+
+Validation rules:
+
+- `reported_at` 必须是 timezone-aware UTC `datetime`；`filled_at` 非空时也必须是 timezone-aware UTC `datetime`。
+- `order_intent_id` 必须匹配 `OrderIntent.id`。
+- `symbol` / `side` 必须匹配 `OrderIntent.symbol` / `side`。
+- `status in {"filled", "partially_filled"}` 时，`filled_at`、`filled_quantity` 和 `avg_fill_price` 必须存在，且 `filled_quantity > 0`。
+- `status="filled"` 时，M1 entry fill 的 `filled_quantity` 必须等于 `OrderIntent.quantity`。
+- `status="partially_filled"` 时，`filled_quantity` 必须大于 `0` 且小于 `OrderIntent.quantity`。
+- `status in {"accepted", "cancelled", "rejected", "expired"}` 时，M1 不允许携带 fill；`filled_at`、`filled_quantity`、`avg_fill_price` 必须为 `None`。
+- `status="rejected"` 时，`rejection_reasons` 不得为空。
+- `source in {"replay", "paper_sim"}` 时，`raw_ref` 不得指向 live broker confirmation。
+- `source="broker"` 仅作 future compatibility，不得由 `INN-27` 使用。
+
+Traceability:
+
+- `ExecutionReport` 引用 `OrderIntent`，不直接引用 `TradeCandidate` 或 `RiskDecision`；这些通过 `OrderIntent.candidate_id` 和 `OrderIntent.risk_decision_id` 追溯。
+- `PositionState` 在 `INN-26` 不新增字段。由 `ExecutionReport` 驱动 open / partial 的 `PositionState.lifecycle_events` 必须包含 `EntityRef(kind="execution_report", context="execution", id=ExecutionReport.id)`。
+- `PositionState.avg_entry_price` 必须来自 `ExecutionReport.avg_fill_price`，不能重新使用 `OrderIntent.entry_price` 伪造成交。
+- `TradeReview` 在 paper-sim / broker path 中通过 `position_state_id -> PositionState.lifecycle_events` 追溯 `ExecutionReport`。
+
+禁止路径:
+
+- 不得把 `filled_at`、`fill_price`、`fees`、`slippage`、`broker_ref` 或 broker ack 写入 `OrderIntent`。
+- 不得绕过 approved `RiskDecision` 产生 filled `ExecutionReport`。
+- replay / paper-sim fill 不得伪装成 live broker confirmation。
+- `adapters/broker.models.Order` / `OrderResponse` 不得直接作为 M1 contract 暴露给 Trading Flow；只能在 future broker path 中投影成 `ExecutionReport`。
+
 ## 7. Position And Review Contracts
 
 ### 7.1 PositionState
@@ -428,6 +498,8 @@ PositionState
   realized_pnl: Decimal | None
   lifecycle_events: list[EntityRef]
 ```
+
+Paper-sim / broker execution path 中，`open` / `partial` `PositionState.lifecycle_events` 必须包含对应的 `ExecutionReport` ref。Legacy replay skeleton 可继续无 execution report，但第四批 paper-sim gate 必须要求该追溯。
 
 ### 7.2 TradeReview
 

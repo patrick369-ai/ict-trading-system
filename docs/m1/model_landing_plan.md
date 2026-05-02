@@ -359,12 +359,12 @@ Deliverables:
 
 - `CCR-0002` for `ExecutionReport` / fill / paper-sim execution boundary
 - decision on references among `OrderIntent`, `ExecutionReport`, `PositionState`, and `TradeReview`
-- accepted contract updates or explicit deferral before implementation proceeds
+- accepted `ExecutionReport` contract updates before implementation proceeds
 
 Acceptance:
 
 - implementation Agents do not invent execution fields locally
-- `INN-27` remains blocked until the CCR is accepted or scoped down
+- `INN-25` is complete; `INN-27` remains blocked until the accepted contract update is merged
 - replay fill and future broker fill compatibility is explicit
 
 ### Phase 11: Internal Paper-Sim Execution
@@ -427,7 +427,7 @@ Before starting `INN-11`, verify:
 
 Before starting fourth-batch implementation:
 
-- `INN-25` and `INN-26` may start independently, but both must remain backlog until Patrick / 主架构师 confirms activation.
-- `INN-27` must not start until deterministic replay data exists and `CCR-0002` is accepted.
+- `INN-25` and `INN-26` may start independently after Patrick / 主架构师 confirms activation.
+- `INN-27` must not start until deterministic replay data exists and the accepted `CCR-0002` contract update is merged.
 - `INN-28` must not start until paper-sim execution has a stable acceptance surface.
 - External LLM narrative pipeline, TV paper broker, live broker, and external market-data ingestion remain out of scope.

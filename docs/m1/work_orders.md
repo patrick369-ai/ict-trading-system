@@ -11,7 +11,7 @@ Update 2026-05-01:
 - 第一批主链路 work orders `INN-15`、`INN-11`、`INN-13`、`INN-14`、`INN-12` 已集成到 `main@80450b16256f03724377b7d3c67fdd7c5709a6ef` 并在 Multica 标记为 done。
 - 第二批 work orders `INN-17`、`INN-18`、`INN-19` 已集成到 `main@fef291019dc5f65cf42092b2082b850a1ce2bead` 并在 Multica 标记为 done。
 - 第三批 work orders `INN-21`、`INN-22`、`INN-23` 已集成到 `main@84d0f2b1111cd93e80bb6ab06b7cbe03fc69fce9` 并在 Multica 标记为 done。
-- 第四批 work orders 已创建为 backlog：`INN-25` deterministic replay data source、`INN-26` ExecutionReport / fill CCR、`INN-27` paper-sim execution、`INN-28` replay observability + runbook。
+- 第四批 work orders 已创建：`INN-25` deterministic replay data source、`INN-26` ExecutionReport / fill CCR、`INN-27` paper-sim execution、`INN-28` replay observability + runbook。`INN-26` 的 `CCR-0002` 已 accepted；其余实现任务保持不可自动启动。
 - 第四批裁决：先做可复现本地 replay data source 和 execution contract 治理，再进入 internal deterministic paper-sim execution，最后补 observability gate。外部 LLM narrative pipeline、TV paper broker、live broker 和外部行情源继续后置。
 
 ## 1. Branch Rules
@@ -736,7 +736,7 @@ Owner: Architecture Lead / `ict-architecture-lead`
 
 Issue ID: `c11836ae-209d-4b30-bd06-037d83c299b0`
 
-Status: backlog
+Status: in_review
 
 Branch: `m1-inn-26-execution-report-ccr`
 
@@ -756,7 +756,7 @@ Branch: `m1-inn-26-execution-report-ccr`
 
 ### 19.3 Write Scope
 
-- 新增并裁决 `CCR-0002`，描述 `ExecutionReport` / fill / paper-sim execution boundary。
+- 补全 `CCR-0002`，描述 `ExecutionReport` / fill / paper-sim execution boundary，并提交 Patrick / 主架构师裁决。
 - 裁决 `ExecutionReport` 与 `PositionState`、`OrderIntent` 的引用关系。
 - 如接受，更新 `contracts.md`、work order、acceptance scenario 和必要 ADR。
 - 明确 replay fill 与 future broker fill 的兼容边界。
@@ -774,6 +774,14 @@ Branch: `m1-inn-26-execution-report-ccr`
 - 若 `Accepted`，`contracts.md` 明确 `ExecutionReport` / fill 的最小字段、状态和禁止路径。
 - 若 `Deferred` 或 `Rejected`，paper-sim execution issue 必须保持不可启动或调整 scope。
 - 不留下 open contract ambiguity 给实现 Agent 自行解释。
+
+### 19.6 Current Decision Package
+
+- `CCR-0002` 已由主架构师于 2026-05-01 裁决为 `Accepted`。
+- `docs/m1/contracts.md` 已写入最小 `ExecutionReport` contract。
+- `docs/ADR/006-execution-report-paper-sim-boundary.md` 已更新为 `Accepted`。
+- `INN-25` 已完成并集成到 `main@4623b5105cc6285bd1e8b000208b2aa8743c085b`。
+- `INN-27` 继续等待本 contract 分支合入；合入后仍需 owner 确认再切到 todo。
 
 ## 20. Work Order INN-27
 
@@ -802,6 +810,7 @@ OrderIntent
 
 - `INN-25` deterministic replay data source 交付物
 - `INN-26` `ExecutionReport` / fill contract 裁决
+- `docs/ADR/006-execution-report-paper-sim-boundary.md`
 - `docs/m1/contracts.md`
 - `docs/m1/work_orders.md`
 - `src/ict_trader/order_engine/`
@@ -821,14 +830,14 @@ OrderIntent
 - 不接真实 broker、TV paper broker、Tradovate 或外部 API。
 - 不新增 live order submission。
 - 不改变 Unicorn / OTE setup 语义。
-- 不在 `INN-26` 裁决前私加 `ExecutionReport` 字段或状态。
+- 不在 accepted `ExecutionReport` contract 之外私加字段或状态。
 - 不把 fill 语义塞进 `OrderIntent` status。
 
 ### 20.5 Acceptance
 
 - `RiskDecision.approved` 且 `OrderIntent.ready` 才能进入 simulated execution。
 - `RiskDecision.rejected`、`OrderIntent.rejected` 或 contract-invalid intent 不得生成 filled/open position。
-- `PositionState` / `TradeReview` 能追溯 plan、setup、candidate、risk、order 和 execution report。
+- `PositionState.lifecycle_events` / `TradeReview` 能追溯 plan、setup、candidate、risk、order 和 execution report。
 - Unicorn / OTE lifecycle replay gates 继续通过；新增 paper-sim gate 能定位 `[execution]`、`[position]`、`[review]`。
 
 ## 21. Work Order INN-28

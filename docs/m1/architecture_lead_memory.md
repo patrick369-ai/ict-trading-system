@@ -149,7 +149,8 @@ Runtime：
 - `INN-17`、`INN-18`、`INN-19` 已完成并集成到 `main@fef291019dc5f65cf42092b2082b850a1ce2bead`。
 - `INN-21`、`INN-22`、`INN-23` 已完成并集成到 `main@84d0f2b1111cd93e80bb6ab06b7cbe03fc69fce9`。
 - `INN-24` 是本轮 Lead 收口 issue，负责更新台账并规划第四批。
-- `INN-25`、`INN-26`、`INN-27`、`INN-28` 已创建为 backlog，且未分配执行 Agent，不会自动触发实现。
+- `INN-25` 已完成 deterministic replay data source 并集成到 `main@4623b5105cc6285bd1e8b000208b2aa8743c085b`。
+- 第四批中 `INN-26` 已将 `CCR-0002` 裁为 Accepted 并写入 `contracts.md` / ADR-006；`INN-27`、`INN-28` 仍不得自动触发实现，且 `INN-27` 依赖本 contract 分支合入。
 - `INN-16` 继续作为 Lead 工作台账历史记录；后续以具体 Lead issue 和 session break 同步恢复上下文。
 
 ## 9. 你的职责
@@ -227,4 +228,11 @@ docs/m1/architecture_lead_memory.md
 3. `INN-27`：在 `INN-25` 与 `INN-26` 完成后实现 internal deterministic paper-sim execution。
 4. `INN-28`：补 replay observability 与第四批 runbook gate。
 
-第四批当前保持 backlog，且未分配执行 Agent。只有 Patrick / 主架构师确认后，才分配 owner 并把对应 issue 切到 todo 以触发执行 Agent。外部 LLM narrative pipeline、TV paper broker、live broker 和外部行情源继续后置；`INN-27` 不得在 `CCR-0002` 裁决前启动。
+第四批当前状态：
+
+- `INN-25` 已完成 deterministic replay data source 与 hydration gate，合入 `main@4623b5105cc6285bd1e8b000208b2aa8743c085b`。
+- `INN-26` 已按主架构师 2026-05-01 裁决接受 `CCR-0002`，并写入最小 `ExecutionReport` contract；`PositionState` 不新增字段，通过 `lifecycle_events` 追溯 execution report。
+- `INN-27` 不得在本 contract 分支合入前启动；合入后可按 owner 确认切到 todo。
+- `INN-28` 等 paper-sim gate 可运行后再补 observability。
+
+外部 LLM narrative pipeline、TV paper broker、live broker 和外部行情源继续后置。

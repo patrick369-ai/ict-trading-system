@@ -69,13 +69,13 @@ Accepted / Rejected / Deferred，附理由。
 | --- | --- | --- | --- | --- |
 | `CCR-0000` | Establish M1 contract baseline | Accepted | `INN-15`, `INN-11`, `INN-14`, `INN-13`, `INN-12` | 以 `docs/m1/contracts.md` v0 作为初始 contract。 |
 | `CCR-0001` | Solidify plan input boundary | Accepted | `INN-21`, `INN-22`, `INN-23` | 将 `MarketNarrative.weekly_profile`、`daily_profile`、`session_state`、`market_regime` 收敛为结构化 contract input；新增 `build_trading_plan_from_narrative` fail-closed 边界，并要求 DOL ref 在 snapshot 内可解析。 |
-| `CCR-0002` | Define ExecutionReport and paper-sim fill boundary | Proposed | `INN-26`, `INN-27`, `INN-28` | 第四批进入 paper-sim execution 前，需要裁决 `OrderIntent -> ExecutionReport / fill -> PositionState` contract，避免把 broker / replay fill 语义塞进 `OrderIntent` 或 `PositionState`。 |
+| `CCR-0002` | Define ExecutionReport and paper-sim fill boundary | Accepted | `INN-26`, `INN-27`, `INN-28` | 主架构师于 2026-05-01 裁决接受最小 `ExecutionReport` contract；`INN-25` 已完成，`INN-27` 仍需等待本分支合入后启动。 |
 
-当前 open CCR：`CCR-0002`。`INN-27` 不得在该 CCR 被接受或明确调整 scope 前启动。
+当前 open CCR：无。`INN-27` 不得在 `CCR-0002` contract 更新合入前启动。
 
 ## 5. CCR-0002: Define ExecutionReport and paper-sim fill boundary
 
-Status: Proposed
+Status: Accepted
 
 Owner: Architecture Lead / `ict-architecture-lead`
 
@@ -84,6 +84,8 @@ Related Issues: `INN-26`, `INN-27`, `INN-28`
 ### Request
 
 定义 M1 paper-sim execution 的最小 contract，使 `OrderIntent` 可以通过 deterministic simulated fill 进入 `PositionState` 和 `TradeReview`，同时保留 future broker fill 的兼容空间。
+
+本 CCR 只裁决跨 context contract，不实现 executor，不接 TV paper broker、live broker 或外部 broker API。
 
 ### Reason
 
@@ -109,10 +111,56 @@ Related Issues: `INN-26`, `INN-27`, `INN-28`
 - `src/ict_trader/trade_manager/`
 - `tests/unit/trade_manager/`
 - `tests/acceptance/`
+- `docs/ADR/006-execution-report-paper-sim-boundary.md`
+
+影响不变量:
+
+- `OrderIntent` 继续只表达内部订单意图，不表达成交。
+- `ExecutionReport` / fill 成为 execution adapter 与 position lifecycle 之间的唯一成交事实。
+- `PositionState` 不保存 broker 原始细节，只保存生命周期状态和对 execution event 的引用。
+- `TradeReview` 必须能追溯到 plan、setup、candidate、risk、order、execution 和 position。
 
 ### Proposed Change
 
-待 `INN-26` 裁决。最小候选方向：
+主架构师于 2026-05-01 裁决接受以下最小 contract。
+
+#### ExecutionSource
+
+```text
+ExecutionSource
+  "replay" | "paper_sim" | "broker"
+```
+
+语义:
+
+- `replay`: legacy / historical replay helper 产生的 deterministic fill evidence，不代表 broker confirmation。
+- `paper_sim`: internal deterministic paper-sim executor 产生的 simulated fill evidence。
+- `broker`: future broker adapter projection，来源可以是 TV paper broker 或 live broker，但不得伪装成 `paper_sim`。
+
+#### ExecutionReportStatus
+
+```text
+ExecutionReportStatus
+  "accepted"
+  "partially_filled"
+  "filled"
+  "cancelled"
+  "rejected"
+  "expired"
+```
+
+状态语义:
+
+| Status | Meaning |
+| --- | --- |
+| `accepted` | execution boundary 接受了 `OrderIntent`，但尚无 fill。`accepted` 不等于 live broker confirmation，除非 `source="broker"` 且 `raw_ref` 指向 broker evidence。 |
+| `partially_filled` | 已有一笔或多笔 fill，但累计数量小于 `OrderIntent.quantity`。M1 paper-sim 可不实现 partial，但字段为 future broker 预留。 |
+| `filled` | `OrderIntent` 的 entry quantity 已完成 fill，可驱动 `PositionState.open`。 |
+| `cancelled` | intent 已在 fill 前取消。M1 中不得打开 position。 |
+| `rejected` | execution boundary 拒绝该 intent，必须记录 `rejection_reasons`。 |
+| `expired` | intent 到期或 deterministic replay 窗口结束仍未 fill。不得打开 position。 |
+
+#### ExecutionReport
 
 ```text
 ExecutionReport
@@ -121,37 +169,86 @@ ExecutionReport
   symbol: str
   side: "buy" | "sell"
   status: "accepted" | "filled" | "partially_filled" | "cancelled" | "rejected" | "expired"
+  source: "replay" | "paper_sim" | "broker"
   reported_at: datetime
   filled_at: datetime | None
   filled_quantity: Decimal | None
   avg_fill_price: Decimal | None
   fees: Decimal | None
   slippage: Decimal | None
-  source: "replay" | "paper_sim" | "broker"
   rejection_reasons: list[str]
   raw_ref: EntityRef | None
 ```
 
-禁止路径：
+Validation rules:
+
+- `reported_at` 必须是 timezone-aware UTC `datetime`；`filled_at` 非空时也必须是 timezone-aware UTC `datetime`。
+- `ExecutionReport.order_intent_id` 必须匹配 `OrderIntent.id`。
+- `ExecutionReport.symbol` / `side` 必须匹配 `OrderIntent.symbol` / `side`。
+- `status in {"filled", "partially_filled"}` 时，`filled_at`、`filled_quantity` 和 `avg_fill_price` 必须存在，且 `filled_quantity > 0`。
+- `status="filled"` 时，M1 entry fill 的 `filled_quantity` 必须等于 `OrderIntent.quantity`。
+- `status="partially_filled"` 时，`filled_quantity` 必须大于 `0` 且小于 `OrderIntent.quantity`。
+- `status in {"accepted", "cancelled", "rejected", "expired"}` 时，M1 不允许携带 fill；`filled_at`、`filled_quantity`、`avg_fill_price` 必须为 `None`。
+- `status="rejected"` 时，`rejection_reasons` 不得为空。
+- `source in {"replay", "paper_sim"}` 时，`raw_ref` 不能指向 live broker confirmation；如记录内部 event，只能使用 `context="execution"` 的 `EntityRef`。
+- `source="broker"` 时，`raw_ref` 可以指向 adapter-visible `BrokerOrder` / broker event projection，但不得让 adapter 私有对象进入 `PositionState`。
+
+引用关系:
+
+- `ExecutionReport` 引用 `OrderIntent`，不直接引用 `TradeCandidate` 或 `RiskDecision`；这些通过 `OrderIntent.candidate_id` 和 `OrderIntent.risk_decision_id` 追溯。
+- `PositionState.order_intent_id` 保持不变。由 `ExecutionReport` 驱动 open / partial / close 的 `PositionState.lifecycle_events` 必须包含 `EntityRef(kind="execution_report", context="execution", id=ExecutionReport.id)`。
+- `PositionState.avg_entry_price` 必须来自 entry fill 的 `avg_fill_price`，不能重新使用 `OrderIntent.entry_price` 伪造成交。
+- `TradeReview` 在 paper-sim / broker path 中通过 `position_state_id -> PositionState.lifecycle_events` 追溯 `ExecutionReport`；本 CCR 不新增 `TradeReview` 字段。
+
+禁止路径:
 
 - `ExecutionReport.status` 不得替代 `OrderIntent.status`。
 - 未经 approved `RiskDecision` 的 `OrderIntent` 不得进入 fill。
 - replay / paper-sim fill 不得伪装成 live broker confirmation。
-- `PositionState.open` 必须能追溯到 accepted / filled execution report。
+- `PositionState.open` 不得绕过 filled `ExecutionReport`。
+- `PositionState` 不得保存 broker 原始 response、DOM text、adapter raw dict 或 execution-only 字段。
+- `OrderIntent` 不得新增 `filled_at`、`fill_price`、`broker_ref`、`slippage`、`fees` 等成交字段。
+- `adapters/broker.models.Order` / `OrderResponse` 不得直接作为 M1 contract 暴露给 Trading Flow；只能投影成 `ExecutionReport`。
 
 ### Compatibility
 
-该变更应向后兼容现有 replay gate：当前 `PositionState` helper 可以继续支持无 `ExecutionReport` 的 legacy replay skeleton，但第四批 paper-sim gate 必须使用 accepted execution contract。
+该变更向后兼容现有 replay gate:
+
+- 当前 `PositionState` helper 可以继续支持无 `ExecutionReport` 的 legacy replay skeleton。
+- Unicorn / OTE lifecycle replay gate 不需要因本 CCR 立即改写。
+- `INN-27` 的 paper-sim gate 必须使用 accepted `ExecutionReport` contract，不得沿用 legacy helper 直接 open position。
+- 现有 `adapters/broker.models.Order` 可继续作为 adapter-local broker order model；future broker integration 只需新增 projection 到 `ExecutionReport`，不要求改 adapter protocol。
+- `INN-25` 已完成 deterministic replay data source；`INN-27` 仍需等待本分支合入后启动。
 
 ### Test Plan
 
-- unit tests: approved ready order fills; rejected risk / rejected order does not fill; cancelled / expired report does not open position。
-- acceptance tests: Unicorn / OTE paper-sim replay gate 增加 `[execution]` 阶段。
-- traceability tests: `TradeReview` 可追溯 `ExecutionReport`、`OrderIntent`、`RiskDecision`、`TradeCandidate`、`SetupDecision`、`TradingPlan`。
+- unit tests:
+  - approved `RiskDecision` + `OrderIntent.ready` 可以产生 `ExecutionReport.filled`。
+  - rejected / needs_review `RiskDecision` 不得产生 filled report。
+  - `OrderIntent.rejected` / `cancelled` / `draft` 不得产生 filled report 或 open position。
+  - `accepted` / `cancelled` / `expired` report 不得打开 `PositionState`。
+  - filled / partially filled report 的 `filled_quantity`、`avg_fill_price`、`filled_at` 校验一致。
+  - `PositionState.lifecycle_events` 包含 `execution_report` ref。
+- acceptance tests:
+  - Unicorn / OTE paper-sim replay gate 增加 `[execution]` 阶段。
+  - `[execution]` 后续失败不能归咎到 `[order]`，除非 `OrderIntent` / `RiskDecision` traceability 本身断开。
+- traceability tests:
+  - `TradeReview` 可追溯 `ExecutionReport`、`OrderIntent`、`RiskDecision`、`TradeCandidate`、`SetupDecision`、`TradingPlan`。
+  - paper-sim `source` 不被误标为 `broker`。
 
 ### Decision
 
-Pending Patrick / 主架构师裁决。
+Accepted by 主架构师 on 2026-05-01.
+
+裁决边界:
+
+- `ExecutionReport` 是独立 execution context contract；`OrderIntent` 继续只表达内部订单意图，`ExecutionReport.status` 不替代 `OrderIntent.status`。
+- M1 最小字段采用本 CCR 的 `ExecutionReport` 字段，不引入独立 `ExecutionFill` contract。
+- `accepted` 只是 execution adapter / paper executor 接受，不足以打开 `PositionState`。
+- 只有 `filled` / `partially_filled` 且有 `filled_at`、`filled_quantity`、`avg_fill_price` 才能驱动 open / partial position。
+- `INN-27` 只能使用 `source in {"replay", "paper_sim"}`；`broker` 仅作 future compatibility，不接外部 broker。
+- `PositionState` 在 `INN-26` 不新增字段；paper-sim 路径通过 `lifecycle_events` 追加 `EntityRef(kind="execution_report", context="execution", id=report_id)` 建立追溯。
+- 禁止把 fill price、slippage、fees、broker ack 塞进 `OrderIntent` 或绕过 approved `RiskDecision`。
 
 ## 6. Deferred Questions
 
@@ -161,6 +258,6 @@ Pending Patrick / 主架构师裁决。
 - legacy `entry_engine.Setup` 是继续保留兼容名，还是迁移为 `TradeCandidate`。
 - `OrderIntent` 是否需要在 M1 明确 bracket order / OCO 结构。
 - `PositionState.lifecycle_events` 是否需要固定 event kind / status 词表。
-- `ExecutionReport` 的具体字段和 target package 等待 `CCR-0002` 裁决。
+- `ExecutionReport` target package 等待 `INN-27` 实现时按 accepted contract 落地。
 - `TradeReview.plan_adherence` 是否需要从自由文本收敛为 enum。
 - `INN-22` 如发现 OTE 需要 `TradingPlan` 或 `MarketStateSnapshot` 新字段，必须先提出 CCR，不得在 OTE flow 中私加 contract。

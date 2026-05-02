@@ -56,7 +56,7 @@ pytest tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py
 Fourth-batch planned gates:
 
 ```text
-INN-27: paper-sim execution gate, command TBD after CCR-0002 is accepted.
+INN-27: paper-sim execution gate, command TBD after INN-27 implementation.
 INN-28: replay observability gate, command TBD after paper-sim gate exists.
 ```
 
@@ -166,6 +166,6 @@ contract；应提交 CCR 或在 issue 评论中说明 blocker。
 - 不让 detector、setup 或 legacy `Setup` 直接生成可提交订单。
 - 不绕过 `RiskDecision` 创建 `ready` / `submitted` `OrderIntent`。
 - 不接真实 broker、paper broker、外部行情源或新增 data ingestion pipeline。
-- `INN-27` 不得在 `CCR-0002` 被接受或明确调整 scope 前启动。
+- `INN-25` 已完成 deterministic replay data source；`INN-27` 不得在 `CCR-0002` contract 更新合入前启动。
 - 外部 LLM narrative pipeline、TV paper broker、live broker 和 external market-data ingestion 继续后置到第四批之后。
 - 不在 wrap-up、感谢或普通回复中使用 agent mention，避免触发无意义循环。

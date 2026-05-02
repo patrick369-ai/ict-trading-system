@@ -93,10 +93,10 @@ Project purpose:
 - `INN-22` OTE minimal flow。
 - `INN-23` OTE replay gate + runbook。
 
-第四批 issue 当前保持 backlog，且未分配执行 Agent：
+第四批 issue 当前状态：
 
-- `INN-25` deterministic replay data source。
-- `INN-26` ExecutionReport / paper-sim fill contract CCR。
+- `INN-25` deterministic replay data source 已完成并集成到 `main@4623b5105cc6285bd1e8b000208b2aa8743c085b`。
+- `INN-26` ExecutionReport / paper-sim fill contract CCR，`CCR-0002` / ADR-006 已 accepted，等待 review / merge。
 - `INN-27` internal deterministic paper-sim execution。
 - `INN-28` replay observability + fourth-batch runbook gate。
 
@@ -105,7 +105,7 @@ Gate 规则：
 - 分配给 Agent 但 status 仍为 backlog 的 issue 不作为启动信号。
 - 只有 Patrick / 主架构师确认后，才分配 execution owner 并把对应 issue 切到 todo。
 - 切到 todo 前应再次确认 branch name、write scope、forbidden scope 和是否存在 open CCR。
-- `INN-27` 不得在 `CCR-0002` 裁决前启动。
+- `INN-27` 不得在 `CCR-0002` contract 更新合入前启动；合入后仍需 owner 确认再切到 todo。
 - 不通过 issue comment 中的 agent mention 启动第四批，除非 Patrick / 主架构师明确要求。
 
 ## 6.1 Branch Rules

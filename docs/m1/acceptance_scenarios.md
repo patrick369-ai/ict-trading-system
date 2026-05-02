@@ -347,6 +347,13 @@ Forbidden:
 
 Related issues: `INN-26`, `INN-27`
 
+Activation gate:
+
+- `CCR-0002` has been Accepted by Patrick / 主架构师.
+- `INN-25` deterministic replay data source is complete; implementation must use it.
+- Until `INN-27` implements the gate, command remains TBD.
+- `INN-27` must not introduce execution fields outside the accepted contract.
+
 Purpose:
 
 在 `CCR-0002` 被接受后，验证 internal deterministic paper-sim execution 能把 approved `OrderIntent` 转成 accepted execution report / simulated fill，并进入 `PositionState` 与 `TradeReview`。
@@ -370,6 +377,15 @@ Failure stages must include:
 ```text
 [data] / [snapshot] / [plan] / [setup] / [risk] / [order] / [execution] / [position] / [review]
 ```
+
+Required execution assertions after `CCR-0002` acceptance:
+
+- `[execution]` accepts only `RiskDecision.approved` plus `OrderIntent.ready` / `submitted` paths.
+- `[execution]` produces `ExecutionReport.status="filled"` for the happy path.
+- `ExecutionReport.source` must be `paper_sim` for internal deterministic paper-sim, not `broker`.
+- `ExecutionReport.order_intent_id`, `symbol`, `side`, `filled_at`, `filled_quantity`, and `avg_fill_price` must be internally consistent with `OrderIntent`.
+- `PositionState.open` / `partial` must be driven by filled / partially filled `ExecutionReport`, with `lifecycle_events` containing an `execution_report` ref.
+- `TradeReview` must remain traceable to plan, setup, candidate, risk, order, execution report, and position.
 
 Forbidden:
 
