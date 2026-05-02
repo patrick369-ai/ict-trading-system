@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v8 through `INN-38`; `INN-35` fake / recorded LLM boundary gate added
+Status: Draft v8 through `INN-38`; `INN-35` fake / recorded LLM boundary gate and `INN-36` recorded external market data import gate added
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -686,7 +686,8 @@ Planned gates:
   `ProfileNarrativeInput` -> `MarketNarrative` -> `TradingPlanBuildResult`，then existing
   Unicorn / OTE setup -> risk -> order -> paper-sim execution gates。
 - `INN-36`: recorded external market data payload -> source-specific parser / normalizer ->
-  canonical `CandleSeries` -> `MarketStateSnapshot` / replay gate。
+  canonical `CandleSeries` -> `MarketStateSnapshot` / replay gate。Implemented command:
+  `pytest tests/acceptance/test_m1_recorded_external_market_data_import_gate.py`。
 - `INN-37`: fake adapter-local broker evidence -> `ExecutionReport(source="broker")`
   projection -> `PositionState` / `TradeReview` traceability。
 - `INN-38`: focused regression matrix and activation runbook covering the new gates and existing
@@ -722,3 +723,86 @@ Forbidden:
   Tradovate、live broker、external API、token、secret 或真实订单。
 - 不用本地 fake / recorded gate 伪装成已经完成真实外部服务集成。
 - 不修改 production trading semantics 来让 readiness 通过。
+
+### M1-RP-013 Recorded External Market Data Import Gate
+
+Related issue: `INN-36`
+
+Purpose:
+
+验证本地 recorded external market data payload 可以先通过 source-specific parser / normalizer
+变成 canonical `CandleSeries`，再进入现有 Unicorn / OTE replay gate。该 gate 只证明
+recorded import boundary，不授权 live feed、MCP realtime、broker feed、外部数据库、网络下载
+或 credentials。
+
+Command:
+
+```bash
+pytest tests/acceptance/test_m1_recorded_external_market_data_import_gate.py
+```
+
+Fixture source:
+
+```text
+tests/fixtures/replay_data/recorded_external_manifest.json
+  -> tests/fixtures/replay_data/recorded_external_unicorn.json
+  -> tests/fixtures/replay_data/recorded_external_ote.csv
+```
+
+Hydration path:
+
+```text
+RecordedExternalCandleSource
+  -> RecordedExternalCandleDataset
+  -> CandleSeries
+  -> Unicorn / OTE replay fixture builders
+  -> MarketStructureEvent.raw_ref(candle_series)
+  -> MarketStateSnapshot
+  -> lifecycle replay gates
+```
+
+Manifest v1 requires:
+
+- `source_id`
+- `datasets[*].dataset_id`
+- `datasets[*].external_source="tradingview_recorded_export"`
+- `datasets[*].source_schema="tradingview_ohlcv_v1"`
+- `datasets[*].symbol`
+- `datasets[*].timeframe`
+- `datasets[*].timestamp_timezone="UTC"`
+- `datasets[*].session.name`
+- `datasets[*].session.timezone`
+- `datasets[*].as_of`
+- `datasets[*].data_watermark`
+- `datasets[*].files[*].path`
+- optional `datasets[*].files[*].format` of `json` or `csv`
+- optional `datasets[*].files[*].source_schema="tradingview_ohlcv_v1"`
+
+Recorded payloads must stay local and versioned. `files[*].path` must be relative to the
+manifest directory and must not escape it. `data_watermark` must be no earlier than the latest
+closed candle timestamp and no later than `as_of`.
+
+Required scenarios:
+
+- recorded JSON / CSV payload hydrates `CandleSeries` and drives Unicorn / OTE replay gates.
+- invalid source, malformed bar, timezone mismatch, non-monotonic timestamp, open bar, or
+  watermark mismatch fail closed.
+- all data quality errors use `[data]` attribution before detector / snapshot consumption.
+
+Failure stages:
+
+- `[data]`: recorded manifest parse / lookup, source schema, required raw bar fields, UTC
+  timestamp, monotonic timestamp order, OHLC legality, symbol / timeframe consistency,
+  closedness, session metadata, data watermark and `CandleSeries` source tags / raw refs.
+- `[snapshot]`: snapshot build warnings, latest price, `recent_candles` hydration and
+  snapshot-visible `EntityRef` resolution.
+- `[setup]` / `[risk]` / `[order]` / `[position]` / `[review]`: same lifecycle semantics
+  as `M1-RP-003` and `M1-RP-004`.
+
+Forbidden:
+
+- 不接 live TradingView、MCP realtime、broker feed、外部数据库、网络下载或 credentials。
+- 不绕过 `CandleSeries` 或 `MarketStateSnapshot` 把 source-specific raw bars 喂给 setup /
+  risk / order。
+- 不改变 `CandleSeries`、`MarketStateSnapshot`、detector、setup、risk、order、position 或
+  review 语义来让 recorded import gate 通过。

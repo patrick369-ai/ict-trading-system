@@ -9,7 +9,11 @@ from pathlib import Path
 from typing import cast
 from uuid import NAMESPACE_URL, uuid5
 
-from ict_trader.data_pipeline import LocalHistoricalCandleDataset, ReplayCandleFixture
+from ict_trader.data_pipeline import (
+    LocalHistoricalCandleDataset,
+    RecordedExternalCandleDataset,
+    ReplayCandleFixture,
+)
 from ict_trader.data_pipeline.models import Candle, CandleSeries, Timeframe
 from ict_trader.entry_engine import SetupModel
 from ict_trader.market_state import MarketStateSnapshot, build_market_state_snapshot
@@ -99,7 +103,9 @@ class M1OTEReplayFixture:
 
 
 def m1_ote_bullish_replay_fixture(
-    candle_fixture: ReplayCandleFixture | LocalHistoricalCandleDataset | None = None,
+    candle_fixture: (
+        ReplayCandleFixture | LocalHistoricalCandleDataset | RecordedExternalCandleDataset | None
+    ) = None,
 ) -> M1OTEReplayFixture:
     """Return the focused OTE M1 replay fixture for lifecycle QA acceptance."""
 
@@ -235,7 +241,7 @@ def m1_ote_bullish_replay_fixture(
 
 
 def _fixture_scenario_id(
-    fixture: ReplayCandleFixture | LocalHistoricalCandleDataset,
+    fixture: ReplayCandleFixture | LocalHistoricalCandleDataset | RecordedExternalCandleDataset,
 ) -> str:
     if isinstance(fixture, ReplayCandleFixture):
         return fixture.scenario_id

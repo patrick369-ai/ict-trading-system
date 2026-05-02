@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "source_id": "m1-recorded-external-market-data-v1",
+  "datasets": [
+    {
+      "dataset_id": "m1-unicorn-bullish-detector-snapshot-gate",
+      "external_source": "tradingview_recorded_export",
+      "source_schema": "tradingview_ohlcv_v1",
+      "symbol": "MNQ",
+      "timeframe": "1m",
+      "timestamp_timezone": "UTC",
+      "session": {
+        "name": "NY",
+        "timezone": "America/New_York"
+      },
+      "as_of": "2026-05-01T13:39:00+00:00",
+      "data_watermark": "2026-05-01T13:35:00+00:00",
+      "files": [
+        {
+          "path": "recorded_external_unicorn.json",
+          "format": "json",
+          "source_schema": "tradingview_ohlcv_v1"
+        }
+      ]
+    },
+    {
+      "dataset_id": "m1-ote-bullish-lifecycle-replay-gate",
+      "external_source": "tradingview_recorded_export",
+      "source_schema": "tradingview_ohlcv_v1",
+      "symbol": "MNQ",
+      "timeframe": "1m",
+      "timestamp_timezone": "UTC",
+      "session": {
+        "name": "NY",
+        "timezone": "America/New_York"
+      },
+      "as_of": "2026-05-01T13:37:00+00:00",
+      "data_watermark": "2026-05-01T13:35:00+00:00",
+      "files": [
+        {
+          "path": "recorded_external_ote.csv",
+          "format": "csv",
+          "source_schema": "tradingview_ohlcv_v1"
+        }
+      ]
+    }
+  ]
+}
