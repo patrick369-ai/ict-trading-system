@@ -2,7 +2,7 @@
 
 Date: 2026-05-02
 
-Status: Draft v1; no open CCR after `INN-29`
+Status: Draft v2; no open CCR after `INN-32`
 
 本文集中记录 M1 contract 的变更请求。任何影响 `docs/m1/contracts.md` 的字段、状态、边界、对象关系或跨 context 数据流的修改，都必须先进入本文件。
 
@@ -70,8 +70,9 @@ Accepted / Rejected / Deferred，附理由。
 | `CCR-0000` | Establish M1 contract baseline | Accepted | `INN-15`, `INN-11`, `INN-14`, `INN-13`, `INN-12` | 以 `docs/m1/contracts.md` v0 作为初始 contract。 |
 | `CCR-0001` | Solidify plan input boundary | Accepted | `INN-21`, `INN-22`, `INN-23` | 将 `MarketNarrative.weekly_profile`、`daily_profile`、`session_state`、`market_regime` 收敛为结构化 contract input；新增 `build_trading_plan_from_narrative` fail-closed 边界，并要求 DOL ref 在 snapshot 内可解析。 |
 | `CCR-0002` | Define ExecutionReport and paper-sim fill boundary | Accepted | `INN-26`, `INN-27`, `INN-28` | 主架构师于 2026-05-01 裁决接受最小 `ExecutionReport` contract；`INN-27` 已按该 contract 完成 paper-sim execution，`INN-28` 已完成 observability gate。 |
+| `CCR-0003` | Broker adapter projection into ExecutionReport | Accepted | `INN-32`, future broker adapter issue | 接受最小 broker projection contract：现有 `ExecutionReport.source="broker"` 足够；不新增字段；raw broker payload 只能留在 adapter-local evidence，通过 `raw_ref` 引用。 |
 
-当前 open CCR：无。第五批 `INN-32` 如启动，预计起草 `CCR-0003` 裁决 future broker adapter -> `ExecutionReport` projection boundary；在 `CCR-0003` Accepted 前不得实现 broker adapter。
+当前 open CCR：无。`INN-32` 已接受 `CCR-0003`；后续 broker adapter implementation issue 仍需单独激活，且必须遵守本文 projection boundary。
 
 ## 5. CCR-0002: Define ExecutionReport and paper-sim fill boundary
 
@@ -250,7 +251,180 @@ Accepted by 主架构师 on 2026-05-01.
 - `PositionState` 在 `INN-26` 不新增字段；paper-sim 路径通过 `lifecycle_events` 追加 `EntityRef(kind="execution_report", context="execution", id=report_id)` 建立追溯。
 - 禁止把 fill price、slippage、fees、broker ack 塞进 `OrderIntent` 或绕过 approved `RiskDecision`。
 
-## 6. Deferred Questions
+## 6. CCR-0003: Broker adapter projection into ExecutionReport
+
+Status: Accepted
+
+Owner: Architecture Lead / `ict-architecture-lead`
+
+Related Issues: `INN-32`, future broker adapter implementation issue
+
+### Request
+
+裁决 future TV paper broker、internal paper broker adapter 或 external broker adapter 如何进入 M1 accepted `ExecutionReport` contract。
+
+本 CCR 只定义 projection boundary，不实现 broker adapter，不接 TradingView paper broker、Tradovate、live broker 或任何外部 API，也不处理 token、secret、账号权限或真实订单。
+
+### Reason
+
+`CCR-0002` 已接受 `ExecutionReport`，并预留 `source="broker"`。但现有 adapter-local broker models 已包含 `Order`、`OrderResponse`、broker state machine、`raw` payload、DOM / UI 自动化结果和未来 native broker IDs。如果 implementation Agent 直接把这些模型暴露给 Trading Flow，或把 raw broker response 写入 `OrderIntent`、`PositionState`、`TradeReview`，会破坏 M1 主链路边界。
+
+本 CCR 需要回答两个问题：
+
+- 当前 `ExecutionReport.source="broker"` 是否足够。
+- broker raw payload / broker order state 如何被引用，而不是泄露到 contract-facing models。
+
+### Impact
+
+影响 bounded contexts:
+
+- Execution Adapter
+- Order
+- Position Management
+- Review
+- QA / Replay
+
+影响文件和测试:
+
+- `docs/m1/contracts.md`
+- `docs/m1/work_orders.md`
+- `docs/m1/acceptance_scenarios.md`
+- `docs/m1/runbook.md`
+- `docs/ADR/007-broker-execution-projection-boundary.md`
+- future `src/ict_trader/adapters/broker/` implementation tests
+- future projection tests around `src/ict_trader/execution_engine/`
+
+影响不变量:
+
+- `OrderIntent` 继续只表达 internal order intent，不保存 broker ack、native broker order id、fill price、fee、slippage 或 raw response。
+- `ExecutionReport` 继续是进入 `PositionState` 的唯一 execution fact。
+- `PositionState` / `TradeReview` 不保存 broker raw payload、DOM text、adapter dict 或 broker state machine。
+- Trading Flow 不能依赖 `adapters/broker.models.Order`、`OrderResponse`、broker native status 或 adapter-private event。
+
+### Proposed Change
+
+Architecture Lead 于 2026-05-02 接受最小 broker projection boundary。
+
+#### Decision Summary
+
+现有 `ExecutionReport.source="broker"` 足够承载 M1 future broker projection；`ExecutionReport` 在 M1 不新增字段。
+
+future broker adapter 可以在 adapter-local 层保留 broker order / response / event / raw payload / native ID，但进入 M1 主链路前必须投影为 contract-visible `ExecutionReport`。Trading Flow、Position Management 和 Review 只能消费 `ExecutionReport` 及其 `EntityRef`，不能读取 adapter-local broker models。
+
+#### Projection Boundary
+
+```text
+OrderIntent + RiskDecision
+  -> adapter-local BrokerOrder / OrderResponse / BrokerEvent
+  -> ExecutionReport(source="broker")
+  -> PositionState
+  -> TradeReview
+```
+
+Rules:
+
+- `OrderIntent` 只有在 `RiskDecision.status="approved"` 且 `OrderIntent.status in {"ready", "submitted"}` 时才能进入 broker adapter projection path。
+- Adapter-local models 可以存在于 `src/ict_trader/adapters/broker/` 或 future broker-specific package 内，但不得成为 M1 contract-facing API。
+- `ExecutionReport` 是 broker adapter 对 M1 core 的唯一回报对象。
+- M1 consumer 只能根据 `ExecutionReport.status`、fill fields、`rejection_reasons` 和 `raw_ref` 做 traceability，不得解析 broker-native status。
+- Future streaming order event、multi-fill ledger、replace / OCO / bracket lifecycle 或 broker account sync 需要独立 CCR；不得在 implementation issue 中私加字段。
+
+#### Field Mapping
+
+| `ExecutionReport` field | Broker projection rule |
+| --- | --- |
+| `id` | M1 projection report UUID，由 execution / projection layer 生成。 |
+| `order_intent_id` | 必须等于来源 `OrderIntent.id`。 |
+| `symbol` / `side` | 必须等于来源 `OrderIntent.symbol` / `OrderIntent.side`，不得使用 broker raw payload 覆盖。 |
+| `status` | 由 adapter-local broker state 投影到 accepted `ExecutionReportStatus`，见下表。 |
+| `source` | 必须为 `broker`。TV paper broker、Tradovate 或 future broker 都不得伪装成 `paper_sim`。 |
+| `reported_at` | projection 生成或 broker event 被确认的 UTC aware `datetime`。 |
+| `filled_at` | 仅 `filled` / `partially_filled` 可填写，必须来自 broker fill evidence。 |
+| `filled_quantity` | 仅 `filled` / `partially_filled` 可填写；`filled` 必须等于 M1 entry quantity，partial 规则沿用 `CCR-0002`。 |
+| `avg_fill_price` | 仅 `filled` / `partially_filled` 可填写，必须来自 broker fill evidence 或 adapter 明确计算出的 average fill。 |
+| `fees` / `slippage` | 仅有 broker evidence 或 adapter deterministic calculation 时填写；缺失用 `None`，不得猜测。 |
+| `rejection_reasons` | `rejected` 必填；应使用 contract-readable reason，不嵌入 raw payload。 |
+| `raw_ref` | `source="broker"` 必填，指向 adapter-local sanitized evidence record，不能直接内嵌 raw broker payload。 |
+
+#### Status Mapping
+
+| Adapter-local evidence | `ExecutionReport.status` | Notes |
+| --- | --- | --- |
+| adapter validation failure、broker explicit reject、`OrderResponse.accepted=False` | `rejected` | `rejection_reasons` 必填。 |
+| broker / adapter accepted submission but no fill evidence yet | `accepted` | 不足以打开 `PositionState`；TV UI click accepted 不等于 fill。 |
+| broker order confirmed / resting, no fill yet | `accepted` | M1 不新增 `confirmed` status；order-resting 细节留在 adapter-local evidence。 |
+| cumulative fill quantity `> 0` 且 `< OrderIntent.quantity` | `partially_filled` | M1 consumer 可进入 `PositionState.partial`；multi-fill ledger 后置。 |
+| cumulative entry fill quantity `== OrderIntent.quantity` | `filled` | 可驱动 `PositionState.open`。 |
+| broker confirms cancel before fill | `cancelled` | 不得打开 position。 |
+| time-in-force / execution window expired without fill | `expired` | 不得打开 position。 |
+| transport error or ambiguous broker state | no fill projection; or `rejected` / `expired` only when adapter has enough evidence | 不得投影为 `filled`；若需要 `unknown` / reconciliation state，必须走 future CCR。 |
+
+#### Raw Payload Reference Rules
+
+- `source="broker"` 的 `ExecutionReport.raw_ref` 必须存在。
+- `raw_ref.context` 使用 `broker_adapter`，或使用 future CCR / ADR 明确接受的 broker adapter evidence context。
+- `raw_ref.kind` 使用稳定 projection evidence 名称，例如 `broker_submission`、`broker_order`、`broker_order_event`、`broker_fill`、`broker_rejection`。
+- `raw_ref.id` 是 adapter-local sanitized evidence record 的 UUID；broker-native order id、account id、DOM selector、raw response dict 或 raw text 不进入 `EntityRef` 字段。
+- Raw payload 可以留在 adapter-local log / evidence store，但 M1 core 只能保存 `raw_ref`。如果未来需要长期审计存储格式，另开 ADR / CCR。
+
+#### Error State Rules
+
+- explicit broker rejection 使用 `status="rejected"`，并记录 human-readable `rejection_reasons`。
+- no fill before order validity window 使用 `status="expired"`。
+- broker cancel confirmation 使用 `status="cancelled"`。
+- connection failure、poll timeout、DOM ambiguity 或 native API timeout 不得被伪造成 fill；若 adapter 无法确认终态，应 fail closed，并在 future implementation issue 中记录 adapter-local diagnostic，不进入 `PositionState.open`。
+
+#### Future Broker Adapter Activation Gate
+
+任何后续 broker adapter implementation issue 只有在以下条件同时满足后才能从 backlog 提升：
+
+- `CCR-0003` / ADR-007 已合入主分支。
+- issue 明确 owner、branch、write scope、forbidden scope 和 target broker stage。
+- 首个实现必须先用 fake / local adapter evidence 测试 projection，不接真实账户、token、secret 或 live order。
+- tests 必须覆盖 `OrderIntent + RiskDecision` gate、status mapping、`raw_ref` 必填、raw payload 不泄露、`PositionState` 只由 filled / partially filled `ExecutionReport` 驱动。
+- 若 implementation 发现需要 `unknown`、native broker id、multi-fill ledger、order replace、OCO / bracket state 或 account sync 字段，必须先提交新的 CCR。
+
+### Compatibility
+
+该变更向后兼容当前 M1:
+
+- 不新增 `ExecutionReport` 字段，不修改 production execution / broker / trade manager 代码。
+- `source="paper_sim"` gates 保持现状，`DeterministicPaperSimExecutor` 语义不变。
+- `source="replay"` / `source="paper_sim"` 的 `raw_ref` 规则沿用 `CCR-0002`。
+- 现有 `adapters/broker.models.Order` / `OrderResponse` 可以继续作为 adapter-local model，但 future M1 core 不得直接依赖它们。
+- `PositionState` / `TradeReview` 不新增字段，继续通过 `PositionState.lifecycle_events` 追溯 `ExecutionReport`。
+
+### Test Plan
+
+Future broker adapter implementation issue 必须新增或调整:
+
+- projection unit tests:
+  - approved `RiskDecision` + `OrderIntent.ready/submitted` 才能进入 broker projection path。
+  - adapter validation reject / broker reject -> `ExecutionReport.status="rejected"`，且 `rejection_reasons` 非空。
+  - adapter accepted / confirmed without fill -> `accepted`，不打开 `PositionState`。
+  - partial / full fill -> `partially_filled` / `filled`，fill fields 与 `OrderIntent.quantity` 一致。
+  - cancel / expiry -> `cancelled` / `expired`，不携带 fill fields。
+  - `source="broker"` report 必须有 `raw_ref`，且 `raw_ref.context="broker_adapter"` 或 accepted equivalent。
+- leak guard tests:
+  - `OrderIntent` 不出现 broker ack、native broker order id、raw dict、fee、slippage 或 fill fields。
+  - `PositionState` 不出现 broker raw response、DOM text、adapter state machine 或 native broker IDs。
+  - `TradeReview` 只通过 position lifecycle trace `ExecutionReport`，不直接保存 broker payload。
+- acceptance / readiness:
+  - 在接任何真实外部 broker 前，先以 fake adapter evidence 跑通 broker projection -> `ExecutionReport` -> `PositionState` 的 local gate。
+
+### Decision
+
+Accepted by Architecture Lead on 2026-05-02 for Patrick / 主架构师 review.
+
+裁决边界:
+
+- `ExecutionReport.source="broker"` 足够，M1 不新增 broker-specific contract fields。
+- `raw_ref` 是 broker raw / native evidence 的唯一 contract-visible 引用；raw payload 不得进入 `OrderIntent`、`PositionState` 或 `TradeReview`。
+- `adapters/broker.models.Order`、`OrderResponse`、native broker state machine 和 DOM / API payload 都是 adapter-local，不是 M1 core contract。
+- Future broker adapter implementation issue 仍保持独立 activation gate；本 CCR 不授权接 TV paper broker、Tradovate、live broker、外部 API、token、secret 或真实订单。
+- 若 future implementation 需要更细状态或多笔成交 ledger，必须提交新的 CCR，不能在 adapter issue 中私加字段。
+
+## 7. Deferred Questions
 
 以下问题不是已提出的变更，只是后续实现可能触发 CCR 的观察点：
 
@@ -258,6 +432,5 @@ Accepted by 主架构师 on 2026-05-01.
 - legacy `entry_engine.Setup` 是继续保留兼容名，还是迁移为 `TradeCandidate`。
 - `OrderIntent` 是否需要在 M1 明确 bracket order / OCO 结构。
 - `PositionState.lifecycle_events` 是否需要固定 event kind / status 词表。
-- future broker adapter -> `ExecutionReport` projection 是否需要新增最小字段或只需使用 `raw_ref` 指向 adapter-local evidence，等待 `INN-32` / `CCR-0003` 裁决。
 - `TradeReview.plan_adherence` 是否需要从自由文本收敛为 enum。
 - `INN-22` 如发现 OTE 需要 `TradingPlan` 或 `MarketStateSnapshot` 新字段，必须先提出 CCR，不得在 OTE flow 中私加 contract。

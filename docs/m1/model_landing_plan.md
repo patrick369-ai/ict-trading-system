@@ -496,6 +496,6 @@ Before starting fifth-batch implementation:
 
 - `INN-30` starts first and must remain deterministic / local; no external LLM.
 - `INN-31` starts after `INN-30`; no live feed, MCP, broker feed, external database, or network dependency.
-- `INN-32` is governance-only; it may produce `CCR-0003` but must not implement a broker adapter.
-- `INN-33` starts last and should read the outcomes of `INN-30`, `INN-31`, and `INN-32`.
+- `INN-32` is governance-only; it has produced accepted `CCR-0003` and must not implement a broker adapter.
+- `INN-33` starts last and should read the outcomes of `INN-30`, `INN-31`, and `INN-32` / `CCR-0003`.
 - External LLM calls, TV paper broker, live broker, and external market-data ingestion remain out of scope.
