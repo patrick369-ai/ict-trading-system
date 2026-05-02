@@ -2,7 +2,7 @@
 
 Date: 2026-05-01
 
-Status: Draft v2 through `INN-25`
+Status: Draft v2 through `INN-27`
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -351,7 +351,6 @@ Activation gate:
 
 - `CCR-0002` has been Accepted by Patrick / 主架构师.
 - `INN-25` deterministic replay data source is complete; implementation must use it.
-- Until `INN-27` implements the gate, command remains TBD.
 - `INN-27` must not introduce execution fields outside the accepted contract.
 
 Purpose:
@@ -378,9 +377,21 @@ Failure stages must include:
 [data] / [snapshot] / [plan] / [setup] / [risk] / [order] / [execution] / [position] / [review]
 ```
 
+Command:
+
+```bash
+pytest tests/acceptance/test_m1_paper_sim_execution_gate.py
+```
+
+Scenarios:
+
+- Unicorn happy path: deterministic replay `CandleSeries` touches `OrderIntent.entry_price`, producing `ExecutionReport.status="filled"` with `source="paper_sim"`, then `PositionState.open` and `TradeReview`.
+- OTE happy path: same paper-sim execution path through the OTE contract-facing flow.
+- risk reject fail closed: `RiskDecision.rejected` / `OrderIntent.rejected` produces `ExecutionReport.status="rejected"` and `PositionState.invalidated`, without fill fields or open position.
+
 Required execution assertions after `CCR-0002` acceptance:
 
-- `[execution]` accepts only `RiskDecision.approved` plus `OrderIntent.ready` / `submitted` paths.
+- `[execution]` accepts only `RiskDecision.approved` plus `OrderIntent.ready`.
 - `[execution]` produces `ExecutionReport.status="filled"` for the happy path.
 - `ExecutionReport.source` must be `paper_sim` for internal deterministic paper-sim, not `broker`.
 - `ExecutionReport.order_intent_id`, `symbol`, `side`, `filled_at`, `filled_quantity`, and `avg_fill_price` must be internally consistent with `OrderIntent`.

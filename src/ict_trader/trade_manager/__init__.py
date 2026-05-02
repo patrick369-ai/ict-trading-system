@@ -1,6 +1,7 @@
 """Trade Manager public API for M1 position lifecycle and review skeletons."""
 
 from .lifecycle import (
+    build_position_state_from_execution_report,
     build_position_state_from_order_intent,
     build_trade_review_skeleton,
     mark_position_cancelled,
@@ -16,6 +17,7 @@ __all__ = [
     "PositionState",
     "PositionStatus",
     "TradeReview",
+    "build_position_state_from_execution_report",
     "build_position_state_from_order_intent",
     "build_trade_review_skeleton",
     "mark_position_cancelled",

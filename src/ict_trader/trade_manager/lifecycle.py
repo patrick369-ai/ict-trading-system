@@ -11,6 +11,7 @@ from .models import PositionState, PositionStatus, TradeReview
 
 if TYPE_CHECKING:
     from ..entry_engine.models import TradeCandidate
+    from ..execution_engine.models import ExecutionReport
     from ..order_engine.models import OrderIntent
     from ..planning.models import TradingPlan
     from ..risk_engine.models import RiskDecision
@@ -20,6 +21,12 @@ _RISK_APPROVED = "approved"
 _ORDER_READY = "ready"
 _ORDER_SUBMITTED = "submitted"
 _ORDER_CANCELLED = "cancelled"
+_EXECUTION_ACCEPTED = "accepted"
+_EXECUTION_FILLED = "filled"
+_EXECUTION_PARTIALLY_FILLED = "partially_filled"
+_EXECUTION_CANCELLED = "cancelled"
+_EXECUTION_REJECTED = "rejected"
+_EXECUTION_EXPIRED = "expired"
 
 
 def build_position_state_from_order_intent(
@@ -154,6 +161,66 @@ def mark_position_invalidated(
     )
 
 
+def build_position_state_from_execution_report(
+    order_intent: OrderIntent,
+    risk_decision: RiskDecision,
+    execution_report: ExecutionReport,
+    *,
+    lifecycle_events: list[EntityRef] | None = None,
+) -> PositionState:
+    """Derive paper-sim position state from an accepted ``ExecutionReport`` contract."""
+
+    _require_execution_order_link(execution_report, order_intent)
+    execution_events = _execution_lifecycle_events(execution_report, lifecycle_events)
+    initial = build_position_state_from_order_intent(order_intent, risk_decision)
+
+    if execution_report.status == _EXECUTION_FILLED:
+        _require_execution_fill_can_open(initial, order_intent, risk_decision)
+        return mark_position_open(
+            initial,
+            order_intent,
+            risk_decision,
+            opened_at=execution_report.filled_at,
+            avg_entry_price=execution_report.avg_fill_price,
+            lifecycle_events=execution_events,
+        )
+
+    if execution_report.status == _EXECUTION_PARTIALLY_FILLED:
+        _require_execution_fill_can_open(initial, order_intent, risk_decision)
+        return _replace_position_state(
+            initial,
+            status=PositionStatus.PARTIAL,
+            opened_at=execution_report.filled_at,
+            avg_entry_price=execution_report.avg_fill_price,
+            lifecycle_events=_merge_events(initial, execution_events),
+        )
+
+    if execution_report.status == _EXECUTION_ACCEPTED:
+        if initial.status == PositionStatus.PLANNED:
+            return mark_position_submitted(initial, lifecycle_events=execution_events)
+        if initial.status == PositionStatus.SUBMITTED:
+            return _replace_position_state(
+                initial,
+                lifecycle_events=_merge_events(initial, execution_events),
+            )
+        return mark_position_invalidated(initial, lifecycle_events=execution_events)
+
+    if execution_report.status == _EXECUTION_CANCELLED:
+        if initial.status in {PositionStatus.PLANNED, PositionStatus.SUBMITTED}:
+            return mark_position_cancelled(initial, lifecycle_events=execution_events)
+        if initial.status == PositionStatus.CANCELLED:
+            return _replace_position_state(
+                initial,
+                lifecycle_events=_merge_events(initial, execution_events),
+            )
+        return mark_position_invalidated(initial, lifecycle_events=execution_events)
+
+    if execution_report.status in {_EXECUTION_REJECTED, _EXECUTION_EXPIRED}:
+        return mark_position_invalidated(initial, lifecycle_events=execution_events)
+
+    raise ValueError(f"unsupported ExecutionReport.status: {execution_report.status}")
+
+
 def build_trade_review_skeleton(
     trading_plan: TradingPlan,
     setup_decision: SetupDecision,
@@ -226,6 +293,18 @@ def _require_position_order_link(
         raise ValueError("PositionState.order_intent_id must match OrderIntent.id")
 
 
+def _require_execution_order_link(
+    execution_report: ExecutionReport,
+    order_intent: OrderIntent,
+) -> None:
+    if execution_report.order_intent_id != order_intent.id:
+        raise ValueError("ExecutionReport.order_intent_id must match OrderIntent.id")
+    if execution_report.symbol != order_intent.symbol:
+        raise ValueError("ExecutionReport.symbol must match OrderIntent.symbol")
+    if execution_report.side != order_intent.side:
+        raise ValueError("ExecutionReport.side must match OrderIntent.side")
+
+
 def _require_order_can_open(
     order_intent: OrderIntent,
     risk_decision: RiskDecision,
@@ -237,6 +316,16 @@ def _require_order_can_open(
         raise ValueError("only ready/submitted OrderIntent can open a position")
     if order_intent.quantity <= 0:
         raise ValueError("open PositionState requires positive OrderIntent.quantity")
+
+
+def _require_execution_fill_can_open(
+    position_state: PositionState,
+    order_intent: OrderIntent,
+    risk_decision: RiskDecision,
+) -> None:
+    _require_order_can_open(order_intent, risk_decision)
+    if position_state.status not in {PositionStatus.PLANNED, PositionStatus.SUBMITTED}:
+        raise ValueError("filled ExecutionReport requires planned/submitted PositionState")
 
 
 def _require_review_chain(
@@ -279,7 +368,18 @@ def _merge_events(
     return [*position_state.lifecycle_events, *list(lifecycle_events or [])]
 
 
+def _execution_lifecycle_events(
+    execution_report: ExecutionReport,
+    lifecycle_events: list[EntityRef] | None,
+) -> list[EntityRef]:
+    events = list(lifecycle_events or [])
+    if execution_report.ref not in events:
+        events.append(execution_report.ref)
+    return events
+
+
 __all__ = [
+    "build_position_state_from_execution_report",
     "build_position_state_from_order_intent",
     "build_trade_review_skeleton",
     "mark_position_cancelled",

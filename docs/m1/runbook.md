@@ -2,7 +2,7 @@
 
 Date: 2026-05-01
 
-Status: Draft v2 through `INN-25`
+Status: Draft v2 through `INN-27`
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -53,10 +53,15 @@ Deterministic replay data hydration gate:
 pytest tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py
 ```
 
+Paper-sim execution gate:
+
+```bash
+pytest tests/acceptance/test_m1_paper_sim_execution_gate.py
+```
+
 Fourth-batch planned gates:
 
 ```text
-INN-27: paper-sim execution gate, command TBD after INN-27 implementation.
 INN-28: replay observability gate, command TBD after paper-sim gate exists.
 ```
 
@@ -72,6 +77,7 @@ pytest tests/acceptance
 pytest tests/unit/trading_flow/test_ote_flow.py
 pytest tests/unit/trading_flow/test_unicorn_flow.py
 pytest tests/unit/trade_manager/test_lifecycle.py
+pytest tests/unit/trade_manager/test_paper_sim_execution.py
 pytest tests/unit/planning
 ```
 
@@ -88,7 +94,7 @@ Replay acceptance 的断言消息必须带阶段前缀，便于定位责任边�
 | `[setup]` | `SetupDecision` 是否 fail-closed 或 confirmed，evidence refs 是否可解析。 |
 | `[risk]` | `RiskDecision` 状态、rejection reasons、position sizing。 |
 | `[order]` | `OrderIntent` 是否只在 approved risk 后进入 `ready` / `submitted`。 |
-| `[execution]` | `ExecutionReport` / simulated fill 是否只来自 approved `OrderIntent`，以及 fill 是否能追溯到 order 和 risk。第四批 `INN-27` 在 `CCR-0002` 后引入。 |
+| `[execution]` | `ExecutionReport` / simulated fill 是否只来自 approved ready `OrderIntent`，以及 fill 是否能追溯到 order 和 risk。第四批 `INN-27` 在 `CCR-0002` 后引入。 |
 | `[position]` | `PositionState` lifecycle、open guard、时间字段和 `OrderIntent` traceability。 |
 | `[review]` | `TradeReview` skeleton 的 plan / setup / candidate / risk / order / position 引用链。 |
 
