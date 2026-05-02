@@ -2,7 +2,7 @@
 
 Date: 2026-05-02
 
-Status: Draft v5 through `INN-33`; fifth-batch regression / readiness matrix added
+Status: Draft v6 through `INN-33`; activity attribution rule added
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -349,7 +349,7 @@ Related issues: `INN-26`, `INN-27`
 
 Activation gate:
 
-- `CCR-0002` has been Accepted by Patrick / 主架构师.
+- `CCR-0002` has been Accepted after user business decision and `Main Session Codex` integration review.
 - `INN-25` deterministic replay data source is complete; implementation must use it.
 - `INN-27` must not introduce execution fields outside the accepted contract.
 
@@ -459,7 +459,7 @@ Forbidden:
 ## Fifth-Batch Gates
 
 第五批只允许可离线复现的 gate。`INN-30` 已实现 structured narrative / plan gate；
-后续 backlog issue 未经 Patrick / 主架构师确认并切到 `todo` 前，不启动实现 Agent。
+后续 backlog issue 未经用户批准并由 `Main Session Codex` 切到 `todo` 前，不启动实现 Agent。
 
 第五批不引入外部 LLM 调用、外部行情源、TV paper broker、live broker、外部 broker API
 或真实订单。若实现发现 `contracts.md` 字段不足，必须先提交 CCR。

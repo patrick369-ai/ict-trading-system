@@ -115,12 +115,23 @@ Project purpose:
 Gate 规则：
 
 - 分配给 Agent 但 status 仍为 backlog 的 issue 不作为启动信号。
-- 只有 Patrick / 主架构师确认后，才分配 execution owner 并把对应 issue 切到 todo。
+- 只有用户批准并由 `Main Session Codex` 完成编排确认后，才分配 execution owner 并把对应 issue 切到 todo。
 - 切到 todo 前应再次确认 branch name、write scope、forbidden scope 和是否存在 open CCR。
 - `INN-32` 治理任务已完成 broker projection CCR 裁决；`INN-33` 已读取 `INN-30` / `INN-31` 交付物和 `INN-32` / `CCR-0003` 结论并完成验收。
-- 不通过 issue comment 中的 agent mention 启动第五批，除非 Patrick / 主架构师明确要求。
+- 不通过 issue comment 中的 agent mention 启动第五批，除非用户明确要求并由 `Main Session Codex` 执行。
 
-## 6.1 Branch Rules
+## 6.1 Activity Attribution
+
+Multica activity、issue comment 和仓库 handoff 必须明确创建方：
+
+- `Activity Actor: Main Session Codex` 用于主会话编排、review、merge、归档、状态同步和代写 issue/comment。
+- `Activity Actor: ict-architecture-lead` 用于 Multica 架构 Lead 分身创建的治理台账、work order、CCR、ADR 或 blocker 记录。
+- `Activity Actor: ict-market-structure`、`ict-trading-flow`、`ict-qa-replay` 用于对应执行 Agent 的交付或状态记录。
+- `Approved By: User` 只记录用户批准或业务裁决，不作为自动化活动创建方。
+
+禁止把自动化创建的 issue、comment 或 handoff 写成用户个人名称创建。需要说明来源时，用 `User instruction relayed by Main Session Codex`。
+
+## 6.2 Branch Rules
 
 当前 M1 不直接在 `main` 开发。每个 issue 使用独立分支：
 
