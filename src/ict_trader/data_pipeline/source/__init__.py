@@ -1,6 +1,12 @@
 """Market data source implementations."""
 
 from .base import DataSource, DataSourceConnectionError, DataSourceDataError, DataSourceError
+from .local_historical import (
+    LocalHistoricalCandleDataset,
+    LocalHistoricalCandleSource,
+    LocalHistoricalDataError,
+    LocalHistoricalDatasetNotFoundError,
+)
 from .replay_fixture import (
     LocalReplayCandleFixtureSource,
     ReplayCandleFixture,
@@ -14,6 +20,10 @@ __all__ = [
     "DataSourceConnectionError",
     "DataSourceDataError",
     "DataSourceError",
+    "LocalHistoricalCandleDataset",
+    "LocalHistoricalCandleSource",
+    "LocalHistoricalDataError",
+    "LocalHistoricalDatasetNotFoundError",
     "LocalReplayCandleFixtureSource",
     "RealtimePollConfig",
     "ReplayCandleFixture",

@@ -2,7 +2,7 @@
 
 Date: 2026-05-02
 
-Status: Draft v4 through `INN-30`
+Status: Draft v5 through `INN-31`
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -12,7 +12,7 @@ Update 2026-05-02:
 - 第二批 work orders `INN-17`、`INN-18`、`INN-19` 已集成到 `main@fef291019dc5f65cf42092b2082b850a1ce2bead` 并在 Multica 标记为 done。
 - 第三批 work orders `INN-21`、`INN-22`、`INN-23` 已集成到 `main@84d0f2b1111cd93e80bb6ab06b7cbe03fc69fce9` 并在 Multica 标记为 done。
 - 第四批 work orders `INN-25`、`INN-26`、`INN-27`、`INN-28` 已完成并集成到 `main@6c9d8a378d1f93d330704e7fa4c4ea95e8e48578`。PR #14 / #15 / #16 / #17 均已 merged；最终第四批 focused 验证为 `pytest tests/acceptance` 22 passed、`pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager` 57 passed、`python -m compileall src/ict_trader/replay tests/acceptance/test_m1_replay_observability_gate.py` passed，保留既有 `asyncio_mode` warning 和本地缺少 `ruff` / `mypy` / `black` 的环境限制。
-- 第五批 `INN-30` structured narrative / profile gate 已完成验收；`INN-31` local historical market data ingestion boundary、`INN-32` broker adapter projection CCR、`INN-33` replay regression matrix / readiness runbook 仍保持 `backlog`，未自动启动。
+- 第五批 `INN-30` structured narrative / profile gate 与 `INN-31` local historical market data ingestion boundary 已完成验收；`INN-32` broker adapter projection CCR、`INN-33` replay regression matrix / readiness runbook 仍保持 `backlog`，未自动启动。
 - 第五批裁决：先补 deterministic profile / narrative 到 `TradingPlan` 的结构化 gate，再扩展本地 historical market data ingestion；broker 只进入 `ExecutionReport` projection CCR，不实现 adapter；最后由 QA 收口 regression matrix。外部 LLM 调用、外部行情源、TV paper broker、live broker 和真实订单继续后置。
 
 ## 1. Branch Rules
@@ -1030,7 +1030,7 @@ Owner: `ict-qa-replay`，必要时由 `ict-market-structure` review detector / s
 
 Issue ID: `32a6c417-3e98-4ad3-8a3c-f53b0b8529ac`
 
-Status: backlog
+Status: done
 
 Branch: `m1-inn-31-market-data-ingestion-boundary`
 
@@ -1073,6 +1073,16 @@ Branch: `m1-inn-31-market-data-ingestion-boundary`
 - 新增 focused unit tests 覆盖 valid source、缺字段、乱序 timestamp、非法 OHLC、symbol/timeframe 不一致等路径。
 - 新增或更新 acceptance gate，证明本地 ingestion path 不依赖网络，也不读取 detector 私有状态。
 - `tests/acceptance`、`tests/unit/data_pipeline` 和相关 planning / trading flow focused tests 继续通过。
+
+### 24.6 Completion
+
+`INN-31` 已由 `ict-qa-replay` 完成并通过主会话验收：
+
+- 新增 `LocalHistoricalCandleSource` / `LocalHistoricalCandleDataset`，支持 versioned local manifest -> JSON / CSV candle files -> canonical `CandleSeries`。
+- 数据质量错误通过 `LocalHistoricalDataError` fail closed，并统一输出 `[data]` 前缀。
+- 新增本地 historical manifest、JSON / CSV fixture 和 `M1-RP-009` ingestion acceptance gate，覆盖 Unicorn / OTE replay lifecycle。
+- 主会话补充校验：manifest file path 不得逃逸 manifest 目录；`data_watermark` 不得早于最新 candle，也不得晚于 `as_of`。
+- 回归验证：`python -m pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance` -> 103 passed；保留既有 `asyncio_mode` warning。
 
 ## 25. Work Order INN-32
 

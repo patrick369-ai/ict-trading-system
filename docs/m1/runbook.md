@@ -167,7 +167,59 @@ LocalReplayCandleFixtureSource
 Unicorn / OTE fixture builder 只能把它 hydrate 成 `CandleSeries` 和 snapshot-visible contract
 对象，不得读取 legacy detector 私有状态绕过 `MarketStateSnapshot`。
 
-## 5. Issue 启动与恢复
+## 5. Local Historical Market Data Source
+
+`INN-31` 的本地 historical ingestion 来源是：
+
+```text
+tests/fixtures/replay_data/local_historical_manifest.json
+```
+
+manifest v1 只允许本地 JSON / CSV candle files：
+
+```text
+LocalHistoricalCandleSource
+  -> LocalHistoricalCandleDataset
+  -> CandleSeries
+  -> tests/fixtures/m1_unicorn_replay.py 或 tests/fixtures/m1_ote_replay.py
+  -> MarketStructureEvent.raw_ref(candle_series)
+  -> build_market_state_snapshot(...)
+```
+
+必填 metadata：
+
+- `source_id`
+- `dataset_id`
+- `symbol`
+- `timeframe`
+- `timestamp_timezone="UTC"`
+- `session.name`
+- `session.timezone`
+- `as_of`
+- `data_watermark`
+- `files[*].path`
+- `files[*].path` 必须相对 manifest 目录，不能用 absolute path 或 `..` 逃逸。
+
+校验规则：
+
+- timestamp 必须是 timezone-aware UTC，不允许静默转换非 UTC 时间。
+- candle timestamp 必须严格递增，不允许乱序或重复。
+- `high >= open/low/close` 且 `low <= open/high/close`。
+- row-level `symbol` / `timeframe` 若存在，必须匹配 dataset metadata。
+- `data_watermark` 不得早于最新 candle timestamp，也不得晚于 `as_of`。
+- 所有 local ingestion data quality error 必须 fail closed，并由
+  `LocalHistoricalDataError` 输出 `[data]` 前缀。
+
+运行：
+
+```bash
+pytest tests/unit/data_pipeline/test_local_historical_source.py
+pytest tests/acceptance/test_m1_local_historical_data_ingestion_gate.py
+```
+
+该 gate 不访问 TradingView、MCP、live feed、broker feed、外部数据库或网络下载。
+
+## 6. Issue 启动与恢复
 
 第四批 completion record：
 
@@ -216,7 +268,7 @@ multica issue status <issue-id> blocked
 若测试失败来自当前改动，保持 `in_progress` 并修复。若失败来自上游 contract 缺口，不能私改
 contract；应提交 CCR 或在 issue 评论中说明 blocker。
 
-## 6. 禁止事项
+## 7. 禁止事项
 
 - 不修改 production flow 语义来迁就 replay 测试。
 - 不读取 `pda_engine`、legacy detector 或 private model 结构作为 M1 主链路输入。

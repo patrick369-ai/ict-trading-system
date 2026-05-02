@@ -8,6 +8,12 @@ from .source.base import (
     DataSourceDataError,
     DataSourceError,
 )
+from .source.local_historical import (
+    LocalHistoricalCandleDataset,
+    LocalHistoricalCandleSource,
+    LocalHistoricalDataError,
+    LocalHistoricalDatasetNotFoundError,
+)
 from .source.replay_fixture import (
     LocalReplayCandleFixtureSource,
     ReplayCandleFixture,
@@ -25,6 +31,10 @@ __all__ = [
     "DataSourceConnectionError",
     "DataSourceDataError",
     "DataSourceError",
+    "LocalHistoricalCandleDataset",
+    "LocalHistoricalCandleSource",
+    "LocalHistoricalDataError",
+    "LocalHistoricalDatasetNotFoundError",
     "LocalReplayCandleFixtureSource",
     "OHLCVQuery",
     "ParquetStore",
