@@ -118,14 +118,14 @@ Project purpose:
 - `INN-33` replay regression matrix / readiness runbook 已完成验收。
 - PR #19 through #22 均已 merged；PR #23 补 fifth-batch completion handoff；PR #24 补 activity attribution rule。当前 `origin/main` 已核对为 `56b86bef4602ebc4335c9b801f113df148c155c4`。
 
-第六批计划：
+第六批执行状态：
 
 - `INN-34` 已由 `ict-architecture-lead` 完成第六批规划并提交 review。
-- `INN-35` fake / recorded external LLM response boundary gate：status `backlog`，assignee `ict-trading-flow`。
-- `INN-36` recorded external market data import boundary：status `backlog`，assignee `ict-qa-replay`。
-- `INN-37` fake broker adapter evidence projection gate：status `backlog`，assignee `ict-trading-flow`。
-- `INN-38` sixth-batch focused regression matrix / activation runbook：status `backlog`，assignee `ict-qa-replay`。
-- 第六批 issues 已归入 M1 project `0c135ed8-8d2c-459e-a572-a1a4d95344f5`，保持 `backlog`，未触发执行 Agent。
+- `INN-35` fake / recorded external LLM response boundary gate：status `done`，assignee `ict-trading-flow`，PR #26 merged。
+- `INN-36` recorded external market data import boundary：status `done`，assignee `ict-qa-replay`，PR #27 merged。
+- `INN-37` fake broker adapter evidence projection gate：status `done`，assignee `ict-trading-flow`，PR #28 merged。
+- `INN-38` sixth-batch focused regression matrix / activation runbook：status `done` after `ict-qa-replay` delivery and `Main Session Codex` review；default readiness command 146 passed，保留既有 `asyncio_mode` warning。
+- 第六批 issues 均归入 M1 project `0c135ed8-8d2c-459e-a572-a1a4d95344f5`；真实 external LLM、live / network market data、TV paper broker、Tradovate、live broker、external API / feed、token、secret、broker account、captcha、交易权限和真实订单仍未授权。
 
 Gate 规则：
 
@@ -133,7 +133,8 @@ Gate 规则：
 - 只有用户批准并由 `Main Session Codex` 完成编排确认后，才分配 execution owner 并把对应 issue 切到 todo。
 - 切到 todo 前应再次确认 branch name、write scope、forbidden scope 和是否存在 open CCR。
 - `INN-32` 治理任务已完成 broker projection CCR 裁决；`INN-33` 已读取 `INN-30` / `INN-31` 交付物和 `INN-32` / `CCR-0003` 结论并完成验收。
-- `INN-35` / `INN-36` / `INN-37` / `INN-38` 只有用户批准并由 `Main Session Codex` 完成编排确认后，才允许从 `backlog` 切到 `todo`。
+- 已完成的 `INN-35` / `INN-36` / `INN-37` / `INN-38` 不再重新激活。
+- 下一批 issue 只有用户批准并由 `Main Session Codex` 完成编排确认后，才允许从 `backlog` 切到 `todo`。
 - 不通过 issue comment 中的 agent mention 启动第六批，除非用户明确要求并由 `Main Session Codex` 执行。
 
 ## 6.1 Activity Attribution

@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v9 through `INN-38`; `INN-35` fake / recorded LLM boundary, `INN-36` recorded external market data import, and `INN-37` fake broker projection gates added
+Status: Draft v10 through `INN-38`; sixth-batch focused regression readiness recorded
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -36,18 +36,22 @@ python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/da
 它不得访问 TradingView、MCP、live feed、broker feed、external LLM、外部数据库、token、
 secret 或真实订单权限。
 
+Latest `INN-38` local verification on 2026-05-03: this command passed with
+`146 passed, 1 warning`。保留的 warning 是既有
+`PytestConfigWarning: Unknown config option: asyncio_mode`，不影响 M1 readiness 判定。
+
 快速只跑 acceptance gates：
 
 ```bash
 python -m pytest tests/acceptance
 ```
 
-第五批 focused regression matrix：
+第六批 focused regression matrix：
 
 | Stage | Primary local command | Coverage | Failure owner / first check |
 | --- | --- | --- | --- |
-| data | `python -m pytest tests/unit/data_pipeline tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py` | deterministic replay fixture、local historical manifest、JSON / CSV hydration、data quality fail-closed | fixture source、manifest metadata、UTC timestamp、OHLC、symbol / timeframe、`CandleSeries` source tags |
-| snapshot | `python -m pytest tests/acceptance/test_m1_unicorn_detector_snapshot_gate.py tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py` | `MarketStructureEvent` projection、`MarketStateSnapshot` refs、recent candles、latest price | snapshot builder、fixture evidence refs、build warnings |
+| data | `python -m pytest tests/unit/data_pipeline tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py` | deterministic replay fixture、local historical manifest、recorded external manifest、JSON / CSV hydration、data quality fail-closed | fixture source、manifest metadata、UTC timestamp、OHLC、closedness、symbol / timeframe、`CandleSeries` source tags |
+| snapshot | `python -m pytest tests/acceptance/test_m1_unicorn_detector_snapshot_gate.py tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py` | `MarketStructureEvent` projection、`MarketStateSnapshot` refs、recent candles、latest price from local / recorded `CandleSeries` | snapshot builder、fixture evidence refs、build warnings、snapshot-visible ref resolution |
 | plan / narrative | `python -m pytest tests/unit/planning tests/unit/adapters/test_llm_recorded_response.py tests/acceptance/test_m1_structured_narrative_plan_gate.py tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py` | deterministic profile input、fake / recorded LLM response validator、`MarketNarrative`、`TradingPlanBuildResult` accepted / rejected、DOL ref validation | recorded response schema、profile input、builder rejection reasons、snapshot-visible DOL |
 | setup | `python -m pytest tests/unit/trading_flow tests/acceptance/test_m1_unicorn_full_flow_replay_gate.py tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py` | Unicorn / OTE `SetupDecision` and `TradeCandidate` | setup fail-closed conditions、evidence refs、allowed setup |
 | risk | `python -m pytest tests/unit/trading_flow tests/acceptance/test_m1_paper_sim_execution_gate.py` | `RiskDecision.approved` / `rejected` and no-order guard | `RiskBudget`、account equity、open positions、daily loss inputs |
@@ -61,19 +65,41 @@ Broker projection readiness is a contract / ADR review gate under `INN-32` / `CC
 It has no live broker runtime command in M1. `INN-37` is the first allowed fake / local
 adapter evidence projection gate and must stay offline before any real paper / live broker work.
 
-第六批 planned gates:
+第六批 completed gates:
 
-| Planned gate | Issue | Expected first command owner | Required offline evidence |
+| Gate | Issue | Local command | Required offline evidence |
 | --- | --- | --- | --- |
-| fake / recorded LLM narrative boundary | `INN-35` | `ict-trading-flow` | recorded response -> `ProfileNarrativeInput` -> `TradingPlanBuildResult`; no provider call; `tests/unit/adapters/test_llm_recorded_response.py` + `tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py` |
-| recorded external market data import | `INN-36` | `ict-qa-replay` | `python -m pytest tests/unit/data_pipeline/test_recorded_external_source.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py`; recorded payload -> canonical `CandleSeries`; `[data]` fail-closed |
-| fake broker projection | `INN-37` | `ict-trading-flow` | `python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py`; fake adapter-local evidence -> `ExecutionReport(source="broker")`; `raw_ref` required |
-| sixth-batch regression readiness | `INN-38` | `ict-qa-replay` | focused regression matrix covering new gates and existing M1 lifecycle |
+| fake / recorded LLM narrative boundary | `INN-35` | `python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py` | recorded response -> `ProfileNarrativeInput` -> `TradingPlanBuildResult`; no provider call; rejected plan stops before setup / risk / order |
+| recorded external market data import | `INN-36` | `python -m pytest tests/unit/data_pipeline/test_recorded_external_source.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py` | recorded payload -> canonical `CandleSeries`; invalid source / malformed bar / timezone / closedness / watermark failures keep `[data]` fail-closed |
+| fake broker projection | `INN-37` | `python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py` | fake adapter-local evidence -> `ExecutionReport(source="broker")`; `raw_ref` required; raw broker payload / native IDs / DOM text do not leak |
+| sixth-batch regression readiness | `INN-38` | `python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance` | focused regression matrix covering new gates plus existing M1 lifecycle、paper-sim execution、observability and fifth-batch readiness coverage |
 
-`INN-36` / `INN-37` remain local / recorded / fake only. Do not use live external
+`INN-35` / `INN-36` / `INN-37` remain local / recorded / fake only. Do not use live external
 services as acceptance preconditions for these gates.
 
-### 2.1 Individual Gate Commands
+### 2.1 Sixth-Batch Go / No-Go
+
+如果第六批 readiness command 本地通过，可以进入下一批 planning / issue drafting；这不是
+真实外部服务授权。
+
+Go:
+
+- 可以为下一阶段创建单独 issue，继续从 fake / recorded provider response、recorded source
+  payload 或 fake adapter-local evidence 开始。
+- 每个下一阶段 issue 必须写明 owner、branch、write scope、forbidden scope、activation guard
+  和失败阶段归因。
+- 若需要新增 `MarketNarrative`、`TradingPlan`、`CandleSeries`、`MarketStateSnapshot`、
+  `ExecutionReport`、`PositionState` 或 `TradeReview` 字段，先提交 CCR。
+
+No-go:
+
+- 真实 external LLM provider call、live / network market data、MCP realtime、broker feed、
+  TV paper broker、Tradovate、live broker、external API、broker account、token、secret、
+  captcha、交易权限和真实订单仍需单独 user approval、issue、branch 和 guard。
+- 不允许把第六批 fake / recorded gate 写成真实外部依赖已接入。
+- 不允许用 production flow 语义变更绕过 failing regression。
+
+### 2.2 Individual Gate Commands
 
 Unicorn detector -> snapshot gate:
 
@@ -385,8 +411,9 @@ Projection failure triage:
 
 ## 8. 外部依赖 Readiness Guard
 
-以下 guard 用于判断第五批之后的外部 LLM、外部行情源或 broker adapter issue 是否可以从
-`backlog` 提升到 `todo`。这些 guard 不是实现授权；它们只说明最小前置条件。
+以下 guard 用于判断第六批之后的 external LLM、external market data 或 broker adapter
+issue 是否可以从 `backlog` 提升到 `todo`。这些 guard 不是真实外部服务实现授权；它们只说明
+最小前置条件，并且仍需单独 user approval、issue、branch 和 guard。
 
 ### 8.1 External LLM narrative / profile
 
@@ -396,7 +423,7 @@ Projection failure triage:
 - `python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py` 本地通过。
 - 新 issue 明确 LLM 只产生 structured narrative / profile candidate，不直接生成 `OrderIntent`。
 - LLM output 必须先落到现有 `ProfileNarrativeInput` / `MarketNarrative` / `TradingPlanBuildResult` validation path。
-- 首个实现必须使用 fake / recorded local LLM response fixture；acceptance gate 不能依赖网络、token 或 provider availability。
+- 下一阶段仍必须先保留 fake / recorded local LLM response fixture；acceptance gate 不能依赖网络、token 或 provider availability。
 - provider prompt、retry、成本控制、secret 读取和安全过滤写在 adapter / orchestration 边界，不进入 setup / risk / order。
 - 若需要新增 `MarketNarrative`、`TradingPlan` 或 profile fields，先提交 CCR。
 
@@ -425,16 +452,18 @@ Projection failure triage:
 
 ### 8.3 Broker adapter
 
-`CCR-0003` 已 Accepted，所以当前 blocker 不是 `ExecutionReport.source="broker"` 字段不足；
-真正 blocker 是尚未建立 fake / local adapter evidence projection tests，也未创建单独 broker
-implementation issue。
+`CCR-0003` 已 Accepted，`INN-37` 也已建立 fake / local adapter evidence projection tests。
+当前 blocker 不是 `ExecutionReport.source="broker"` 字段不足；真正 blocker 是尚未有单独、
+用户批准的 target broker implementation issue，也没有真实 broker / paper broker activation
+guard。
 
 可以考虑提升到 `todo` 的条件：
 
 - `CCR-0003` / ADR-007 已在目标分支可见。
 - `python -m pytest tests/unit/trade_manager/test_paper_sim_execution.py tests/acceptance/test_m1_paper_sim_execution_gate.py` 本地通过。
+- `python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py` 本地通过。
 - 新 issue 明确 target broker stage、owner、write scope、forbidden scope，并禁止 token、secret、真实账户和真实订单。
-- 首个实现只使用 fake / local adapter evidence，验证 `OrderIntent + RiskDecision -> ExecutionReport(source="broker")` projection。
+- 下一阶段仍需先使用 fake / local adapter evidence，验证 `OrderIntent + RiskDecision -> ExecutionReport(source="broker")` projection。
 - tests 必须覆盖 status mapping、`raw_ref` 必填、raw payload leak guard，以及只有 `filled` / `partially_filled` report 才能打开 / partial `PositionState`。
 
 保持 `backlog` / blocked 的条件：
@@ -443,20 +472,20 @@ implementation issue。
 - 需要 `unknown`、native broker id、multi-fill ledger、replace / OCO / bracket lifecycle 或 account sync 字段但尚未提交新的 CCR。
 - acceptance 需要 TV paper broker、Tradovate、live broker、external API、token、secret 或真实订单权限。
 
-### 8.4 Sixth-batch activation order
+### 8.4 Sixth-batch completion guard
 
-第六批 issues 只允许从以下离线边界开始：
+第六批完成态应满足：
 
-1. `INN-35`: fake / recorded external LLM response boundary。启动前确认 `INN-30` gate 与 `tests/unit/planning tests/acceptance/test_m1_structured_narrative_plan_gate.py` 本地可运行。
-2. `INN-36`: recorded external market data import boundary。启动前确认 `INN-31` local ingestion gate 本地可运行，且新 issue 不需要网络 / MCP / live feed。
-3. `INN-37`: fake broker adapter evidence projection gate。启动前确认 `CCR-0003` / ADR-007 在目标分支可见，且 `INN-35` 已完成或 `ict-trading-flow` 空闲。
-4. `INN-38`: sixth-batch regression readiness。必须最后启动，读取 `INN-35` / `INN-36` / `INN-37` 交付物。
+1. `INN-35`: fake / recorded external LLM response boundary 已证明 response 只能通过 structured validation 进入 plan。
+2. `INN-36`: recorded external market data import 已证明 recorded payload 只能 normalize 为 `CandleSeries` 后进入 snapshot。
+3. `INN-37`: fake broker adapter evidence projection 已证明 adapter-local evidence 只能投影成 `ExecutionReport(source="broker")` 后进入 position / review。
+4. `INN-38`: sixth-batch regression readiness 必须最后运行，读取 `INN-35` / `INN-36` / `INN-37` 交付物，并给出下一阶段 go / no-go。
 
 保持 `backlog` / blocked 的条件：
 
-- 任一 issue 需要 external LLM provider、live feed、broker feed、external database、broker account、token、secret 或真实订单作为 acceptance 条件。
-- 任一 issue 试图绕过 `ProfileNarrativeInput` / `CandleSeries` / `ExecutionReport` projection boundary。
-- 任一 issue 需要新增 contract 字段但没有先提交 CCR。
+- 任一下一阶段 issue 需要 external LLM provider、live feed、broker feed、external database、broker account、token、secret 或真实订单作为 acceptance 条件。
+- 任一下一阶段 issue 试图绕过 `ProfileNarrativeInput` / `CandleSeries` / `ExecutionReport` projection boundary。
+- 任一下一阶段 issue 需要新增 contract 字段但没有先提交 CCR。
 
 ## 9. Issue 启动与恢复
 
@@ -476,14 +505,13 @@ implementation issue。
 - `INN-33` 已建立第五批 focused regression matrix 与外部依赖 readiness guard。
 - 第五批默认 readiness 验证：`python -m pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance` -> 103 passed。保留既有 `asyncio_mode` warning。
 
-第六批 planning record：
+第六批 readiness record：
 
-- `INN-34` 规划第六批并创建 `INN-35` / `INN-36` / `INN-37` / `INN-38`；`INN-36` 已由 `Main Session Codex` 激活，其余 issue 仍等待单独激活。
-- `INN-35` 只验证 fake / recorded LLM response -> structured plan gate，不调用外部 LLM。
-- `INN-36` 验证 recorded external market data -> `CandleSeries`，不接 live / network feed；本分支 gate 为 `tests/acceptance/test_m1_recorded_external_market_data_import_gate.py`。
-- `INN-37` 只验证 fake broker evidence -> `ExecutionReport(source="broker")`，不接 TV paper broker / Tradovate / live broker。
-- `INN-38` 最后收口第六批 focused regression matrix 与下一阶段 go / no-go。
-- 当前 `origin/main` 已核对为 `56b86bef4602ebc4335c9b801f113df148c155c4`。
+- `INN-34` 已规划第六批并创建 `INN-35` / `INN-36` / `INN-37` / `INN-38`。
+- `INN-35` 已完成 fake / recorded LLM response -> structured plan gate，不调用外部 LLM；PR #26 merged。
+- `INN-36` 已完成 recorded external market data -> `CandleSeries` gate，不接 live / network feed；PR #27 merged。
+- `INN-37` 已完成 fake broker evidence -> `ExecutionReport(source="broker")` gate，不接 TV paper broker / Tradovate / live broker；PR #28 merged。
+- `INN-38` 最后收口第六批 focused regression matrix、activation runbook 和下一阶段 go / no-go；默认命令是 `python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance`，本地验证为 146 passed，保留 1 个既有 `asyncio_mode` warning。
 
 第五批启动 gate（历史记录）：
 
@@ -538,7 +566,7 @@ contract；应提交 CCR 或在 issue 评论中说明 blocker。
 - `INN-30` 不得调用外部 LLM；只能做 deterministic structured profile / narrative builder 和 validation gate。
 - `INN-31` 不得接外部行情源；只能做本地 historical data ingestion boundary。
 - `INN-32` 不得实现 broker adapter；只能裁决 broker projection CCR / ADR。后续 broker adapter implementation 必须单独 issue 激活并遵守 `CCR-0003`。
-- 外部 LLM 调用、TV paper broker、live broker、external market-data ingestion 和真实订单继续后置到第五批之后。
+- 真实 external LLM 调用、live / network market data、TV paper broker、Tradovate、live broker、external API / feed 和真实订单仍需单独 user approval、issue、branch 和 guard。
 - `INN-35` 不得调用 external LLM；只能使用 fake / recorded local response 验证结构化 boundary。
 - `INN-36` 不得接 live / network market data；只能使用本地 recorded payload。
 - `INN-37` 不得接真实 broker；只能使用 fake adapter-local evidence 验证 `ExecutionReport(source="broker")` projection。
