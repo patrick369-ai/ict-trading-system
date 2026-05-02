@@ -2,7 +2,7 @@
 
 Date: 2026-05-02
 
-Status: Draft v6 through `INN-32`
+Status: Draft v7 through `INN-33`
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -12,7 +12,7 @@ Update 2026-05-02:
 - 第二批 work orders `INN-17`、`INN-18`、`INN-19` 已集成到 `main@fef291019dc5f65cf42092b2082b850a1ce2bead` 并在 Multica 标记为 done。
 - 第三批 work orders `INN-21`、`INN-22`、`INN-23` 已集成到 `main@84d0f2b1111cd93e80bb6ab06b7cbe03fc69fce9` 并在 Multica 标记为 done。
 - 第四批 work orders `INN-25`、`INN-26`、`INN-27`、`INN-28` 已完成并集成到 `main@6c9d8a378d1f93d330704e7fa4c4ea95e8e48578`。PR #14 / #15 / #16 / #17 均已 merged；最终第四批 focused 验证为 `pytest tests/acceptance` 22 passed、`pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager` 57 passed、`python -m compileall src/ict_trader/replay tests/acceptance/test_m1_replay_observability_gate.py` passed，保留既有 `asyncio_mode` warning 和本地缺少 `ruff` / `mypy` / `black` 的环境限制。
-- 第五批 `INN-30` structured narrative / profile gate、`INN-31` local historical market data ingestion boundary 与 `INN-32` broker adapter projection CCR 已完成验收；`INN-33` replay regression matrix / readiness runbook 仍保持 `backlog`，未自动启动。
+- 第五批 `INN-30` structured narrative / profile gate、`INN-31` local historical market data ingestion boundary、`INN-32` broker adapter projection CCR 与 `INN-33` replay regression matrix / readiness runbook 已完成验收。
 - 第五批裁决：先补 deterministic profile / narrative 到 `TradingPlan` 的结构化 gate，再扩展本地 historical market data ingestion；broker 只进入 `ExecutionReport` projection CCR，不实现 adapter；最后由 QA 收口 regression matrix。外部 LLM 调用、外部行情源、TV paper broker、live broker 和真实订单继续后置。
 
 ## 1. Branch Rules
@@ -1154,7 +1154,7 @@ Owner: `ict-qa-replay`
 
 Issue ID: `ec38d98c-a793-4723-b2eb-b59b047a0621`
 
-Status: backlog
+Status: done
 
 Branch: `m1-inn-33-fifth-batch-regression-readiness`
 
@@ -1196,3 +1196,12 @@ Branch: `m1-inn-33-fifth-batch-regression-readiness`
 - 读取 `INN-32` / `CCR-0003` 结论，runbook 必须明确 future broker adapter activation gate 与 projection blocker。
 - regression command 在本地稳定通过，或明确记录既有环境限制和可接受 warning。
 - 不留下需要外部服务才能通过的 M1 readiness gate。
+
+### 26.6 Completion
+
+`INN-33` 已由 `ict-qa-replay` 完成并通过主会话验收：
+
+- `docs/m1/runbook.md` 新增第五批默认 readiness regression command、focused regression matrix 和 external LLM / external market data / broker adapter activation guard。
+- `docs/m1/acceptance_scenarios.md` 将 `M1-RP-011` 从占位补齐为可验收的 regression / readiness scenario。
+- 明确 `CCR-0003` 已 Accepted，当前 broker adapter blocker 不是 `ExecutionReport.source="broker"` 字段不足，而是尚未创建单独 implementation issue 与 fake / local projection tests。
+- 本地验证：`python -m pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance` -> 103 passed；保留既有 `asyncio_mode` warning。
