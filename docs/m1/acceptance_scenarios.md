@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v8 through `INN-38`; `INN-35` fake / recorded LLM boundary gate and `INN-36` recorded external market data import gate added
+Status: Draft v9 through `INN-38`; `INN-35` fake / recorded LLM boundary, `INN-36` recorded external market data import, and `INN-37` fake broker projection gates added
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -689,7 +689,8 @@ Planned gates:
   canonical `CandleSeries` -> `MarketStateSnapshot` / replay gate。Implemented command:
   `pytest tests/acceptance/test_m1_recorded_external_market_data_import_gate.py`。
 - `INN-37`: fake adapter-local broker evidence -> `ExecutionReport(source="broker")`
-  projection -> `PositionState` / `TradeReview` traceability。
+  projection -> `PositionState` / `TradeReview` traceability。Implemented command:
+  `pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py`。
 - `INN-38`: focused regression matrix and activation runbook covering the new gates and existing
   M1 lifecycle.
 
@@ -806,3 +807,55 @@ Forbidden:
   risk / order。
 - 不改变 `CandleSeries`、`MarketStateSnapshot`、detector、setup、risk、order、position 或
   review 语义来让 recorded import gate 通过。
+
+### M1-RP-014 Fake Broker Adapter Evidence Projection Gate
+
+Related issue: `INN-37`
+
+Purpose:
+
+验证 fake adapter-local broker evidence 可以在不接真实 broker 的前提下，确定性投影为
+contract-visible `ExecutionReport(source="broker")`，并驱动 `PositionState` / `TradeReview`
+traceability。
+
+Command:
+
+```bash
+pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py
+```
+
+Target flow:
+
+```text
+OrderIntent + approved RiskDecision
+  -> fake adapter-local broker evidence
+  -> ExecutionReport(source="broker", raw_ref=adapter-local evidence ref)
+  -> PositionState
+  -> TradeReview
+```
+
+Required scenarios:
+
+- approved `RiskDecision` + `OrderIntent.ready/submitted` can project local fake broker fill evidence into `ExecutionReport(source="broker")`.
+- accepted / confirmed evidence maps to `ExecutionReport.status="accepted"` and must not open position.
+- filled / partially filled evidence maps to `filled` / `partially_filled` with fill fields and drives `PositionState.open` / `partial`.
+- cancelled / expired evidence carries no fill fields and must not open position.
+- rejected / ambiguous evidence maps fail-closed to `rejected` with `rejection_reasons` and must not be projected as fill.
+- `raw_ref.context="broker_adapter"` and `raw_ref.kind` points to adapter-local sanitized evidence.
+- raw broker payload sentinels, native order IDs, DOM text and adapter-private state do not appear in `OrderIntent`, `ExecutionReport` contract fields outside `raw_ref`, `PositionState` or `TradeReview`.
+
+Failure stages:
+
+- `[risk]`: non-approved `RiskDecision` must fail closed before fill projection.
+- `[order]`: only `OrderIntent.ready` / `submitted` can enter broker projection.
+- `[execution]`: evidence status mapping, `source="broker"`, `raw_ref`, fill fields and leak guard.
+- `[position]`: only filled / partially filled broker `ExecutionReport` can open / partial position.
+- `[review]`: review traceability remains through `PositionState.lifecycle_events` and `execution_report` ref.
+
+Forbidden:
+
+- 不接 TV paper broker、Tradovate、live broker、external API、broker feed、token、secret、
+  account permission、验证码或真实订单。
+- 不新增 broker-specific `ExecutionReport` fields。
+- 不把 broker native status、native order ID、DOM text、adapter raw dict 或 raw payload 写入
+  Trading Flow、`PositionState` 或 `TradeReview`。

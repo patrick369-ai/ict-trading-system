@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v8 through `INN-38`; `INN-35` fake / recorded LLM boundary gate and `INN-36` recorded external market data import gate added
+Status: Draft v9 through `INN-38`; `INN-35` fake / recorded LLM boundary, `INN-36` recorded external market data import, and `INN-37` fake broker projection gates added
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -31,7 +31,7 @@ python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/da
 
 该命令覆盖 existing M1 acceptance gates、`INN-30` structured narrative / plan gate、
 `INN-31` local historical ingestion gate、`INN-35` fake / recorded LLM boundary gate、
-`INN-36` recorded external market data import gate，
+`INN-36` recorded external market data import gate、`INN-37` fake broker projection gate，
 以及 paper-sim execution / observability path。
 它不得访问 TradingView、MCP、live feed、broker feed、external LLM、外部数据库、token、
 secret 或真实订单权限。
@@ -52,7 +52,7 @@ python -m pytest tests/acceptance
 | setup | `python -m pytest tests/unit/trading_flow tests/acceptance/test_m1_unicorn_full_flow_replay_gate.py tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py` | Unicorn / OTE `SetupDecision` and `TradeCandidate` | setup fail-closed conditions、evidence refs、allowed setup |
 | risk | `python -m pytest tests/unit/trading_flow tests/acceptance/test_m1_paper_sim_execution_gate.py` | `RiskDecision.approved` / `rejected` and no-order guard | `RiskBudget`、account equity、open positions、daily loss inputs |
 | order | `python -m pytest tests/unit/trading_flow tests/acceptance/test_m1_unicorn_full_flow_replay_gate.py tests/acceptance/test_m1_paper_sim_execution_gate.py` | `OrderIntent.ready` only after approved risk; rejected risk produces no submitted order | `RiskDecision` traceability、order factory guard |
-| execution | `python -m pytest tests/unit/trade_manager/test_paper_sim_execution.py tests/acceptance/test_m1_paper_sim_execution_gate.py` | deterministic `ExecutionReport(source="paper_sim")` fill / reject and lifecycle bridge | `ExecutionReport` contract、paper-sim executor、filled vs non-fill status |
+| execution | `python -m pytest tests/unit/trade_manager/test_paper_sim_execution.py tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_paper_sim_execution_gate.py tests/acceptance/test_m1_fake_broker_projection_gate.py` | deterministic `ExecutionReport(source="paper_sim")` fill / reject, fake broker `ExecutionReport(source="broker")` projection, and lifecycle bridge | `ExecutionReport` contract、paper-sim executor、broker projection helper、filled vs non-fill status |
 | position | `python -m pytest tests/unit/trade_manager tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py tests/acceptance/test_m1_paper_sim_execution_gate.py` | `PositionState` planned / submitted / open / closed / invalidated, execution-driven open guard | lifecycle helper、execution report ref、open guard |
 | review | `python -m pytest tests/unit/trade_manager tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py tests/acceptance/test_m1_paper_sim_execution_gate.py` | `TradeReview` skeleton traceability to plan / setup / candidate / risk / order / execution / position | review builder、position -> order link、missing refs |
 | observability | `python -m pytest tests/acceptance/test_m1_replay_observability_gate.py` | `ReplayAuditSummary` stable stage summaries and trace ids | summary builder、stage status vs subject status |
@@ -67,11 +67,10 @@ adapter evidence projection gate and must stay offline before any real paper / l
 | --- | --- | --- | --- |
 | fake / recorded LLM narrative boundary | `INN-35` | `ict-trading-flow` | recorded response -> `ProfileNarrativeInput` -> `TradingPlanBuildResult`; no provider call; `tests/unit/adapters/test_llm_recorded_response.py` + `tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py` |
 | recorded external market data import | `INN-36` | `ict-qa-replay` | `python -m pytest tests/unit/data_pipeline/test_recorded_external_source.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py`; recorded payload -> canonical `CandleSeries`; `[data]` fail-closed |
-| fake broker projection | `INN-37` | `ict-trading-flow` | fake adapter-local evidence -> `ExecutionReport(source="broker")`; `raw_ref` required |
+| fake broker projection | `INN-37` | `ict-trading-flow` | `python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py`; fake adapter-local evidence -> `ExecutionReport(source="broker")`; `raw_ref` required |
 | sixth-batch regression readiness | `INN-38` | `ict-qa-replay` | focused regression matrix covering new gates and existing M1 lifecycle |
 
-`INN-36` has been activated by `Main Session Codex` and must remain local / recorded only.
-Other sixth-batch issues remain planning records until activated. Do not use live external
+`INN-36` / `INN-37` remain local / recorded / fake only. Do not use live external
 services as acceptance preconditions for these gates.
 
 ### 2.1 Individual Gate Commands
@@ -115,7 +114,13 @@ python -m pytest tests/acceptance/test_m1_paper_sim_execution_gate.py
 Broker projection contract review gate:
 
 - `INN-32` / `CCR-0003` 是文档治理 gate，没有 broker adapter runtime command。
-- `INN-37` 是第一个 fake / local broker projection runtime gate；必须先新增 fake / local adapter projection tests，再接任何 real paper / live broker。
+- `INN-37` 是第一个 fake / local broker projection runtime gate：
+
+```bash
+python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py
+```
+
+该 gate 必须通过后，才允许单独 issue 讨论任何 real paper / live broker work。
 
 Replay observability gate:
 
@@ -351,6 +356,15 @@ credentials；source-specific raw bars 不得绕过 `CandleSeries` / `MarketStat
 ## 7. Broker Projection Readiness
 
 `INN-32` / `CCR-0003` 已接受 broker adapter -> `ExecutionReport` projection boundary。该结论不启动 broker adapter implementation，也不授权接 TV paper broker、Tradovate、live broker、external API、token、secret 或真实订单。
+
+`INN-37` 的首个本地 fake gate:
+
+```bash
+python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py
+```
+
+该 gate 只验证 adapter-local fake evidence 可以投影为 `ExecutionReport(source="broker")`，
+并通过 `raw_ref.context="broker_adapter"` 保留 traceability；不连接任何真实 broker。
 
 Future broker adapter activation gate:
 
