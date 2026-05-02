@@ -2,7 +2,7 @@
 
 Date: 2026-05-01
 
-Status: Draft v2 through `INN-27`
+Status: Draft v2 through `INN-28`
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -412,6 +412,19 @@ Purpose:
 
 验证 Unicorn / OTE / paper-sim replay gate 能输出稳定、可断言的阶段摘要或 trace 对象，用于 issue review 和失败归因。
 
+Command:
+
+```bash
+pytest tests/acceptance/test_m1_replay_observability_gate.py
+```
+
+Acceptance surface:
+
+- `ReplayAuditSummary` 是当前 gate 的稳定输出对象。
+- `ReplayStageSummary.stage` 使用与 acceptance failure prefix 一致的阶段名。
+- `ReplayStageSummary.status` 只表达 observability surface 是否捕获该阶段，不改变交易业务状态。
+- 业务状态保留在 `subject_status`，例如 `SetupDecision.status`、`RiskDecision.status`、`OrderIntent.status`、`ExecutionReport.status` 和 `PositionState.status`。
+
 Required trace coverage:
 
 - replay data source / fixture id
@@ -425,7 +438,20 @@ Required trace coverage:
 - position state id and status
 - trade review id
 
+Failure stages:
+
+```text
+[data] / [snapshot] / [plan] / [setup] / [risk] / [order] / [execution] / [position] / [review]
+```
+
+Scenarios:
+
+- Unicorn lifecycle replay produces `ReplayAuditSummary` with pass summaries for `[data]`、`[snapshot]`、`[plan]`、`[setup]`、`[risk]`、`[order]`、`[position]`、`[review]` and `not_applicable` for `[execution]`.
+- OTE lifecycle replay produces the same stable stage summary shape.
+- Paper-sim replay produces `[execution]` summary with `ExecutionReport.id`、`status` and `source="paper_sim"` while preserving the same plan / setup / risk / order / position / review trace ids.
+
 Forbidden:
 
 - 不接外部日志平台、metrics backend、broker telemetry 或通知系统。
 - 不调用 LLM 生成复盘解释。
+- 不把 observability summary 写成 LLM 解释、broker telemetry 或 live monitoring。

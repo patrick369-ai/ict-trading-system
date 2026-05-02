@@ -2,7 +2,7 @@
 
 Date: 2026-05-01
 
-Status: Draft v2 through `INN-27`
+Status: Draft v2 through `INN-28`
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -61,8 +61,10 @@ pytest tests/acceptance/test_m1_paper_sim_execution_gate.py
 
 Fourth-batch planned gates:
 
-```text
-INN-28: replay observability gate, command TBD after paper-sim gate exists.
+Replay observability gate:
+
+```bash
+pytest tests/acceptance/test_m1_replay_observability_gate.py
 ```
 
 全部 M1 acceptance gates:
@@ -109,6 +111,29 @@ Replay acceptance 的断言消息必须带阶段前缀，便于定位责任边�
 - `[execution]` 失败先检查 accepted `ExecutionReport` contract 和 paper-sim executor，不把 fill 语义塞进 `OrderIntent`。
 - `[position]` / `[review]` 失败先检查 `trade_manager` lifecycle helper，不新增 broker / paper execution contract。
 
+### 3.1 Replay Observability Summary
+
+`INN-28` 新增的观测面是 `ReplayAuditSummary`，由
+`ict_trader.replay.build_replay_audit_summary(...)` 生成。它只汇总 acceptance
+排障所需 trace，不改变任何交易对象或业务状态。
+
+读取方式：
+
+- `summary.stage_statuses()`：快速看每个阶段是否被 summary 捕获。
+- `summary.stage("data").trace_ids`：读取 `replay_source_id`、`replay_scenario_id` 和 `candle_series_id`。
+- `summary.stage("snapshot").subject_id` / `notes`：读取 `MarketStateSnapshot.id` 和 `build_warnings`。
+- `summary.stage("plan").trace_ids`：读取 `TradingPlan.id`、allowed setup 和 direction。
+- `summary.stage("setup").subject_status` / `trace_ids["candidate_id"]`：读取 `SetupDecision.status` 和 `TradeCandidate.id`。
+- `summary.stage("risk").subject_status`：读取 `RiskDecision.status`。
+- `summary.stage("order").subject_status`：读取 `OrderIntent.status`。
+- `summary.stage("execution").subject_status`：paper-sim path 读取 `ExecutionReport.status`；legacy lifecycle path 应为 `not_applicable`。
+- `summary.stage("position").subject_status`：读取 `PositionState.status`。
+- `summary.stage("review").subject_id`：读取 `TradeReview.id`。
+
+注意：`ReplayStageSummary.status` 只说明 observability summary 是否捕获阶段；真实业务状态在
+`subject_status`。例如 `[risk]` 阶段可以被捕获为 `pass`，同时
+`subject_status="rejected"`，这代表风控拒绝被正确追踪，不代表风控通过。
+
 ## 4. Deterministic Replay Data Source
 
 `INN-25` 的本地行情来源是：
@@ -133,6 +158,13 @@ Unicorn / OTE fixture builder 只能把它 hydrate 成 `CandleSeries` 和 snapsh
 对象，不得读取 legacy detector 私有状态绕过 `MarketStateSnapshot`。
 
 ## 5. Issue 启动与恢复
+
+第四批启动 gate：
+
+- `INN-25` deterministic replay data source 必须已合入并可运行。
+- `CCR-0002` 必须 accepted。
+- `INN-27` paper-sim execution gate 必须已有稳定 acceptance surface。
+- 启动 `INN-28` 时只允许补 observability / runbook / acceptance 辅助断言，不触发外部 LLM、真实 broker、TV paper broker 或 metrics backend 工作。
 
 启动 issue:
 
