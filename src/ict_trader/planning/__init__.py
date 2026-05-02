@@ -3,16 +3,18 @@
 from importlib import import_module
 from typing import Any
 
-from .builder import build_trading_plan_from_narrative
+from .builder import build_trading_plan_from_narrative, build_trading_plan_from_profile_inputs
 from .models import (
     DailyProfile,
     MarketNarrative,
     MarketRegime,
+    ProfileNarrativeInput,
     RiskBudget,
     SessionPermission,
     SessionState,
     TradingPlan,
     TradingPlanBuildResult,
+    TradingPlanBuildStatus,
     WeeklyProfile,
 )
 
@@ -36,15 +38,18 @@ __all__ = [
     "DailyProfile",
     "MarketNarrative",
     "MarketRegime",
+    "ProfileNarrativeInput",
     "RiskBudget",
     "SessionPermission",
     "SessionState",
     "TradingPlan",
     "TradingPlanBuildResult",
+    "TradingPlanBuildStatus",
     "OTETradingFlowResult",
     "UnicornTradingFlowResult",
     "WeeklyProfile",
     "build_trading_plan_from_narrative",
+    "build_trading_plan_from_profile_inputs",
     "run_ote_trading_flow",
     "run_unicorn_trading_flow",
 ]

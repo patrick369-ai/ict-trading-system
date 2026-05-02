@@ -65,10 +65,15 @@ Replay observability gate:
 pytest tests/acceptance/test_m1_replay_observability_gate.py
 ```
 
-Fifth-batch planned gates, after corresponding backlog issues are explicitly activated:
+Structured narrative / plan gate:
 
 ```bash
 pytest tests/acceptance/test_m1_structured_narrative_plan_gate.py
+```
+
+Fifth-batch planned local data gate, after the corresponding backlog issue is explicitly activated:
+
+```bash
 pytest tests/acceptance/test_m1_local_historical_data_ingestion_gate.py
 ```
 
@@ -97,7 +102,7 @@ Replay acceptance 的断言消息必须带阶段前缀，便于定位责任边�
 | `[data]` | 本地 replay data source、fixture hydration、`Candle` / `CandleSeries` 输入是否确定性可复现。 |
 | `[projection]` | detector output 是否投影成 contract-visible `MarketStructureEvent`。当前只用于 Unicorn detector gate。 |
 | `[snapshot]` | replay fixture、`MarketStateSnapshot` build warning、snapshot-visible refs、required evidence。 |
-| `[plan]` | `TradingPlan` 是否存在，方向、setup allow-list、session、`draw_on_liquidity` 是否可解析。 |
+| `[plan]` | `TradingPlanBuildResult.status`、`MarketNarrative`、`TradingPlan` 是否存在，方向、setup allow-list、session、`draw_on_liquidity` 是否可解析。 |
 | `[setup]` | `SetupDecision` 是否 fail-closed 或 confirmed，evidence refs 是否可解析。 |
 | `[risk]` | `RiskDecision` 状态、rejection reasons、position sizing。 |
 | `[order]` | `OrderIntent` 是否只在 approved risk 后进入 `ready` / `submitted`。 |
@@ -109,7 +114,7 @@ Replay acceptance 的断言消息必须带阶段前缀，便于定位责任边�
 
 - `[data]` 失败先检查 deterministic fixture source，不接外部数据源临时补洞。
 - `[snapshot]` 失败先检查 `tests/fixtures/`，不要读取 legacy detector 私有结构补洞。
-- `[plan]` 失败先检查 plan builder 或 fixture 的 `TradingPlan` 输入，不让 setup 直接读取 narrative 文本。
+- `[plan]` 失败先检查 deterministic profile / narrative builder、`TradingPlanBuildResult.rejection_reasons` 或 fixture 的 `TradingPlan` 输入，不让 setup 直接读取 narrative 文本。
 - `[setup]` 失败先检查 `setup_engine` 的 fail-closed 条件和 evidence refs。
 - `[risk]` 失败先检查 `RiskBudget`、account equity、open positions 和 daily loss 输入。
 - `[order]` 失败先检查 `RiskDecision` 与 `OrderIntent` traceability，不绕过 risk 生成 order。

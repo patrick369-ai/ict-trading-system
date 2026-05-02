@@ -161,7 +161,8 @@ Runtime：
 - `INN-27` 已完成 internal deterministic paper-sim execution boundary，并集成到 `main@88f309881fa32f375c83c7166b01909c851d4bb1`。
 - `INN-28` 已完成 replay observability / runbook gate，并集成到 `main@6c9d8a378d1f93d330704e7fa4c4ea95e8e48578`。
 - `INN-29` 已完成第四批收口并规划第五批。
-- `INN-30`、`INN-31`、`INN-32`、`INN-33` 已创建为第五批 backlog issues，不能仅因分配给 Agent 就自动启动。
+- `INN-30` 已完成 structured profile / narrative -> `TradingPlan` deterministic gate，并通过 M1 focused 回归。
+- `INN-31`、`INN-32`、`INN-33` 仍为第五批 backlog issues，不能仅因分配给 Agent 就自动启动。
 - `INN-16` 继续作为 Lead 工作台账历史记录；后续以具体 Lead issue 和 session break 同步恢复上下文。
 
 ## 9. 你的职责

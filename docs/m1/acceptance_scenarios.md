@@ -456,10 +456,10 @@ Forbidden:
 - 不调用 LLM 生成复盘解释。
 - 不把 observability summary 写成 LLM 解释、broker telemetry 或 live monitoring。
 
-## Fifth-Batch Planned Gates
+## Fifth-Batch Gates
 
-第五批只规划可离线复现的 gate。对应 backlog issue 未经 Patrick / 主架构师确认并切到
-`todo` 前，不启动实现 Agent。
+第五批只允许可离线复现的 gate。`INN-30` 已实现 structured narrative / plan gate；
+后续 backlog issue 未经 Patrick / 主架构师确认并切到 `todo` 前，不启动实现 Agent。
 
 第五批不引入外部 LLM 调用、外部行情源、TV paper broker、live broker、外部 broker API
 或真实订单。若实现发现 `contracts.md` 字段不足，必须先提交 CCR。
@@ -484,7 +484,7 @@ MarketStateSnapshot + explicit profile inputs
   -> existing Unicorn / OTE setup, risk, order, execution gates
 ```
 
-Expected command after implementation:
+Command:
 
 ```bash
 pytest tests/acceptance/test_m1_structured_narrative_plan_gate.py
@@ -493,7 +493,8 @@ pytest tests/acceptance/test_m1_structured_narrative_plan_gate.py
 Required scenarios:
 
 - valid profile / narrative input produces a `TradingPlan` usable by Unicorn and OTE replay fixtures.
-- missing direction, unresolved `draw_on_liquidity`, unsupported setup, or conflicting profile input rejects with reasons.
+- accepted `TradingPlanBuildResult` includes `status="accepted"`、`MarketNarrative` and `TradingPlan`.
+- missing direction, unresolved `draw_on_liquidity`, unsupported setup, or conflicting profile input rejects with `status="rejected"` and reasons.
 - rejected plan build must not produce setup, candidate, risk, order, execution, position, or review artifacts.
 
 Forbidden:

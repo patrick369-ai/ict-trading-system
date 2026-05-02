@@ -105,19 +105,19 @@ Project purpose:
 - `INN-27` internal deterministic paper-sim execution 已完成并集成到 `main@88f309881fa32f375c83c7166b01909c851d4bb1`。
 - `INN-28` replay observability + fourth-batch runbook gate 已完成并集成到 `main@6c9d8a378d1f93d330704e7fa4c4ea95e8e48578`。
 
-第五批 issue 已创建并保持 `backlog`：
+第五批进度：
 
-- `INN-30` structured profile / narrative -> `TradingPlan` deterministic gate。
-- `INN-31` local historical market data ingestion boundary。
-- `INN-32` broker adapter -> `ExecutionReport` projection CCR。
-- `INN-33` replay regression matrix / readiness runbook。
+- `INN-30` structured profile / narrative -> `TradingPlan` deterministic gate 已完成验收。
+- `INN-31` local historical market data ingestion boundary 仍为 `backlog`。
+- `INN-32` broker adapter -> `ExecutionReport` projection CCR 仍为 `backlog`。
+- `INN-33` replay regression matrix / readiness runbook 仍为 `backlog`。
 
 Gate 规则：
 
 - 分配给 Agent 但 status 仍为 backlog 的 issue 不作为启动信号。
 - 只有 Patrick / 主架构师确认后，才分配 execution owner 并把对应 issue 切到 todo。
 - 切到 todo 前应再次确认 branch name、write scope、forbidden scope 和是否存在 open CCR。
-- 第五批启动顺序为 `INN-30` -> `INN-31` -> `INN-33`，其中 `INN-32` 可在 `INN-30` 后作为治理任务启动，但不得实现 broker adapter。
+- 第五批后续启动顺序为 `INN-31` -> `INN-33`，其中 `INN-32` 已可作为治理任务启动，但不得实现 broker adapter。
 - 不通过 issue comment 中的 agent mention 启动第五批，除非 Patrick / 主架构师明确要求。
 
 ## 6.1 Branch Rules
