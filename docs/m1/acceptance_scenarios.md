@@ -1,8 +1,8 @@
 # M1 Acceptance Scenarios
 
-Date: 2026-05-02
+Date: 2026-05-03
 
-Status: Draft v6 through `INN-33`; activity attribution rule added
+Status: Draft v7 through `INN-38`; sixth-batch planned boundary gates added
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -663,3 +663,54 @@ Forbidden:
 - 不把 readiness gate 绑定到外部服务。
 - 不用 live broker / live feed / external LLM 作为通过条件。
 - 不修改 production flow 语义来让 regression matrix 通过。
+
+### M1-RP-012 Sixth-Batch Planned Boundary / Readiness Gates
+
+Related issues: `INN-35`, `INN-36`, `INN-37`, `INN-38`
+
+Purpose:
+
+在 fifth-batch readiness guard 之后，验证下一组外部依赖边界只能先通过本地、fake / recorded、
+可复现的 acceptance gates 进入 M1。该 scenario 是第六批规划口径，具体 test command 由
+`INN-35` / `INN-36` / `INN-37` 实现后补齐，`INN-38` 最后统一收口。
+
+Planned gates:
+
+- `INN-35`: fake / recorded external LLM response -> structured validator ->
+  `ProfileNarrativeInput` -> `MarketNarrative` -> `TradingPlanBuildResult`。
+- `INN-36`: recorded external market data payload -> source-specific parser / normalizer ->
+  canonical `CandleSeries` -> `MarketStateSnapshot` / replay gate。
+- `INN-37`: fake adapter-local broker evidence -> `ExecutionReport(source="broker")`
+  projection -> `PositionState` / `TradeReview` traceability。
+- `INN-38`: focused regression matrix and activation runbook covering the new gates and existing
+  M1 lifecycle.
+
+Required readiness criteria:
+
+- `INN-35` must prove LLM output cannot bypass `ProfileNarrativeInput` /
+  `TradingPlanBuildResult` validation. Rejected plan builds must not produce setup / candidate /
+  risk / order objects.
+- `INN-36` must prove recorded external data becomes canonical `CandleSeries` and invalid source
+  data fails closed with `[data]` attribution before detector / snapshot consumption.
+- `INN-37` must prove broker adapter-local evidence is only visible to M1 core through
+  `ExecutionReport(source="broker")`, with `raw_ref` pointing to sanitized adapter-local evidence.
+- `INN-38` must keep the regression command local and deterministic, and must state go / no-go
+  criteria before any true external dependency is considered.
+
+Acceptance assertions:
+
+- No gate requires external LLM provider availability, live TradingView, MCP realtime, broker feed,
+  external database, broker account, token, secret or real order access.
+- No gate changes `MarketNarrative`, `TradingPlan`, `CandleSeries`, `MarketStateSnapshot` or
+  `ExecutionReport` contract fields without a prior CCR.
+- No gate lets free-form model text, source-specific raw bars, broker-native status or adapter raw
+  payload enter Trading Flow / Position / Review as contract-visible business facts.
+- Every failure maps to `[data]`, `[snapshot]`, `[plan]`, `[setup]`, `[risk]`, `[order]`,
+  `[execution]`, `[position]`, `[review]`, observability, or a CCR blocker.
+
+Forbidden:
+
+- 不把第六批 acceptance 绑定到真实 external LLM、live feed、broker feed、TV paper broker、
+  Tradovate、live broker、external API、token、secret 或真实订单。
+- 不用本地 fake / recorded gate 伪装成已经完成真实外部服务集成。
+- 不修改 production trading semantics 来让 readiness 通过。
