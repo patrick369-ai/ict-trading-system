@@ -518,11 +518,58 @@ Expected command after implementation:
 pytest tests/acceptance/test_m1_local_historical_data_ingestion_gate.py
 ```
 
+Fixture source:
+
+```text
+tests/fixtures/replay_data/local_historical_manifest.json
+  -> tests/fixtures/replay_data/local_historical_unicorn.json
+  -> tests/fixtures/replay_data/local_historical_ote.csv
+```
+
+Hydration path:
+
+```text
+LocalHistoricalCandleSource
+  -> LocalHistoricalCandleDataset
+  -> CandleSeries
+  -> Unicorn / OTE replay fixture builders
+  -> MarketStructureEvent.raw_ref(candle_series)
+  -> MarketStateSnapshot
+  -> lifecycle replay gates
+```
+
+Manifest v1 requires:
+
+- `source_id`
+- `datasets[*].dataset_id`
+- `datasets[*].symbol`
+- `datasets[*].timeframe`
+- `datasets[*].timestamp_timezone="UTC"`
+- `datasets[*].session.name`
+- `datasets[*].session.timezone`
+- `datasets[*].as_of`
+- `datasets[*].data_watermark`
+- `datasets[*].files[*].path`
+- optional `datasets[*].files[*].format` of `json` or `csv`
+
+`files[*].path` must be relative to the manifest directory and must not escape it.
+`data_watermark` must be no earlier than the latest candle timestamp and no later than `as_of`.
+
 Required scenarios:
 
 - local JSON / CSV / manifest source hydrates `CandleSeries` and drives Unicorn / OTE replay gates.
 - invalid OHLC, missing fields, unordered timestamps, symbol / timeframe mismatch, or timezone metadata errors fail closed.
 - data source path remains versioned and local; no network access is required.
+
+Failure stages:
+
+- `[data]`: local manifest parse / lookup, file format, required candle fields, UTC timestamp,
+  monotonic timestamp order, OHLC legality, symbol / timeframe consistency, session metadata,
+  data watermark and `CandleSeries` source tags / raw refs.
+- `[snapshot]`: snapshot build warnings, latest price, `recent_candles` hydration and
+  snapshot-visible `EntityRef` resolution.
+- `[setup]` / `[risk]` / `[order]` / `[position]` / `[review]`: same lifecycle semantics
+  as `M1-RP-003` and `M1-RP-004`.
 
 Forbidden:
 

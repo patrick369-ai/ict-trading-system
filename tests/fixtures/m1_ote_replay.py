@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import cast
 from uuid import NAMESPACE_URL, uuid5
 
+from ict_trader.data_pipeline import LocalHistoricalCandleDataset, ReplayCandleFixture
 from ict_trader.data_pipeline.models import Candle, CandleSeries, Timeframe
 from ict_trader.entry_engine import SetupModel
 from ict_trader.market_state import MarketStateSnapshot, build_market_state_snapshot
@@ -97,10 +98,13 @@ class M1OTEReplayFixture:
         )
 
 
-def m1_ote_bullish_replay_fixture() -> M1OTEReplayFixture:
+def m1_ote_bullish_replay_fixture(
+    candle_fixture: ReplayCandleFixture | LocalHistoricalCandleDataset | None = None,
+) -> M1OTEReplayFixture:
     """Return the focused OTE M1 replay fixture for lifecycle QA acceptance."""
 
-    replay_fixture = load_m1_replay_candle_fixture(SCENARIO_ID)
+    replay_fixture = candle_fixture or load_m1_replay_candle_fixture(SCENARIO_ID)
+    scenario_id = _fixture_scenario_id(replay_fixture)
     t0 = replay_fixture.series.candles[0].ts_utc
     source_ref = candle_series_ref(replay_fixture)
 
@@ -214,7 +218,7 @@ def m1_ote_bullish_replay_fixture() -> M1OTEReplayFixture:
         as_of=replay_fixture.as_of,
         data_watermark=replay_fixture.data_watermark,
         replay_source_id=replay_fixture.source_id,
-        replay_scenario_id=replay_fixture.scenario_id,
+        replay_scenario_id=scenario_id,
         replay_source_path=replay_fixture.source_path,
         candle_series=replay_fixture.series,
         detector_events=(
@@ -228,6 +232,14 @@ def m1_ote_bullish_replay_fixture() -> M1OTEReplayFixture:
         ),
         recent_candles=replay_fixture.series.as_recent_candles(),
     )
+
+
+def _fixture_scenario_id(
+    fixture: ReplayCandleFixture | LocalHistoricalCandleDataset,
+) -> str:
+    if isinstance(fixture, ReplayCandleFixture):
+        return fixture.scenario_id
+    return fixture.dataset_id
 
 
 def _event(

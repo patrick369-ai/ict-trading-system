@@ -4,22 +4,36 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ict_trader.data_pipeline import LocalReplayCandleFixtureSource, ReplayCandleFixture
+from ict_trader.data_pipeline import (
+    LocalHistoricalCandleDataset,
+    LocalHistoricalCandleSource,
+    LocalReplayCandleFixtureSource,
+    ReplayCandleFixture,
+)
 from ict_trader.market_structure import EntityRef
 
 M1_REPLAY_CANDLE_FIXTURE_PATH = Path(__file__).parent / "replay_data" / "m1_replay_candles.json"
+M1_LOCAL_HISTORICAL_MANIFEST_PATH = (
+    Path(__file__).parent / "replay_data" / "local_historical_manifest.json"
+)
 
 
 def load_m1_replay_candle_fixture(scenario_id: str) -> ReplayCandleFixture:
     return LocalReplayCandleFixtureSource(M1_REPLAY_CANDLE_FIXTURE_PATH).load_fixture(scenario_id)
 
 
-def candle_series_ref(fixture: ReplayCandleFixture) -> EntityRef:
+def load_m1_local_historical_dataset(dataset_id: str) -> LocalHistoricalCandleDataset:
+    return LocalHistoricalCandleSource(M1_LOCAL_HISTORICAL_MANIFEST_PATH).load_dataset(dataset_id)
+
+
+def candle_series_ref(fixture: ReplayCandleFixture | LocalHistoricalCandleDataset) -> EntityRef:
     return EntityRef(kind="candle_series", id=fixture.series.id, context="market_data")
 
 
 __all__ = [
+    "M1_LOCAL_HISTORICAL_MANIFEST_PATH",
     "M1_REPLAY_CANDLE_FIXTURE_PATH",
     "candle_series_ref",
+    "load_m1_local_historical_dataset",
     "load_m1_replay_candle_fixture",
 ]
