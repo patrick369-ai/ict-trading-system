@@ -164,7 +164,7 @@ Runtime：
 - `INN-30` 已完成 structured profile / narrative -> `TradingPlan` deterministic gate，并通过 M1 focused 回归。
 - `INN-31` 已完成 local historical market data ingestion boundary，并通过 M1 focused 回归。
 - `INN-32` 已接受 `CCR-0003`，裁决 broker adapter -> `ExecutionReport` projection boundary，并通过 M1 focused 回归。
-- `INN-33` 仍为第五批 backlog issue，不能仅因分配给 Agent 就自动启动。
+- `INN-33` 已完成第五批 replay regression matrix / readiness runbook，并通过本地 readiness 回归。
 - `INN-16` 继续作为 Lead 工作台账历史记录；后续以具体 Lead issue 和 session break 同步恢复上下文。
 
 ## 9. 你的职责

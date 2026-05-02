@@ -2,7 +2,7 @@
 
 Date: 2026-05-02
 
-Status: Draft v4 through `INN-32`; broker projection readiness rules added
+Status: Draft v5 through `INN-33`; fifth-batch regression matrix and readiness guards added
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -21,42 +21,81 @@ Status: Draft v4 through `INN-32`; broker projection readiness rules added
 禁止为了让测试通过而改变领域命名、业务语义或跨 context contract。若验收场景需要
 contract 变更，先提交 Contract Change Request。
 
-## 2. Gate 命令
+## 2. Gate 命令与 Regression Matrix
+
+第五批 readiness 的默认本地回归命令：
+
+```bash
+python -m pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance
+```
+
+该命令覆盖 existing M1 acceptance gates、`INN-30` structured narrative / plan gate、
+`INN-31` local historical ingestion gate，以及 paper-sim execution / observability path。
+它不得访问 TradingView、MCP、live feed、broker feed、external LLM、外部数据库、token、
+secret 或真实订单权限。
+
+快速只跑 acceptance gates：
+
+```bash
+python -m pytest tests/acceptance
+```
+
+第五批 focused regression matrix：
+
+| Stage | Primary local command | Coverage | Failure owner / first check |
+| --- | --- | --- | --- |
+| data | `python -m pytest tests/unit/data_pipeline tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py` | deterministic replay fixture、local historical manifest、JSON / CSV hydration、data quality fail-closed | fixture source、manifest metadata、UTC timestamp、OHLC、symbol / timeframe、`CandleSeries` source tags |
+| snapshot | `python -m pytest tests/acceptance/test_m1_unicorn_detector_snapshot_gate.py tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py` | `MarketStructureEvent` projection、`MarketStateSnapshot` refs、recent candles、latest price | snapshot builder、fixture evidence refs、build warnings |
+| plan / narrative | `python -m pytest tests/unit/planning tests/acceptance/test_m1_structured_narrative_plan_gate.py` | deterministic profile input、`MarketNarrative`、`TradingPlanBuildResult` accepted / rejected、DOL ref validation | profile input、builder rejection reasons、snapshot-visible DOL |
+| setup | `python -m pytest tests/unit/trading_flow tests/acceptance/test_m1_unicorn_full_flow_replay_gate.py tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py` | Unicorn / OTE `SetupDecision` and `TradeCandidate` | setup fail-closed conditions、evidence refs、allowed setup |
+| risk | `python -m pytest tests/unit/trading_flow tests/acceptance/test_m1_paper_sim_execution_gate.py` | `RiskDecision.approved` / `rejected` and no-order guard | `RiskBudget`、account equity、open positions、daily loss inputs |
+| order | `python -m pytest tests/unit/trading_flow tests/acceptance/test_m1_unicorn_full_flow_replay_gate.py tests/acceptance/test_m1_paper_sim_execution_gate.py` | `OrderIntent.ready` only after approved risk; rejected risk produces no submitted order | `RiskDecision` traceability、order factory guard |
+| execution | `python -m pytest tests/unit/trade_manager/test_paper_sim_execution.py tests/acceptance/test_m1_paper_sim_execution_gate.py` | deterministic `ExecutionReport(source="paper_sim")` fill / reject and lifecycle bridge | `ExecutionReport` contract、paper-sim executor、filled vs non-fill status |
+| position | `python -m pytest tests/unit/trade_manager tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py tests/acceptance/test_m1_paper_sim_execution_gate.py` | `PositionState` planned / submitted / open / closed / invalidated, execution-driven open guard | lifecycle helper、execution report ref、open guard |
+| review | `python -m pytest tests/unit/trade_manager tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py tests/acceptance/test_m1_paper_sim_execution_gate.py` | `TradeReview` skeleton traceability to plan / setup / candidate / risk / order / execution / position | review builder、position -> order link、missing refs |
+| observability | `python -m pytest tests/acceptance/test_m1_replay_observability_gate.py` | `ReplayAuditSummary` stable stage summaries and trace ids | summary builder、stage status vs subject status |
+
+Broker projection readiness is a contract / ADR review gate under `INN-32` / `CCR-0003`.
+It has no live broker runtime command in M1. Future implementation must first add fake /
+local adapter evidence tests around `ExecutionReport(source="broker")` projection before any
+real paper / live broker work.
+
+### 2.1 Individual Gate Commands
 
 Unicorn detector -> snapshot gate:
 
 ```bash
-pytest tests/acceptance/test_m1_unicorn_detector_snapshot_gate.py
+python -m pytest tests/acceptance/test_m1_unicorn_detector_snapshot_gate.py
 ```
 
 Unicorn setup -> order gate:
 
 ```bash
-pytest tests/acceptance/test_m1_unicorn_full_flow_replay_gate.py
+python -m pytest tests/acceptance/test_m1_unicorn_full_flow_replay_gate.py
 ```
 
 Unicorn lifecycle gate:
 
 ```bash
-pytest tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py
+python -m pytest tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py
 ```
 
 OTE lifecycle gate:
 
 ```bash
-pytest tests/acceptance/test_m1_ote_lifecycle_replay_gate.py
+python -m pytest tests/acceptance/test_m1_ote_lifecycle_replay_gate.py
 ```
 
 Deterministic replay data hydration gate:
 
 ```bash
-pytest tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py
+python -m pytest tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py
 ```
 
 Paper-sim execution gate:
 
 ```bash
-pytest tests/acceptance/test_m1_paper_sim_execution_gate.py
+python -m pytest tests/acceptance/test_m1_paper_sim_execution_gate.py
 ```
 
 Broker projection contract review gate:
@@ -67,35 +106,35 @@ Broker projection contract review gate:
 Replay observability gate:
 
 ```bash
-pytest tests/acceptance/test_m1_replay_observability_gate.py
+python -m pytest tests/acceptance/test_m1_replay_observability_gate.py
 ```
 
 Structured narrative / plan gate:
 
 ```bash
-pytest tests/acceptance/test_m1_structured_narrative_plan_gate.py
+python -m pytest tests/acceptance/test_m1_structured_narrative_plan_gate.py
 ```
 
-Fifth-batch planned local data gate, after the corresponding backlog issue is explicitly activated:
+Local historical data ingestion gate:
 
 ```bash
-pytest tests/acceptance/test_m1_local_historical_data_ingestion_gate.py
+python -m pytest tests/acceptance/test_m1_local_historical_data_ingestion_gate.py
 ```
 
 全部 M1 acceptance gates:
 
 ```bash
-pytest tests/acceptance
+python -m pytest tests/acceptance
 ```
 
 相关 focused 回归:
 
 ```bash
-pytest tests/unit/trading_flow/test_ote_flow.py
-pytest tests/unit/trading_flow/test_unicorn_flow.py
-pytest tests/unit/trade_manager/test_lifecycle.py
-pytest tests/unit/trade_manager/test_paper_sim_execution.py
-pytest tests/unit/planning
+python -m pytest tests/unit/trading_flow/test_ote_flow.py
+python -m pytest tests/unit/trading_flow/test_unicorn_flow.py
+python -m pytest tests/unit/trade_manager/test_lifecycle.py
+python -m pytest tests/unit/trade_manager/test_paper_sim_execution.py
+python -m pytest tests/unit/planning
 ```
 
 ## 3. 失败阶段定位
@@ -218,8 +257,8 @@ LocalHistoricalCandleSource
 运行：
 
 ```bash
-pytest tests/unit/data_pipeline/test_local_historical_source.py
-pytest tests/acceptance/test_m1_local_historical_data_ingestion_gate.py
+python -m pytest tests/unit/data_pipeline/test_local_historical_source.py
+python -m pytest tests/acceptance/test_m1_local_historical_data_ingestion_gate.py
 ```
 
 该 gate 不访问 TradingView、MCP、live feed、broker feed、外部数据库或网络下载。
@@ -245,7 +284,66 @@ Projection failure triage:
 - `[position]` open 出现在非 fill broker report 后，属于 contract violation。
 - 发现需要 `unknown` state、native broker id、multi-fill ledger、replace / OCO / bracket lifecycle 或 account sync 字段时，停止实现并提交新的 CCR。
 
-## 7. Issue 启动与恢复
+## 7. 外部依赖 Readiness Guard
+
+以下 guard 用于判断第五批之后的外部 LLM、外部行情源或 broker adapter issue 是否可以从
+`backlog` 提升到 `todo`。这些 guard 不是实现授权；它们只说明最小前置条件。
+
+### 7.1 External LLM narrative / profile
+
+可以考虑提升到 `todo` 的条件：
+
+- `python -m pytest tests/unit/planning tests/acceptance/test_m1_structured_narrative_plan_gate.py` 本地通过。
+- 新 issue 明确 LLM 只产生 structured narrative / profile candidate，不直接生成 `OrderIntent`。
+- LLM output 必须先落到现有 `ProfileNarrativeInput` / `MarketNarrative` / `TradingPlanBuildResult` validation path。
+- 首个实现必须使用 fake / recorded local LLM response fixture；acceptance gate 不能依赖网络、token 或 provider availability。
+- provider prompt、retry、成本控制、secret 读取和安全过滤写在 adapter / orchestration 边界，不进入 setup / risk / order。
+- 若需要新增 `MarketNarrative`、`TradingPlan` 或 profile fields，先提交 CCR。
+
+保持 `backlog` / blocked 的条件：
+
+- 计划让 LLM 文本绕过 `TradingPlanBuildResult` validation。
+- 需要把 prompt chain、raw model response 或 provider metadata 写进 M1 core contract。
+- 本地 deterministic narrative / plan gate 失败，或 rejected plan 仍能进入 setup / order。
+
+### 7.2 External market data source
+
+可以考虑提升到 `todo` 的条件：
+
+- `python -m pytest tests/unit/data_pipeline tests/acceptance/test_m1_local_historical_data_ingestion_gate.py` 本地通过。
+- 新 issue 明确 adapter 输出必须先标准化为 `CandleSeries`，再进入 detector / snapshot。
+- 首个实现先使用 local recorded payload 或 fake source 测试 parsing、quality errors、timezone / session metadata 和 watermarks。
+- data quality error 必须继续 fail closed 并带 `[data]` 前缀。
+- acceptance gate 不能依赖 live TradingView、MCP realtime、broker feed、外部数据库或网络下载。
+- 若需要扩展 `CandleSeries`、session metadata 或 snapshot candle window contract，先提交 CCR。
+
+保持 `backlog` / blocked 的条件：
+
+- source adapter 输出绕过 `CandleSeries` 或直接喂给 setup / risk / order。
+- invalid / unordered / non-UTC / mismatched data 被静默修正成可交易输入。
+- gate 需要 live feed 或外部服务在线才能通过。
+
+### 7.3 Broker adapter
+
+`CCR-0003` 已 Accepted，所以当前 blocker 不是 `ExecutionReport.source="broker"` 字段不足；
+真正 blocker 是尚未建立 fake / local adapter evidence projection tests，也未创建单独 broker
+implementation issue。
+
+可以考虑提升到 `todo` 的条件：
+
+- `CCR-0003` / ADR-007 已在目标分支可见。
+- `python -m pytest tests/unit/trade_manager/test_paper_sim_execution.py tests/acceptance/test_m1_paper_sim_execution_gate.py` 本地通过。
+- 新 issue 明确 target broker stage、owner、write scope、forbidden scope，并禁止 token、secret、真实账户和真实订单。
+- 首个实现只使用 fake / local adapter evidence，验证 `OrderIntent + RiskDecision -> ExecutionReport(source="broker")` projection。
+- tests 必须覆盖 status mapping、`raw_ref` 必填、raw payload leak guard，以及只有 `filled` / `partially_filled` report 才能打开 / partial `PositionState`。
+
+保持 `backlog` / blocked 的条件：
+
+- implementation 想直接把 `adapters/broker.models.Order`、`OrderResponse`、native broker status 或 raw payload 给 Trading Flow / `PositionState` / `TradeReview` 消费。
+- 需要 `unknown`、native broker id、multi-fill ledger、replace / OCO / bracket lifecycle 或 account sync 字段但尚未提交新的 CCR。
+- acceptance 需要 TV paper broker、Tradovate、live broker、external API、token、secret 或真实订单权限。
+
+## 8. Issue 启动与恢复
 
 第四批 completion record：
 
@@ -254,6 +352,14 @@ Projection failure triage:
 - `INN-27` 已合入 `main@88f309881fa32f375c83c7166b01909c851d4bb1`。
 - `INN-28` 已合入 `main@6c9d8a378d1f93d330704e7fa4c4ea95e8e48578`。
 - 第四批最终 focused 验证：`pytest tests/acceptance` 22 passed；`pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager` 57 passed；`python -m compileall src/ict_trader/replay tests/acceptance/test_m1_replay_observability_gate.py` passed。保留既有 `asyncio_mode` warning，环境缺少 `ruff` / `mypy` / `black`。
+
+第五批 readiness record：
+
+- `INN-30` 已完成 structured profile / narrative -> `TradingPlan` deterministic gate。
+- `INN-31` 已完成 local historical market data ingestion boundary。
+- `INN-32` 已接受 `CCR-0003` broker adapter -> `ExecutionReport` projection boundary，不实现 broker adapter。
+- `INN-33` 已建立第五批 focused regression matrix 与外部依赖 readiness guard。
+- 第五批默认 readiness 验证：`python -m pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance` -> 103 passed。保留既有 `asyncio_mode` warning。
 
 第五批启动 gate：
 
@@ -294,7 +400,7 @@ multica issue status <issue-id> blocked
 若测试失败来自当前改动，保持 `in_progress` 并修复。若失败来自上游 contract 缺口，不能私改
 contract；应提交 CCR 或在 issue 评论中说明 blocker。
 
-## 8. 禁止事项
+## 9. 禁止事项
 
 - 不修改 production flow 语义来迁就 replay 测试。
 - 不读取 `pda_engine`、legacy detector 或 private model 结构作为 M1 主链路输入。

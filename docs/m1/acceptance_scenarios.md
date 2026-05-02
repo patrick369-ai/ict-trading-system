@@ -2,7 +2,7 @@
 
 Date: 2026-05-02
 
-Status: Draft v4 through `INN-32`; broker projection review gate added
+Status: Draft v5 through `INN-33`; fifth-batch regression / readiness matrix added
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -625,12 +625,38 @@ Purpose:
 focused regression commands 和 readiness criteria，用于判断是否可以进入外部 LLM、外部行情源或
 broker adapter 的下一阶段。
 
-Expected coverage:
+Command:
+
+```bash
+python -m pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance
+```
+
+Fast acceptance-only command:
+
+```bash
+python -m pytest tests/acceptance
+```
+
+Required coverage:
 
 - existing M1 acceptance gates: Unicorn、OTE、deterministic data、paper-sim execution、replay observability。
 - fifth-batch narrative / plan gate。
 - fifth-batch local historical data ingestion gate。
 - `INN-32` / `CCR-0003` broker projection CCR 结论、activation gate 和 blocker 状态。
+- stage matrix covering `[data]`、`[snapshot]`、`[plan]`、`[setup]`、`[risk]`、`[order]`、`[execution]`、`[position]`、`[review]` and observability.
+
+Required readiness criteria:
+
+- external LLM issue can only move from `backlog` to `todo` after the deterministic structured narrative / plan gate passes locally, and the new issue keeps LLM output behind structured validation with fake / recorded local responses first.
+- external market data issue can only move from `backlog` to `todo` after local historical ingestion gates pass locally, and the new issue proves adapter output becomes canonical `CandleSeries` with `[data]` fail-closed errors before any live source.
+- broker adapter issue can only move from `backlog` to `todo` after `CCR-0003` / ADR-007 is visible, paper-sim execution gates pass locally, and the new issue starts with fake / local adapter evidence projection tests into `ExecutionReport(source="broker")`.
+
+Acceptance assertions:
+
+- the regression command runs without external LLM, live feed, broker feed, external database, broker account, token, secret or real order access.
+- every readiness blocker maps to a bounded context stage or to a CCR requirement.
+- `CCR-0003` remains Accepted: no broker-specific `ExecutionReport` fields are required for M1, but broker adapter implementation remains blocked until fake / local projection tests and a separate issue exist.
+- rejected / failed readiness must not be worked around by changing production trading semantics.
 
 Forbidden:
 

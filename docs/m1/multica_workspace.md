@@ -110,14 +110,14 @@ Project purpose:
 - `INN-30` structured profile / narrative -> `TradingPlan` deterministic gate 已完成验收。
 - `INN-31` local historical market data ingestion boundary 已完成验收。
 - `INN-32` broker adapter -> `ExecutionReport` projection CCR 已完成验收，`CCR-0003` Accepted。
-- `INN-33` replay regression matrix / readiness runbook 仍为 `backlog`。
+- `INN-33` replay regression matrix / readiness runbook 已完成验收。
 
 Gate 规则：
 
 - 分配给 Agent 但 status 仍为 backlog 的 issue 不作为启动信号。
 - 只有 Patrick / 主架构师确认后，才分配 execution owner 并把对应 issue 切到 todo。
 - 切到 todo 前应再次确认 branch name、write scope、forbidden scope 和是否存在 open CCR。
-- `INN-32` 治理任务已完成 broker projection CCR 裁决；`INN-33` 最后启动，并读取 `INN-30` / `INN-31` 交付物和 `INN-32` / `CCR-0003` 结论。
+- `INN-32` 治理任务已完成 broker projection CCR 裁决；`INN-33` 已读取 `INN-30` / `INN-31` 交付物和 `INN-32` / `CCR-0003` 结论并完成验收。
 - 不通过 issue comment 中的 agent mention 启动第五批，除非 Patrick / 主架构师明确要求。
 
 ## 6.1 Branch Rules
