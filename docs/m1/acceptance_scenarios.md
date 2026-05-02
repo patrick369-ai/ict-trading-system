@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v7 through `INN-38`; sixth-batch planned boundary gates added
+Status: Draft v8 through `INN-38`; `INN-35` fake / recorded LLM boundary gate added
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -671,13 +671,20 @@ Related issues: `INN-35`, `INN-36`, `INN-37`, `INN-38`
 Purpose:
 
 在 fifth-batch readiness guard 之后，验证下一组外部依赖边界只能先通过本地、fake / recorded、
-可复现的 acceptance gates 进入 M1。该 scenario 是第六批规划口径，具体 test command 由
-`INN-35` / `INN-36` / `INN-37` 实现后补齐，`INN-38` 最后统一收口。
+可复现的 acceptance gates 进入 M1。`INN-35` 已补齐 fake / recorded LLM response boundary
+gate；`INN-36` / `INN-37` 的具体 test command 由各自实现 issue 补齐，`INN-38` 最后统一收口。
+
+`INN-35` command:
+
+```bash
+pytest tests/unit/adapters/test_llm_recorded_response.py tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py
+```
 
 Planned gates:
 
 - `INN-35`: fake / recorded external LLM response -> structured validator ->
-  `ProfileNarrativeInput` -> `MarketNarrative` -> `TradingPlanBuildResult`。
+  `ProfileNarrativeInput` -> `MarketNarrative` -> `TradingPlanBuildResult`，then existing
+  Unicorn / OTE setup -> risk -> order -> paper-sim execution gates。
 - `INN-36`: recorded external market data payload -> source-specific parser / normalizer ->
   canonical `CandleSeries` -> `MarketStateSnapshot` / replay gate。
 - `INN-37`: fake adapter-local broker evidence -> `ExecutionReport(source="broker")`
@@ -688,8 +695,9 @@ Planned gates:
 Required readiness criteria:
 
 - `INN-35` must prove LLM output cannot bypass `ProfileNarrativeInput` /
-  `TradingPlanBuildResult` validation. Rejected plan builds must not produce setup / candidate /
-  risk / order objects.
+  `TradingPlanBuildResult` validation. Missing fields, directional conflict, unparseable /
+  unresolved DOL and `unknown` profile values must reject with auditable reasons. Rejected plan
+  builds must not produce setup / candidate / risk / order objects.
 - `INN-36` must prove recorded external data becomes canonical `CandleSeries` and invalid source
   data fails closed with `[data]` attribution before detector / snapshot consumption.
 - `INN-37` must prove broker adapter-local evidence is only visible to M1 core through

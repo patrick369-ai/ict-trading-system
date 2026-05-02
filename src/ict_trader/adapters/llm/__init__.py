@@ -1,9 +1,14 @@
-"""LLM provider adapter — Phase 7 LLM-driven bias / orderflow / review.
+"""LLM provider adapter and local recorded-response boundaries.
 
 Sprint 1.B (Phase 7 Daily Bias v0, 2026-04-29):
     Thin async client that routes to Anthropic primary + backup key, with
     Gemini as last-resort fallback. Bias engines (`bias_engine/`) consume
     this through ``LLMClient.complete(...)``.
+
+M1 recorded response boundary:
+    Fake / recorded local LLM responses must enter planning only through
+    structured validation into ``ProfileNarrativeInput``. The recorded
+    boundary never calls a provider.
 """
 
 from .client import (
@@ -14,6 +19,16 @@ from .client import (
     LLMProviderConfig,
     LLMResponse,
 )
+from .recorded_response import (
+    RECORDED_LLM_NARRATIVE_SCHEMA_VERSION,
+    RecordedLLMNarrativePayload,
+    RecordedLLMNarrativeResponse,
+    RecordedLLMNarrativeResponseLike,
+    RecordedLLMNarrativeValidationResult,
+    RecordedLLMResponseSource,
+    build_trading_plan_from_recorded_llm_response,
+    validate_recorded_llm_narrative_response,
+)
 
 __all__ = [
     "LLMCachingConfig",
@@ -22,4 +37,12 @@ __all__ = [
     "LLMConfig",
     "LLMProviderConfig",
     "LLMResponse",
+    "RECORDED_LLM_NARRATIVE_SCHEMA_VERSION",
+    "RecordedLLMNarrativePayload",
+    "RecordedLLMNarrativeResponse",
+    "RecordedLLMNarrativeResponseLike",
+    "RecordedLLMNarrativeValidationResult",
+    "RecordedLLMResponseSource",
+    "build_trading_plan_from_recorded_llm_response",
+    "validate_recorded_llm_narrative_response",
 ]
