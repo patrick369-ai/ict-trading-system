@@ -2,7 +2,7 @@
 
 Date: 2026-05-02
 
-Status: Draft v3 through `INN-29`
+Status: Draft v4 through `INN-30`
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -12,7 +12,7 @@ Update 2026-05-02:
 - 第二批 work orders `INN-17`、`INN-18`、`INN-19` 已集成到 `main@fef291019dc5f65cf42092b2082b850a1ce2bead` 并在 Multica 标记为 done。
 - 第三批 work orders `INN-21`、`INN-22`、`INN-23` 已集成到 `main@84d0f2b1111cd93e80bb6ab06b7cbe03fc69fce9` 并在 Multica 标记为 done。
 - 第四批 work orders `INN-25`、`INN-26`、`INN-27`、`INN-28` 已完成并集成到 `main@6c9d8a378d1f93d330704e7fa4c4ea95e8e48578`。PR #14 / #15 / #16 / #17 均已 merged；最终第四批 focused 验证为 `pytest tests/acceptance` 22 passed、`pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager` 57 passed、`python -m compileall src/ict_trader/replay tests/acceptance/test_m1_replay_observability_gate.py` passed，保留既有 `asyncio_mode` warning 和本地缺少 `ruff` / `mypy` / `black` 的环境限制。
-- 第五批 work orders 已创建并保持 `backlog`：`INN-30` structured narrative / profile gate、`INN-31` local historical market data ingestion boundary、`INN-32` broker adapter projection CCR、`INN-33` replay regression matrix / readiness runbook。
+- 第五批 `INN-30` structured narrative / profile gate 已完成验收；`INN-31` local historical market data ingestion boundary、`INN-32` broker adapter projection CCR、`INN-33` replay regression matrix / readiness runbook 仍保持 `backlog`，未自动启动。
 - 第五批裁决：先补 deterministic profile / narrative 到 `TradingPlan` 的结构化 gate，再扩展本地 historical market data ingestion；broker 只进入 `ExecutionReport` projection CCR，不实现 adapter；最后由 QA 收口 regression matrix。外部 LLM 调用、外部行情源、TV paper broker、live broker 和真实订单继续后置。
 
 ## 1. Branch Rules
@@ -970,7 +970,7 @@ Owner: `ict-trading-flow`，Architecture Lead review contract boundary
 
 Issue ID: `d540c537-3654-4c49-a039-dcd028d177f9`
 
-Status: backlog
+Status: done
 
 Branch: `m1-inn-30-structured-narrative-profile-gate`
 
@@ -1012,6 +1012,15 @@ Branch: `m1-inn-30-structured-narrative-profile-gate`
 - 新增 focused unit tests 覆盖 accepted / rejected plan build paths。
 - 新增或更新 acceptance gate，能从 Unicorn / OTE replay fixture 跑过 narrative / plan builder 后再进入既有 setup / risk / order / execution path。
 - 既有 `tests/acceptance` 和 focused planning / trading flow tests 继续通过。
+
+### 23.6 Completion
+
+`INN-30` 已由 `ict-trading-flow` 完成并通过主会话验收：
+
+- 新增 deterministic `ProfileNarrativeInput -> MarketNarrative -> TradingPlanBuildResult -> TradingPlan` builder。
+- `TradingPlanBuildResult` 显式表达 `accepted` / `rejected`、`narrative`、`plan` 和 rejection reasons。
+- 新增 `M1-RP-008` structured narrative / plan acceptance gate，覆盖 Unicorn / OTE 进入既有 setup、risk、order、paper-sim execution 链路。
+- 回归验证：`python -m pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance` -> 86 passed；保留既有 `asyncio_mode` warning。
 
 ## 24. Work Order INN-31
 

@@ -84,6 +84,13 @@ class MarketRegime(StrEnum):
     NO_TRADE = "no_trade"
 
 
+class TradingPlanBuildStatus(StrEnum):
+    """Explicit acceptance state for a deterministic plan build."""
+
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+
+
 class RiskBudget(BaseModel):
     """Account-level risk budget carried by a ``TradingPlan``."""
 
@@ -150,6 +157,38 @@ class MarketNarrative(BaseModel):
         return value
 
 
+class ProfileNarrativeInput(BaseModel):
+    """Explicit local inputs for deterministic ``MarketNarrative`` creation."""
+
+    model_config = ConfigDict(frozen=True)
+
+    generated_at: datetime | None = None
+    directional_bias: Direction | None = None
+    draw_on_liquidity: EntityRef | Decimal | None = None
+    confidence: float = 1.0
+    weekly_profile: WeeklyProfile | None = None
+    daily_profile: DailyProfile | None = None
+    session_state: SessionState | None = None
+    market_regime: MarketRegime | None = None
+    reasoning: str = ""
+    invalidation_notes: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+    @field_validator("generated_at")
+    @classmethod
+    def _require_aware_generated_at(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("generated_at must be timezone-aware")
+        return value
+
+    @field_validator("confidence")
+    @classmethod
+    def _validate_confidence(cls, value: float) -> float:
+        if not 0 <= value <= 1:
+            raise ValueError("confidence must be in [0, 1]")
+        return value
+
+
 class TradingPlan(BaseModel):
     """Executable plan contract consumed by setup and entry flow."""
 
@@ -188,27 +227,50 @@ class TradingPlanBuildResult(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
+    status: TradingPlanBuildStatus | None = None
+    narrative: MarketNarrative | None = None
     plan: TradingPlan | None = None
     rejection_reasons: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _validate_result(self) -> TradingPlanBuildResult:
+        expected_status = (
+            TradingPlanBuildStatus.ACCEPTED
+            if self.plan is not None
+            else TradingPlanBuildStatus.REJECTED
+        )
+        if self.status is None:
+            object.__setattr__(self, "status", expected_status)
+        elif self.status != expected_status:
+            raise ValueError(
+                "TradingPlanBuildResult.status must match whether plan is present"
+            )
         if self.plan is None and not self.rejection_reasons:
             raise ValueError("rejected TradingPlanBuildResult requires rejection_reasons")
         if self.plan is not None and self.rejection_reasons:
             raise ValueError("created TradingPlanBuildResult cannot carry rejection_reasons")
         return self
 
+    @property
+    def accepted(self) -> bool:
+        return self.status == TradingPlanBuildStatus.ACCEPTED
+
+    @property
+    def rejected(self) -> bool:
+        return self.status == TradingPlanBuildStatus.REJECTED
+
 
 __all__ = [
     "DailyProfile",
     "MarketNarrative",
     "MarketRegime",
+    "ProfileNarrativeInput",
     "RiskBudget",
     "SessionPermission",
     "SessionState",
     "TradingPlan",
     "TradingPlanBuildResult",
+    "TradingPlanBuildStatus",
     "WeeklyProfile",
 ]

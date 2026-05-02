@@ -19,12 +19,81 @@ from .models import (
     DailyProfile,
     MarketNarrative,
     MarketRegime,
+    ProfileNarrativeInput,
     RiskBudget,
     SessionPermission,
     TradingPlan,
     TradingPlanBuildResult,
     WeeklyProfile,
 )
+
+
+def build_trading_plan_from_profile_inputs(
+    *,
+    snapshot: MarketStateSnapshot,
+    profile_input: ProfileNarrativeInput,
+    risk_budget: RiskBudget,
+    allowed_setups: Iterable[SetupModel],
+    current_session: str,
+    allowed_sessions: Iterable[str],
+    required_setups: Iterable[SetupModel] | None = None,
+    trading_date: date | None = None,
+    invalidation_rules: Iterable[str] | None = None,
+    created_at: datetime | None = None,
+) -> TradingPlanBuildResult:
+    """Build narrative and plan from explicit deterministic profile inputs.
+
+    This is the local M1 gate for replay fixtures and manual structured input.
+    It does not call an LLM and does not infer missing directional conclusions.
+    """
+
+    rejection_reasons: list[str] = []
+    warnings = list(profile_input.warnings)
+
+    _validate_profile_input_boundary(profile_input, rejection_reasons)
+    if rejection_reasons:
+        return TradingPlanBuildResult(
+            rejection_reasons=rejection_reasons,
+            warnings=warnings,
+        )
+
+    directional_bias = profile_input.directional_bias
+    if directional_bias is None:
+        raise AssertionError("missing directional_bias should have been rejected")
+
+    narrative = MarketNarrative(
+        snapshot_id=snapshot.id,
+        generated_at=profile_input.generated_at or snapshot.as_of,
+        directional_bias=directional_bias,
+        draw_on_liquidity=profile_input.draw_on_liquidity,
+        confidence=profile_input.confidence,
+        weekly_profile=profile_input.weekly_profile,
+        daily_profile=profile_input.daily_profile,
+        session_state=profile_input.session_state,
+        market_regime=profile_input.market_regime,
+        reasoning=profile_input.reasoning,
+        invalidation_notes=list(profile_input.invalidation_notes),
+        warnings=warnings,
+    )
+
+    plan_result = build_trading_plan_from_narrative(
+        snapshot=snapshot,
+        narrative=narrative,
+        risk_budget=risk_budget,
+        allowed_setups=allowed_setups,
+        current_session=current_session,
+        allowed_sessions=allowed_sessions,
+        required_setups=required_setups,
+        trading_date=trading_date,
+        invalidation_rules=invalidation_rules,
+        created_at=created_at,
+    )
+    return TradingPlanBuildResult(
+        narrative=narrative,
+        plan=plan_result.plan,
+        rejection_reasons=list(plan_result.rejection_reasons),
+        warnings=list(plan_result.warnings),
+    )
 
 
 def build_trading_plan_from_narrative(
@@ -35,6 +104,7 @@ def build_trading_plan_from_narrative(
     allowed_setups: Iterable[SetupModel],
     current_session: str,
     allowed_sessions: Iterable[str],
+    required_setups: Iterable[SetupModel] | None = None,
     trading_date: date | None = None,
     invalidation_rules: Iterable[str] | None = None,
     created_at: datetime | None = None,
@@ -48,6 +118,7 @@ def build_trading_plan_from_narrative(
 
     setup_list = list(allowed_setups)
     session_list = list(allowed_sessions)
+    required_setup_list = list(required_setups or [])
     rejection_reasons: list[str] = []
     warnings = list(narrative.warnings)
 
@@ -57,6 +128,11 @@ def build_trading_plan_from_narrative(
         rejection_reasons.append("allowed_setups is empty")
     if not session_list:
         rejection_reasons.append("allowed_sessions is empty")
+    _validate_required_setups(
+        allowed_setups=setup_list,
+        required_setups=required_setup_list,
+        rejection_reasons=rejection_reasons,
+    )
 
     _validate_profile_boundary(narrative, rejection_reasons)
     _validate_direction_boundary(narrative, rejection_reasons)
@@ -71,6 +147,7 @@ def build_trading_plan_from_narrative(
     plan_dol = _resolve_draw_on_liquidity(snapshot, narrative, rejection_reasons)
     if rejection_reasons:
         return TradingPlanBuildResult(
+            narrative=narrative,
             rejection_reasons=rejection_reasons,
             warnings=warnings,
         )
@@ -91,7 +168,26 @@ def build_trading_plan_from_narrative(
         invalidation_rules=list(invalidation_rules or narrative.invalidation_notes),
         created_at=created_at or narrative.generated_at,
     )
-    return TradingPlanBuildResult(plan=plan, warnings=warnings)
+    return TradingPlanBuildResult(narrative=narrative, plan=plan, warnings=warnings)
+
+
+def _validate_profile_input_boundary(
+    profile_input: ProfileNarrativeInput,
+    rejection_reasons: list[str],
+) -> None:
+    if profile_input.directional_bias is None:
+        rejection_reasons.append("ProfileNarrativeInput.directional_bias is required")
+
+    directional_bias = profile_input.directional_bias
+    implied_directions = _profile_implied_directions(profile_input)
+    if directional_bias in {Direction.BULLISH, Direction.BEARISH}:
+        for field_name, implied in implied_directions:
+            if implied != directional_bias:
+                rejection_reasons.append(
+                    f"ProfileNarrativeInput.{field_name} conflicts with directional_bias"
+                )
+    elif directional_bias is None and _has_conflicting_implied_directions(implied_directions):
+        rejection_reasons.append("ProfileNarrativeInput profiles imply conflicting directions")
 
 
 def _validate_profile_boundary(
@@ -155,6 +251,20 @@ def _validate_regime_boundary(
         rejection_reasons.append("MarketNarrative.market_regime is no_trade")
 
 
+def _validate_required_setups(
+    *,
+    allowed_setups: list[SetupModel],
+    required_setups: list[SetupModel],
+    rejection_reasons: list[str],
+) -> None:
+    missing = [setup for setup in required_setups if setup not in allowed_setups]
+    if missing:
+        missing_values = ", ".join(setup.value for setup in missing)
+        rejection_reasons.append(
+            f"allowed_setups missing required setup(s): {missing_values}"
+        )
+
+
 def _resolve_draw_on_liquidity(
     snapshot: MarketStateSnapshot,
     narrative: MarketNarrative,
@@ -182,7 +292,8 @@ def _resolve_draw_on_liquidity(
     event = _resolve_decimal_target(snapshot, target)
     if event is None:
         rejection_reasons.append(
-            "MarketNarrative.draw_on_liquidity Decimal cannot be traced to snapshot liquidity/key_level"
+            "MarketNarrative.draw_on_liquidity Decimal cannot be traced "
+            "to snapshot liquidity/key_level"
         )
         return None
     if not _is_executable_dol_event(event, narrative.directional_bias):
@@ -223,4 +334,45 @@ def _is_executable_dol_event(event: MarketStructureEvent, direction: Direction) 
     return event.direction is None or event.direction == direction
 
 
-__all__ = ["build_trading_plan_from_narrative"]
+def _profile_implied_directions(
+    profile_input: ProfileNarrativeInput,
+) -> list[tuple[str, Direction]]:
+    out: list[tuple[str, Direction]] = []
+    for field_name, value in (
+        ("weekly_profile", profile_input.weekly_profile),
+        ("daily_profile", profile_input.daily_profile),
+        ("market_regime", profile_input.market_regime),
+    ):
+        implied = _implied_direction(value)
+        if implied is not None:
+            out.append((field_name, implied))
+    return out
+
+
+def _has_conflicting_implied_directions(
+    implied_directions: list[tuple[str, Direction]],
+) -> bool:
+    directions = {direction for _, direction in implied_directions}
+    return len(directions) > 1
+
+
+def _implied_direction(
+    value: WeeklyProfile | DailyProfile | MarketRegime | None,
+) -> Direction | None:
+    if value is None:
+        return None
+    if value == MarketRegime.DELIVERY_TO_PREMIUM:
+        return Direction.BULLISH
+    if value == MarketRegime.DELIVERY_TO_DISCOUNT:
+        return Direction.BEARISH
+    if "BULLISH" in value.value:
+        return Direction.BULLISH
+    if "BEARISH" in value.value:
+        return Direction.BEARISH
+    return None
+
+
+__all__ = [
+    "build_trading_plan_from_narrative",
+    "build_trading_plan_from_profile_inputs",
+]
