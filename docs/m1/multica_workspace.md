@@ -1,6 +1,6 @@
 # Multica Workspace Registry
 
-Date: 2026-05-02
+Date: 2026-05-03
 
 ## 1. Workspace
 
@@ -75,6 +75,11 @@ Project purpose:
 | `INN-31` | `32a6c417-3e98-4ad3-8a3c-f53b0b8529ac` | `[M1][DATA] 定义本地 historical market data ingestion 边界` | `ict-qa-replay` + `ict-market-structure` review |
 | `INN-32` | `ab1f01f8-9126-45b0-97b6-eb92b9b79e46` | `[M1][CCR] 裁决 broker adapter 到 ExecutionReport projection 边界` | Architecture Lead / `ict-architecture-lead` |
 | `INN-33` | `ec38d98c-a793-4723-b2eb-b59b047a0621` | `[M1][QA] 建立第五批 replay regression matrix 与 readiness runbook` | `ict-qa-replay` |
+| `INN-34` | `6b9e123f-b43b-432e-b0b8-279e0a44813b` | `[M1][LEAD] 收口第五批并规划第六批 work orders` | Architecture Lead / `ict-architecture-lead` |
+| `INN-35` | `4afce361-786a-428d-bd78-38187735f45f` | `[M1][NARRATIVE] 建立 fake/recorded external LLM response boundary gate` | `ict-trading-flow` |
+| `INN-36` | `65bcd5a5-3ef2-4da1-b6dd-638be7a6554a` | `[M1][DATA] 建立 recorded external market data import boundary` | `ict-qa-replay` + `ict-market-structure` review |
+| `INN-37` | `9b912870-81a1-4252-abae-9c9368ed8026` | `[M1][EXECUTION] 建立 fake broker adapter evidence projection gate` | `ict-trading-flow` |
+| `INN-38` | `bf73bb40-c46e-4130-a931-7093f89d7cdc` | `[M1][QA] 建立第六批 focused regression matrix 与 activation runbook` | `ict-qa-replay` |
 
 ## 6. Assignment Gate
 
@@ -111,6 +116,16 @@ Project purpose:
 - `INN-31` local historical market data ingestion boundary 已完成验收。
 - `INN-32` broker adapter -> `ExecutionReport` projection CCR 已完成验收，`CCR-0003` Accepted。
 - `INN-33` replay regression matrix / readiness runbook 已完成验收。
+- PR #19 through #22 均已 merged；PR #23 补 fifth-batch completion handoff；PR #24 补 activity attribution rule。当前 `origin/main` 已核对为 `56b86bef4602ebc4335c9b801f113df148c155c4`。
+
+第六批计划：
+
+- `INN-34` 已由 `ict-architecture-lead` 完成第六批规划并提交 review。
+- `INN-35` fake / recorded external LLM response boundary gate：status `backlog`，assignee `ict-trading-flow`。
+- `INN-36` recorded external market data import boundary：status `backlog`，assignee `ict-qa-replay`。
+- `INN-37` fake broker adapter evidence projection gate：status `backlog`，assignee `ict-trading-flow`。
+- `INN-38` sixth-batch focused regression matrix / activation runbook：status `backlog`，assignee `ict-qa-replay`。
+- 第六批 issues 已归入 M1 project `0c135ed8-8d2c-459e-a572-a1a4d95344f5`，保持 `backlog`，未触发执行 Agent。
 
 Gate 规则：
 
@@ -118,7 +133,8 @@ Gate 规则：
 - 只有用户批准并由 `Main Session Codex` 完成编排确认后，才分配 execution owner 并把对应 issue 切到 todo。
 - 切到 todo 前应再次确认 branch name、write scope、forbidden scope 和是否存在 open CCR。
 - `INN-32` 治理任务已完成 broker projection CCR 裁决；`INN-33` 已读取 `INN-30` / `INN-31` 交付物和 `INN-32` / `CCR-0003` 结论并完成验收。
-- 不通过 issue comment 中的 agent mention 启动第五批，除非用户明确要求并由 `Main Session Codex` 执行。
+- `INN-35` / `INN-36` / `INN-37` / `INN-38` 只有用户批准并由 `Main Session Codex` 完成编排确认后，才允许从 `backlog` 切到 `todo`。
+- 不通过 issue comment 中的 agent mention 启动第六批，除非用户明确要求并由 `Main Session Codex` 执行。
 
 ## 6.1 Activity Attribution
 
@@ -158,6 +174,11 @@ m1-inn-30-structured-narrative-profile-gate
 m1-inn-31-market-data-ingestion-boundary
 m1-inn-32-broker-execution-projection-ccr
 m1-inn-33-fifth-batch-regression-readiness
+m1-inn-34-sixth-batch-planning
+m1-inn-35-fake-llm-narrative-boundary
+m1-inn-36-recorded-market-data-import-boundary
+m1-inn-37-fake-broker-projection-gate
+m1-inn-38-sixth-batch-regression-readiness
 ```
 
 如果 Git ref namespace 明确支持目录型分支，可使用 `m1/inn-15-contracts` 形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。

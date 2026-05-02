@@ -1,6 +1,6 @@
 # Architecture Lead Memory Pack
 
-Date: 2026-05-02
+Date: 2026-05-03
 
 ## 1. 身份
 
@@ -152,6 +152,11 @@ Runtime：
 - `INN-31`: `[M1][DATA] 定义本地 historical market data ingestion 边界`
 - `INN-32`: `[M1][CCR] 裁决 broker adapter 到 ExecutionReport projection 边界`
 - `INN-33`: `[M1][QA] 建立第五批 replay regression matrix 与 readiness runbook`
+- `INN-34`: `[M1][LEAD] 收口第五批并规划第六批 work orders`
+- `INN-35`: `[M1][NARRATIVE] 建立 fake/recorded external LLM response boundary gate`
+- `INN-36`: `[M1][DATA] 建立 recorded external market data import boundary`
+- `INN-37`: `[M1][EXECUTION] 建立 fake broker adapter evidence projection gate`
+- `INN-38`: `[M1][QA] 建立第六批 focused regression matrix 与 activation runbook`
 
 当前状态：
 
@@ -168,6 +173,9 @@ Runtime：
 - `INN-31` 已完成 local historical market data ingestion boundary，并通过 M1 focused 回归。
 - `INN-32` 已接受 `CCR-0003`，裁决 broker adapter -> `ExecutionReport` projection boundary，并通过 M1 focused 回归。
 - `INN-33` 已完成第五批 replay regression matrix / readiness runbook，并通过本地 readiness 回归。
+- 第五批 PR #19 through #22 已 merged；PR #23 session break 和 PR #24 activity attribution rule 已 merged，当前 `origin/main@56b86bef4602ebc4335c9b801f113df148c155c4`。
+- `INN-34` 已完成第五批收口和第六批 backlog 规划，待 `Main Session Codex` review / merge。
+- `INN-35`、`INN-36`、`INN-37`、`INN-38` 已创建为 backlog，并归入 M1 project；不得自动触发实现 Agent。
 - `INN-16` 继续作为 Lead 工作台账历史记录；后续以具体 Lead issue 和 session break 同步恢复上下文。
 
 ## 9. 你的职责
@@ -253,11 +261,28 @@ docs/m1/architecture_lead_memory.md
 - PR #17 merged: `main@6c9d8a378d1f93d330704e7fa4c4ea95e8e48578`。
 - 最终第四批 focused 验证记录：`pytest tests/acceptance` 22 passed；`pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager` 57 passed；`python -m compileall src/ict_trader/replay tests/acceptance/test_m1_replay_observability_gate.py` passed。保留既有 `asyncio_mode` warning；当前环境缺少 `ruff` / `mypy` / `black`。
 
-第五批启动顺序：
+第五批已经完成：
 
 1. `INN-30`：固化 structured profile / narrative 到 `TradingPlan` 的 deterministic builder 和 fail-closed gate。
 2. `INN-31`：在 `INN-30` 后扩展本地 historical market data ingestion 边界，只使用本地版本化数据。
 3. `INN-32`：已接受 broker adapter 到 `ExecutionReport` projection 的 `CCR-0003` / ADR-007；不实现 broker adapter。
 4. `INN-33`：最后收口第五批 replay regression matrix 与 readiness runbook。
 
-外部 LLM 调用、TV paper broker、live broker、外部行情源和真实订单继续后置。后续 broker adapter implementation 需单独 issue 激活，并遵守 `CCR-0003`；若需要改变 broker projection 或 market data contract，必须先走 CCR。
+第五批 merge / verification：
+
+- PR #19 merged: `main@8d870764369d166fa85586ab2a580333bfca2273`。
+- PR #20 merged: `main@390757b9530a8da30e0cfb7c899545ec05c8435f`。
+- PR #21 merged: `main@5e3c7414b999ac12760cc531db857543045159fb`。
+- PR #22 merged: `main@5866809f3df902876e102f5c553a738dcda39bd5`。
+- PR #23 merged: `main@a28664e4f9b4bf200ced70ee9c617a2e8f41bf7c`。
+- PR #24 merged: `main@56b86bef4602ebc4335c9b801f113df148c155c4`。
+- 第五批最终 readiness 验证：`python -m pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance` -> 103 passed，保留既有 `asyncio_mode` warning。
+
+第六批 backlog：
+
+1. `INN-35`：fake / recorded external LLM response boundary gate；必须继续通过 `ProfileNarrativeInput` / `MarketNarrative` / `TradingPlanBuildResult` validation，不调用真实 LLM。
+2. `INN-36`：recorded external market data import boundary；只处理本地版本化 recorded payload，normalize 到 `CandleSeries`，保持 `[data]` fail-closed。
+3. `INN-37`：fake broker adapter evidence projection gate；只验证 `ExecutionReport(source="broker")` projection 和 `raw_ref` traceability，不接真实 broker。
+4. `INN-38`：第六批 focused regression matrix 与 activation runbook；最后启动。
+
+第六批仍禁止真实 external LLM、TV paper broker、Tradovate、live broker、external API、live feed、broker feed、外部数据库、token、secret 和真实订单。后续任何真实外部依赖仍需单独 issue、明确 branch、用户批准、`Main Session Codex` activation，并遵守 `CCR-0003`；若需要改变 broker projection、market data 或 narrative contract，必须先走 CCR。
