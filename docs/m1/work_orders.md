@@ -14,7 +14,7 @@ Update 2026-05-03:
 - 第四批 work orders `INN-25`、`INN-26`、`INN-27`、`INN-28` 已完成并集成到 `main@6c9d8a378d1f93d330704e7fa4c4ea95e8e48578`。PR #14 / #15 / #16 / #17 均已 merged；最终第四批 focused 验证为 `pytest tests/acceptance` 22 passed、`pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager` 57 passed、`python -m compileall src/ict_trader/replay tests/acceptance/test_m1_replay_observability_gate.py` passed，保留既有 `asyncio_mode` warning 和本地缺少 `ruff` / `mypy` / `black` 的环境限制。
 - 第五批 `INN-30` structured narrative / profile gate、`INN-31` local historical market data ingestion boundary、`INN-32` broker adapter projection CCR 与 `INN-33` replay regression matrix / readiness runbook 已完成验收。PR #19 / #20 / #21 / #22 均已 merged。
 - 后续 PR #23 补第五批 completion session break，PR #24 补 Multica activity attribution rule；当前 `origin/main` 已核对为 `56b86bef4602ebc4335c9b801f113df148c155c4`。
-- `INN-34` 负责收口第五批并规划第六批，已创建 `INN-35`、`INN-36`、`INN-37`、`INN-38` 四个第六批 backlog issues；均保持 `backlog`，未触发执行 Agent。
+- `INN-34` 负责收口第五批并规划第六批，已创建 `INN-35`、`INN-36`、`INN-37`、`INN-38` 四个第六批 issues；`INN-36` 已由 `Main Session Codex` 激活，其余 issue 仍等待单独激活。
 - 第六批裁决：只进入 fake / recorded external LLM boundary、recorded external market data import boundary、fake broker adapter evidence projection gate，以及 QA regression / activation runbook 收口。不接真实 external LLM、live feed、MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API、token、secret 或真实订单。
 
 ## 1. Branch Rules
@@ -365,7 +365,7 @@ Branch: `m1-inn-12-ccr`
 4. `INN-37`：由 `ict-trading-flow` 建立 fake broker adapter evidence projection gate；只验证 `ExecutionReport(source="broker")` projection 和 traceability，不接真实 broker。
 5. `INN-38`：由 `ict-qa-replay` 最后收口第六批 focused regression matrix、activation runbook 和后续 go / no-go gate。
 
-`INN-35` 与 `INN-36` 可以在 `Main Session Codex` review 后分别启动；`INN-37` 等待 `ict-trading-flow` 空闲后启动；`INN-38` 必须最后启动。所有第六批 issues 当前保持 `backlog`，只有用户批准并由 `Main Session Codex` 完成编排确认后才能切到 `todo`。
+`INN-36` 已在 `Main Session Codex` review 后启动；`INN-35` / `INN-37` 等待各自激活条件和 owner 空闲后启动；`INN-38` 必须最后启动。未激活的第六批 issues 只有用户批准并由 `Main Session Codex` 完成编排确认后才能切到 `todo`。
 
 ## 10. Work Order INN-17
 
@@ -1316,7 +1316,7 @@ Owner: `ict-trading-flow`，Architecture Lead review contract boundary
 
 Issue ID: `4afce361-786a-428d-bd78-38187735f45f`
 
-Status: backlog
+Status: todo; activated by `Main Session Codex` on 2026-05-03 06:41:57 CST
 
 Branch: `m1-inn-35-fake-llm-narrative-boundary`
 
@@ -1410,6 +1410,12 @@ recorded external source fixture
 - invalid source / malformed bar / timezone mismatch / non-monotonic timestamp / watermark mismatch 均 fail closed，错误前缀包含 `[data]`。
 - focused tests 和 acceptance gate 不需要网络、MCP、live feed、broker feed、外部数据库或 credentials。
 - 若发现 `CandleSeries` / snapshot contract 不足，提交 CCR，不私改 contract。
+
+Current gate command:
+
+```bash
+python -m pytest tests/unit/data_pipeline/test_recorded_external_source.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py
+```
 
 ## 30. Work Order INN-37
 

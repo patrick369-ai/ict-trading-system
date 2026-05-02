@@ -1,0 +1,262 @@
+"""Unit tests for recorded external market data import boundary."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ict_trader.data_pipeline import (
+    OHLCVQuery,
+    RecordedExternalCandleSource,
+    RecordedExternalDataError,
+    Timeframe,
+)
+
+
+def test_recorded_external_json_payload_hydrates_canonical_candle_series(
+    tmp_path: Path,
+) -> None:
+    data_path = tmp_path / "recorded.json"
+    data_path.write_text(
+        json.dumps(
+            {
+                "external_source": "tradingview_recorded_export",
+                "source_schema": "tradingview_ohlcv_v1",
+                "symbol": "MNQ",
+                "interval": "1",
+                "timezone": "UTC",
+                "bars": [_row(30), _row(31, high="102", close="101.25")],
+            }
+        ),
+        encoding="utf-8",
+    )
+    manifest_path = _write_manifest(tmp_path, files=[{"path": data_path.name, "format": "json"}])
+
+    source = RecordedExternalCandleSource(manifest_path)
+    loaded = source.load_dataset()
+    loaded_again = source.load_dataset()
+
+    assert source.source_id == "unit-recorded-external"
+    assert source.dataset_ids == ("unit-valid",)
+    assert loaded.dataset_id == "unit-valid"
+    assert loaded.external_source == "tradingview_recorded_export"
+    assert loaded.source_schema == "tradingview_ohlcv_v1"
+    assert loaded.session_name == "NY"
+    assert loaded.session_timezone == "America/New_York"
+    assert loaded.series.id == loaded_again.series.id
+    assert loaded.series.symbol == "MNQ"
+    assert loaded.series.timeframe == Timeframe.M1
+    assert loaded.series.source_id == "unit-recorded-external:unit-valid"
+    assert loaded.series.candles[-1].close == Decimal("101.25")
+    assert (
+        loaded.series.candles[0].source
+        == "recorded_external:tradingview_recorded_export:unit-recorded-external:unit-valid"
+    )
+    assert loaded.series.candles[0].raw == {
+        "manifest_source_id": "unit-recorded-external",
+        "dataset_id": "unit-valid",
+        "external_source": "tradingview_recorded_export",
+        "source_schema": "tradingview_ohlcv_v1",
+        "file_path": str(data_path),
+        "row_index": 0,
+    }
+
+    candles = asyncio.run(
+        source.get_historical_ohlcv(OHLCVQuery(symbol="MNQ", timeframe=Timeframe.M1, count=1))
+    )
+    assert [candle.close for candle in candles] == [Decimal("101.25")]
+
+
+def test_recorded_external_csv_payload_hydrates_candle_series(tmp_path: Path) -> None:
+    data_path = tmp_path / "recorded.csv"
+    data_path.write_text(
+        "\n".join(
+            [
+                "Ticker,Interval,Time,Open,High,Low,Close,Volume,Closed,Timezone",
+                "MNQ,1,2026-05-01T13:30:00+00:00,100,101,99,100.5,10,true,UTC",
+                "MNQ,1,2026-05-01T13:31:00+00:00,100.5,102,100,101.5,11,true,UTC",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    manifest_path = _write_manifest(tmp_path, files=[{"path": data_path.name, "format": "csv"}])
+
+    loaded = RecordedExternalCandleSource(manifest_path).load_dataset()
+
+    assert len(loaded.series.candles) == 2
+    assert loaded.series.candles[1].volume == Decimal("11")
+
+
+def test_recorded_external_source_fails_closed_on_invalid_external_source(
+    tmp_path: Path,
+) -> None:
+    data_path = tmp_path / "recorded.json"
+    data_path.write_text(json.dumps({"bars": [_row(30)]}), encoding="utf-8")
+    manifest_path = _write_manifest(
+        tmp_path,
+        files=[{"path": data_path.name}],
+        dataset_overrides={"external_source": "live_tradingview_feed"},
+    )
+
+    with pytest.raises(RecordedExternalDataError) as exc:
+        RecordedExternalCandleSource(manifest_path)
+
+    assert str(exc.value).startswith("[data]")
+    assert "external_source" in str(exc.value)
+
+
+def test_recorded_external_source_fails_closed_on_missing_candle_field(
+    tmp_path: Path,
+) -> None:
+    data_path = tmp_path / "recorded.json"
+    row = _row(30)
+    row.pop("Close")
+    data_path.write_text(json.dumps({"bars": [row]}), encoding="utf-8")
+    manifest_path = _write_manifest(tmp_path, files=[{"path": data_path.name}])
+
+    with pytest.raises(RecordedExternalDataError) as exc:
+        RecordedExternalCandleSource(manifest_path).load_dataset()
+
+    assert str(exc.value).startswith("[data]")
+    assert "close" in str(exc.value)
+
+
+def test_recorded_external_source_fails_closed_on_timezone_mismatch(
+    tmp_path: Path,
+) -> None:
+    data_path = tmp_path / "recorded.json"
+    data_path.write_text(
+        json.dumps({"timezone": "America/New_York", "bars": [_row(30)]}),
+        encoding="utf-8",
+    )
+    manifest_path = _write_manifest(tmp_path, files=[{"path": data_path.name}])
+
+    with pytest.raises(RecordedExternalDataError) as exc:
+        RecordedExternalCandleSource(manifest_path).load_dataset()
+
+    assert str(exc.value).startswith("[data]")
+    assert "timezone" in str(exc.value)
+
+
+def test_recorded_external_source_fails_closed_on_non_utc_timestamp(
+    tmp_path: Path,
+) -> None:
+    data_path = tmp_path / "recorded.json"
+    data_path.write_text(
+        json.dumps({"bars": [_row(30, timestamp="2026-05-01T09:30:00-04:00")]}),
+        encoding="utf-8",
+    )
+    manifest_path = _write_manifest(tmp_path, files=[{"path": data_path.name}])
+
+    with pytest.raises(RecordedExternalDataError) as exc:
+        RecordedExternalCandleSource(manifest_path).load_dataset()
+
+    assert str(exc.value).startswith("[data]")
+    assert "timezone-aware UTC" in str(exc.value)
+
+
+def test_recorded_external_source_fails_closed_on_non_monotonic_timestamps(
+    tmp_path: Path,
+) -> None:
+    data_path = tmp_path / "recorded.json"
+    data_path.write_text(json.dumps({"bars": [_row(31), _row(30)]}), encoding="utf-8")
+    manifest_path = _write_manifest(tmp_path, files=[{"path": data_path.name}])
+
+    with pytest.raises(RecordedExternalDataError, match=r"^\[data\].*strictly increasing"):
+        RecordedExternalCandleSource(manifest_path).load_dataset()
+
+
+def test_recorded_external_source_fails_closed_on_open_bar(tmp_path: Path) -> None:
+    data_path = tmp_path / "recorded.json"
+    data_path.write_text(json.dumps({"bars": [_row(30, closed=False)]}), encoding="utf-8")
+    manifest_path = _write_manifest(tmp_path, files=[{"path": data_path.name}])
+
+    with pytest.raises(RecordedExternalDataError) as exc:
+        RecordedExternalCandleSource(manifest_path).load_dataset()
+
+    assert str(exc.value).startswith("[data]")
+    assert "closed" in str(exc.value)
+
+
+def test_recorded_external_source_fails_closed_on_data_watermark_before_latest_candle(
+    tmp_path: Path,
+) -> None:
+    data_path = tmp_path / "recorded.json"
+    data_path.write_text(json.dumps({"bars": [_row(30), _row(31)]}), encoding="utf-8")
+    manifest_path = _write_manifest(
+        tmp_path,
+        files=[{"path": data_path.name}],
+        dataset_overrides={
+            "data_watermark": datetime(2026, 5, 1, 13, 30, tzinfo=UTC).isoformat()
+        },
+    )
+
+    with pytest.raises(RecordedExternalDataError) as exc:
+        RecordedExternalCandleSource(manifest_path).load_dataset()
+
+    assert str(exc.value).startswith("[data]")
+    assert "data_watermark" in str(exc.value)
+
+
+def _row(
+    minute: int,
+    *,
+    symbol: str = "MNQ",
+    interval: str = "1",
+    timestamp: str | None = None,
+    high: str = "101",
+    close: str = "100.5",
+    closed: bool = True,
+) -> dict[str, str | bool]:
+    return {
+        "Ticker": symbol,
+        "Interval": interval,
+        "Time": timestamp or f"2026-05-01T13:{minute:02d}:00+00:00",
+        "Open": "100",
+        "High": high,
+        "Low": "99",
+        "Close": close,
+        "Volume": "10",
+        "Closed": closed,
+        "Timezone": "UTC",
+    }
+
+
+def _write_manifest(
+    tmp_path: Path,
+    *,
+    files: list[dict[str, str]],
+    dataset_overrides: dict[str, Any] | None = None,
+) -> Path:
+    dataset = {
+        "dataset_id": "unit-valid",
+        "external_source": "tradingview_recorded_export",
+        "source_schema": "tradingview_ohlcv_v1",
+        "symbol": "MNQ",
+        "timeframe": "1m",
+        "timestamp_timezone": "UTC",
+        "session": {"name": "NY", "timezone": "America/New_York"},
+        "as_of": datetime(2026, 5, 1, 13, 32, tzinfo=UTC).isoformat(),
+        "data_watermark": datetime(2026, 5, 1, 13, 31, tzinfo=UTC).isoformat(),
+        "files": files,
+    }
+    if dataset_overrides:
+        dataset.update(dataset_overrides)
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "source_id": "unit-recorded-external",
+                "datasets": [dataset],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return manifest_path

@@ -20,6 +20,12 @@ from .source.replay_fixture import (
     ReplayFixtureScenarioNotFoundError,
     ReplayFixtureSourceError,
 )
+from .source.recorded_external import (
+    RecordedExternalCandleDataset,
+    RecordedExternalCandleSource,
+    RecordedExternalDataError,
+    RecordedExternalDatasetNotFoundError,
+)
 from .source.tv_mcp import RealtimePollConfig, TVMCPDataSource
 from .storage.parquet import ParquetStore
 
@@ -39,6 +45,10 @@ __all__ = [
     "OHLCVQuery",
     "ParquetStore",
     "RealtimePollConfig",
+    "RecordedExternalCandleDataset",
+    "RecordedExternalCandleSource",
+    "RecordedExternalDataError",
+    "RecordedExternalDatasetNotFoundError",
     "ReplayCandleFixture",
     "ReplayFixtureScenarioNotFoundError",
     "ReplayFixtureSourceError",

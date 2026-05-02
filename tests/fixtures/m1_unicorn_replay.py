@@ -8,7 +8,11 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
-from ict_trader.data_pipeline import LocalHistoricalCandleDataset, ReplayCandleFixture
+from ict_trader.data_pipeline import (
+    LocalHistoricalCandleDataset,
+    RecordedExternalCandleDataset,
+    ReplayCandleFixture,
+)
 from ict_trader.data_pipeline.models import Candle, CandleSeries, Timeframe
 from ict_trader.entry_engine import SetupModel
 from ict_trader.market_state import MarketStateSnapshot, build_market_state_snapshot
@@ -90,7 +94,9 @@ class M1UnicornReplayFixture:
 
 
 def m1_unicorn_bullish_replay_fixture(
-    candle_fixture: ReplayCandleFixture | LocalHistoricalCandleDataset | None = None,
+    candle_fixture: (
+        ReplayCandleFixture | LocalHistoricalCandleDataset | RecordedExternalCandleDataset | None
+    ) = None,
 ) -> M1UnicornReplayFixture:
     """Return the focused Unicorn M1 replay fixture for PR #2 QA acceptance."""
 
@@ -252,7 +258,7 @@ def m1_unicorn_bullish_replay_fixture(
 
 
 def _fixture_scenario_id(
-    fixture: ReplayCandleFixture | LocalHistoricalCandleDataset,
+    fixture: ReplayCandleFixture | LocalHistoricalCandleDataset | RecordedExternalCandleDataset,
 ) -> str:
     if isinstance(fixture, ReplayCandleFixture):
         return fixture.scenario_id
