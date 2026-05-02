@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v9 through `INN-38`; `INN-35` fake / recorded LLM boundary, `INN-36` recorded external market data import, and `INN-37` fake broker projection gates added
+Status: Draft v10 through `INN-38`; sixth-batch boundary gates and focused regression readiness recorded
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -664,7 +664,7 @@ Forbidden:
 - 不用 live broker / live feed / external LLM 作为通过条件。
 - 不修改 production flow 语义来让 regression matrix 通过。
 
-### M1-RP-012 Sixth-Batch Planned Boundary / Readiness Gates
+### M1-RP-012 Sixth-Batch Boundary / Readiness Gates
 
 Related issues: `INN-35`, `INN-36`, `INN-37`, `INN-38`
 
@@ -672,7 +672,8 @@ Purpose:
 
 在 fifth-batch readiness guard 之后，验证下一组外部依赖边界只能先通过本地、fake / recorded、
 可复现的 acceptance gates 进入 M1。`INN-35` 已补齐 fake / recorded LLM response boundary
-gate；`INN-36` / `INN-37` 的具体 test command 由各自实现 issue 补齐，`INN-38` 最后统一收口。
+gate；`INN-36` 已补齐 recorded external market data import gate；`INN-37` 已补齐 fake broker
+projection gate；`INN-38` 统一收口 focused regression matrix 和下一阶段 activation guard。
 
 `INN-35` command:
 
@@ -680,7 +681,7 @@ gate；`INN-36` / `INN-37` 的具体 test command 由各自实现 issue 补齐�
 pytest tests/unit/adapters/test_llm_recorded_response.py tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py
 ```
 
-Planned gates:
+Implemented gates:
 
 - `INN-35`: fake / recorded external LLM response -> structured validator ->
   `ProfileNarrativeInput` -> `MarketNarrative` -> `TradingPlanBuildResult`，then existing
@@ -693,6 +694,12 @@ Planned gates:
   `pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py`。
 - `INN-38`: focused regression matrix and activation runbook covering the new gates and existing
   M1 lifecycle.
+
+`INN-38` focused readiness command:
+
+```bash
+python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance
+```
 
 Required readiness criteria:
 
@@ -859,3 +866,57 @@ Forbidden:
 - 不新增 broker-specific `ExecutionReport` fields。
 - 不把 broker native status、native order ID、DOM text、adapter raw dict 或 raw payload 写入
   Trading Flow、`PositionState` 或 `TradeReview`。
+
+### M1-RP-015 Sixth-Batch Focused Regression Readiness Gate
+
+Related issue: `INN-38`
+
+Purpose:
+
+在 `INN-35` / `INN-36` / `INN-37` 均完成后，提供一个本地、确定性、无外部依赖的 regression
+matrix，用于判断第六批 boundary gates 是否保留 M1 主链路 coverage，并给出下一阶段
+go / no-go。
+
+Command:
+
+```bash
+python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance
+```
+
+Required coverage:
+
+- `[data]`: deterministic replay data、local historical ingestion、recorded external market data import、
+  manifest / payload quality fail-closed。
+- `[snapshot]`: `CandleSeries` hydrated `recent_candles`、`MarketStructureEvent.raw_ref`、
+  `MarketStateSnapshot` build warnings and visible ref resolution。
+- `[plan]`: deterministic structured profile input、fake / recorded LLM response validation、
+  `TradingPlanBuildResult.accepted` / `rejected` and rejected-plan no-flow guard。
+- `[setup]`: Unicorn / OTE `SetupDecision` and `TradeCandidate` from contract-visible snapshot and plan。
+- `[risk]`: approved / rejected `RiskDecision` and no-order guard。
+- `[order]`: `OrderIntent.ready` only after approved risk; rejected risk does not create submitted order。
+- `[execution]`: paper-sim `ExecutionReport(source="paper_sim")` and fake broker
+  `ExecutionReport(source="broker")` projection, including `raw_ref` and leak guards。
+- `[position]`: planned / submitted / open / partial / closed / invalidated `PositionState`
+  transitions driven only by valid order / execution evidence。
+- `[review]`: `TradeReview` traceability to plan、setup、candidate、risk、order、execution and position。
+- observability: `ReplayAuditSummary` stage summaries and trace ids remain stable.
+
+Acceptance assertions:
+
+- The command must not require external LLM provider availability, live TradingView, MCP realtime,
+  broker feed, external database, broker account, token, secret, captcha, broker permission or real order access.
+- `INN-35` output enters M1 only through `ProfileNarrativeInput` / `MarketNarrative` /
+  `TradingPlanBuildResult`; free-form model text cannot become executable trading input.
+- `INN-36` output enters M1 only as canonical `CandleSeries`; source-specific recorded raw bars cannot
+  bypass `[data]` quality checks or `MarketStateSnapshot`.
+- `INN-37` output enters M1 only as `ExecutionReport(source="broker")`; adapter-local broker models,
+  native status, DOM text, native IDs and raw payload stay behind `raw_ref`.
+- Any contract field gap blocks on CCR; tests must not be made green by changing production trading semantics.
+
+Go / no-go after this gate:
+
+- Go: plan a separate, user-approved issue for the next offline adapter boundary only if this command passes
+  and the issue keeps fake / recorded evidence ahead of any true external dependency.
+- No-go: real external LLM calls, live / network market data, TV paper broker, Tradovate, live broker,
+  external API / feed, token / secret handling, broker account permissions and real orders remain outside
+  the current readiness gate and require separate user approval, issue, branch and guard.
