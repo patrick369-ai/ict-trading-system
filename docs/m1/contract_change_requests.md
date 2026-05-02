@@ -1,8 +1,8 @@
 # M1 Contract Change Requests
 
-Date: 2026-05-01
+Date: 2026-05-02
 
-Status: Draft v1
+Status: Draft v1; no open CCR after `INN-29`
 
 本文集中记录 M1 contract 的变更请求。任何影响 `docs/m1/contracts.md` 的字段、状态、边界、对象关系或跨 context 数据流的修改，都必须先进入本文件。
 
@@ -69,9 +69,9 @@ Accepted / Rejected / Deferred，附理由。
 | --- | --- | --- | --- | --- |
 | `CCR-0000` | Establish M1 contract baseline | Accepted | `INN-15`, `INN-11`, `INN-14`, `INN-13`, `INN-12` | 以 `docs/m1/contracts.md` v0 作为初始 contract。 |
 | `CCR-0001` | Solidify plan input boundary | Accepted | `INN-21`, `INN-22`, `INN-23` | 将 `MarketNarrative.weekly_profile`、`daily_profile`、`session_state`、`market_regime` 收敛为结构化 contract input；新增 `build_trading_plan_from_narrative` fail-closed 边界，并要求 DOL ref 在 snapshot 内可解析。 |
-| `CCR-0002` | Define ExecutionReport and paper-sim fill boundary | Accepted | `INN-26`, `INN-27`, `INN-28` | 主架构师于 2026-05-01 裁决接受最小 `ExecutionReport` contract；`INN-25` 已完成，`INN-27` 仍需等待本分支合入后启动。 |
+| `CCR-0002` | Define ExecutionReport and paper-sim fill boundary | Accepted | `INN-26`, `INN-27`, `INN-28` | 主架构师于 2026-05-01 裁决接受最小 `ExecutionReport` contract；`INN-27` 已按该 contract 完成 paper-sim execution，`INN-28` 已完成 observability gate。 |
 
-当前 open CCR：无。`INN-27` 不得在 `CCR-0002` contract 更新合入前启动。
+当前 open CCR：无。第五批 `INN-32` 如启动，预计起草 `CCR-0003` 裁决 future broker adapter -> `ExecutionReport` projection boundary；在 `CCR-0003` Accepted 前不得实现 broker adapter。
 
 ## 5. CCR-0002: Define ExecutionReport and paper-sim fill boundary
 
@@ -218,7 +218,7 @@ Validation rules:
 - Unicorn / OTE lifecycle replay gate 不需要因本 CCR 立即改写。
 - `INN-27` 的 paper-sim gate 必须使用 accepted `ExecutionReport` contract，不得沿用 legacy helper 直接 open position。
 - 现有 `adapters/broker.models.Order` 可继续作为 adapter-local broker order model；future broker integration 只需新增 projection 到 `ExecutionReport`，不要求改 adapter protocol。
-- `INN-25` 已完成 deterministic replay data source；`INN-27` 仍需等待本分支合入后启动。
+- `INN-25` 已完成 deterministic replay data source；`INN-27` 已按本 contract 完成 internal paper-sim execution。
 
 ### Test Plan
 
@@ -258,6 +258,6 @@ Accepted by 主架构师 on 2026-05-01.
 - legacy `entry_engine.Setup` 是继续保留兼容名，还是迁移为 `TradeCandidate`。
 - `OrderIntent` 是否需要在 M1 明确 bracket order / OCO 结构。
 - `PositionState.lifecycle_events` 是否需要固定 event kind / status 词表。
-- `ExecutionReport` target package 等待 `INN-27` 实现时按 accepted contract 落地。
+- future broker adapter -> `ExecutionReport` projection 是否需要新增最小字段或只需使用 `raw_ref` 指向 adapter-local evidence，等待 `INN-32` / `CCR-0003` 裁决。
 - `TradeReview.plan_adherence` 是否需要从自由文本收敛为 enum。
 - `INN-22` 如发现 OTE 需要 `TradingPlan` 或 `MarketStateSnapshot` 新字段，必须先提出 CCR，不得在 OTE flow 中私加 contract。

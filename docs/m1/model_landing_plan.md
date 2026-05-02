@@ -1,8 +1,8 @@
 # M1 Code Model Landing Plan
 
-Date: 2026-05-01
+Date: 2026-05-02
 
-Status: Draft v2 for `INN-24`
+Status: Draft v3 through `INN-29`
 
 本文把 `docs/m1/contracts.md` 转成代码落地顺序。它不是 implementation spec 的替代品，而是给 `INN-11`、`INN-14`、`INN-13` 避免写偏的工程边界。
 
@@ -364,7 +364,7 @@ Deliverables:
 Acceptance:
 
 - implementation Agents do not invent execution fields locally
-- `INN-25` is complete; `INN-27` remains blocked until the accepted contract update is merged
+- `INN-25` is complete; `CCR-0002` is accepted; `INN-27` has landed the paper-sim execution path on the accepted contract
 - replay fill and future broker fill compatibility is explicit
 
 ### Phase 11: Internal Paper-Sim Execution
@@ -400,6 +400,73 @@ Acceptance:
 - failure prefixes cover `[data]` and `[execution]` without breaking existing prefixes
 - no external logging platform, metrics backend, broker telemetry, or notification system is introduced
 
+### Phase 13: Structured Narrative / Plan Gate
+
+Branch: `m1-inn-30-structured-narrative-profile-gate`
+
+Deliverables:
+
+- deterministic profile / narrative builder or validator inside the `planning` boundary
+- explicit `TradingPlanBuildResult` accepted / rejected output with reasons
+- validation that `draw_on_liquidity` resolves to snapshot-visible liquidity evidence
+- narrative / plan acceptance gate for Unicorn and OTE replay fixtures
+
+Acceptance:
+
+- no external LLM, prompt orchestration, MCP, or knowledge-base dependency
+- invalid direction, unresolved DOL, unsupported setup, or conflicting profile inputs fail closed
+- existing setup, risk, order, execution, position, and review semantics are unchanged
+
+### Phase 14: Local Historical Market Data Ingestion
+
+Branch: `m1-inn-31-market-data-ingestion-boundary`
+
+Deliverables:
+
+- local historical candle source / manifest / validation boundary
+- deterministic conversion from versioned local JSON / CSV or equivalent fixture source to `CandleSeries`
+- data quality validation for symbol, timeframe, timestamps, OHLC, timezone / session metadata, and data quality errors
+- acceptance docs for local ingestion `[data]` failures
+
+Acceptance:
+
+- no live TradingView, MCP, broker feed, external database, or network download dependency
+- invalid source data fails closed and does not become executable replay input
+- Unicorn / OTE replay gates continue to consume contract-visible candle / snapshot APIs
+
+### Phase 15: Broker Projection CCR
+
+Branch: `m1-inn-32-broker-execution-projection-ccr`
+
+Deliverables:
+
+- `CCR-0003` for future broker adapter -> `ExecutionReport` projection boundary
+- decision on whether current `ExecutionReport.source="broker"` is sufficient
+- raw payload reference rules and adapter-local model isolation
+- activation gate for any future broker adapter implementation issue
+
+Acceptance:
+
+- no TV paper broker, Tradovate, live broker, external API, token, secret, or real order handling
+- future broker adapter can only project into `ExecutionReport`, not leak raw broker state into `OrderIntent` / `PositionState`
+- if the CCR is Deferred / Rejected, implementation remains blocked
+
+### Phase 16: Fifth-Batch Regression / Readiness
+
+Branch: `m1-inn-33-fifth-batch-regression-readiness`
+
+Deliverables:
+
+- focused regression matrix for data, snapshot, plan / narrative, setup, risk, order, execution, position, review, and observability
+- readiness criteria for external LLM, external market data, and broker adapter work
+- runbook updates that record accepted warnings and known local environment limits
+
+Acceptance:
+
+- matrix runs locally without external services
+- fifth-batch gates and existing M1 gates remain traceable by failure stage
+- no production flow semantics are changed to make the matrix pass
+
 ## 5. Test Strategy
 
 Initial tests should be small and contract-focused:
@@ -425,9 +492,10 @@ Before starting `INN-11`, verify:
 - Legacy `pda_engine` remains import-compatible.
 - Any field missing from contracts has a CCR instead of an ad hoc implementation.
 
-Before starting fourth-batch implementation:
+Before starting fifth-batch implementation:
 
-- `INN-25` and `INN-26` may start independently after Patrick / 主架构师 confirms activation.
-- `INN-27` must not start until deterministic replay data exists and the accepted `CCR-0002` contract update is merged.
-- `INN-28` must not start until paper-sim execution has a stable acceptance surface.
-- External LLM narrative pipeline, TV paper broker, live broker, and external market-data ingestion remain out of scope.
+- `INN-30` starts first and must remain deterministic / local; no external LLM.
+- `INN-31` starts after `INN-30`; no live feed, MCP, broker feed, external database, or network dependency.
+- `INN-32` is governance-only; it may produce `CCR-0003` but must not implement a broker adapter.
+- `INN-33` starts last and should read the outcomes of `INN-30`, `INN-31`, and `INN-32`.
+- External LLM calls, TV paper broker, live broker, and external market-data ingestion remain out of scope.

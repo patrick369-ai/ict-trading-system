@@ -1,8 +1,8 @@
 # M1 Acceptance Scenarios
 
-Date: 2026-05-01
+Date: 2026-05-02
 
-Status: Draft v2 through `INN-28`
+Status: Draft v3 through `INN-29`; fifth-batch planned gates added
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -268,9 +268,9 @@ session 和 `draw_on_liquidity` 解析问题。后续阶段沿用 Unicorn lifecy
 
 ## Fourth-Batch Gates
 
-第四批 gates 只有在对应 backlog issue 被 Patrick / 主架构师确认并切到 todo 后才实现。
-`M1-RP-005` 已由 `INN-25` 实现；后续 paper-sim / observability gate 仍按各自 issue 和
-CCR 状态推进。
+第四批 gates 已由 `INN-25`、`INN-27`、`INN-28` 实现；`INN-26` 的
+`CCR-0002` 已 accepted 并写入 `ExecutionReport` contract。第四批最终
+`pytest tests/acceptance` 为 22 passed。
 
 ### M1-RP-005 Deterministic Replay Data Hydration Gate
 
@@ -455,3 +455,99 @@ Forbidden:
 - 不接外部日志平台、metrics backend、broker telemetry 或通知系统。
 - 不调用 LLM 生成复盘解释。
 - 不把 observability summary 写成 LLM 解释、broker telemetry 或 live monitoring。
+
+## Fifth-Batch Planned Gates
+
+第五批只规划可离线复现的 gate。对应 backlog issue 未经 Patrick / 主架构师确认并切到
+`todo` 前，不启动实现 Agent。
+
+第五批不引入外部 LLM 调用、外部行情源、TV paper broker、live broker、外部 broker API
+或真实订单。若实现发现 `contracts.md` 字段不足，必须先提交 CCR。
+
+### M1-RP-008 Structured Narrative / Plan Gate
+
+Related issue: `INN-30`
+
+Purpose:
+
+验证 deterministic profile / narrative builder 可以从 `MarketStateSnapshot` 和 explicit profile
+inputs 生成 valid `MarketNarrative` / `TradingPlan`，并在不可交易输入下 fail closed。
+
+Target flow:
+
+```text
+MarketStateSnapshot + explicit profile inputs
+  -> WeeklyProfile / DailyProfile / SessionState / MarketRegime
+  -> MarketNarrative
+  -> TradingPlanBuildResult
+  -> TradingPlan
+  -> existing Unicorn / OTE setup, risk, order, execution gates
+```
+
+Expected command after implementation:
+
+```bash
+pytest tests/acceptance/test_m1_structured_narrative_plan_gate.py
+```
+
+Required scenarios:
+
+- valid profile / narrative input produces a `TradingPlan` usable by Unicorn and OTE replay fixtures.
+- missing direction, unresolved `draw_on_liquidity`, unsupported setup, or conflicting profile input rejects with reasons.
+- rejected plan build must not produce setup, candidate, risk, order, execution, position, or review artifacts.
+
+Forbidden:
+
+- 不调用外部 LLM、MCP、知识库或 prompt orchestration。
+- 不让 LLM 文本绕过 structured validation。
+- 不改变 setup / risk / order / execution 语义来适配 narrative builder。
+
+### M1-RP-009 Local Historical Market Data Ingestion Gate
+
+Related issue: `INN-31`
+
+Purpose:
+
+验证本地 historical market data source / manifest 可以确定性生成 canonical `CandleSeries`，并把
+data quality errors 明确归因到 `[data]`。
+
+Expected command after implementation:
+
+```bash
+pytest tests/acceptance/test_m1_local_historical_data_ingestion_gate.py
+```
+
+Required scenarios:
+
+- local JSON / CSV / manifest source hydrates `CandleSeries` and drives Unicorn / OTE replay gates.
+- invalid OHLC, missing fields, unordered timestamps, symbol / timeframe mismatch, or timezone metadata errors fail closed.
+- data source path remains versioned and local; no network access is required.
+
+Forbidden:
+
+- 不接 live TradingView、MCP 实时源、broker feed、外部数据库或网络下载。
+- 不绕过 `MarketStateSnapshot` 读取 detector 私有状态。
+- 不引入 full backtest engine。
+
+### M1-RP-010 Fifth-Batch Regression / Readiness Matrix
+
+Related issue: `INN-33`
+
+Purpose:
+
+在 fifth-batch narrative / data ingestion / broker projection CCR 完成后，提供一组本地可运行的
+focused regression commands 和 readiness criteria，用于判断是否可以进入外部 LLM、外部行情源或
+broker adapter 的下一阶段。
+
+Expected coverage:
+
+- existing M1 acceptance gates: Unicorn、OTE、deterministic data、paper-sim execution、replay observability。
+- fifth-batch narrative / plan gate。
+- fifth-batch local historical data ingestion gate。
+- `INN-32` broker projection CCR 结论和 blocker 状态。
+
+Forbidden:
+
+- 不把 readiness gate 绑定到外部服务。
+- 不用 live broker / live feed / external LLM 作为通过条件。
+- 不修改 production flow 语义来让 regression matrix 通过。

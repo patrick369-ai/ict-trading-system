@@ -1,8 +1,8 @@
 # M1 Replay Runbook
 
-Date: 2026-05-01
+Date: 2026-05-02
 
-Status: Draft v2 through `INN-28`
+Status: Draft v3 through `INN-29`; fifth-batch readiness rules added
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -59,12 +59,17 @@ Paper-sim execution gate:
 pytest tests/acceptance/test_m1_paper_sim_execution_gate.py
 ```
 
-Fourth-batch planned gates:
-
 Replay observability gate:
 
 ```bash
 pytest tests/acceptance/test_m1_replay_observability_gate.py
+```
+
+Fifth-batch planned gates, after corresponding backlog issues are explicitly activated:
+
+```bash
+pytest tests/acceptance/test_m1_structured_narrative_plan_gate.py
+pytest tests/acceptance/test_m1_local_historical_data_ingestion_gate.py
 ```
 
 全部 M1 acceptance gates:
@@ -159,12 +164,21 @@ Unicorn / OTE fixture builder 只能把它 hydrate 成 `CandleSeries` 和 snapsh
 
 ## 5. Issue 启动与恢复
 
-第四批启动 gate：
+第四批 completion record：
 
-- `INN-25` deterministic replay data source 必须已合入并可运行。
-- `CCR-0002` 必须 accepted。
-- `INN-27` paper-sim execution gate 必须已有稳定 acceptance surface。
-- 启动 `INN-28` 时只允许补 observability / runbook / acceptance 辅助断言，不触发外部 LLM、真实 broker、TV paper broker 或 metrics backend 工作。
+- `INN-25` 已合入 `main@4623b5105cc6285bd1e8b000208b2aa8743c085b`。
+- `INN-26` / `CCR-0002` 已 accepted 并合入 `main@dba6e46fcd3e859ba500d7d8b53b8982c2bac931`。
+- `INN-27` 已合入 `main@88f309881fa32f375c83c7166b01909c851d4bb1`。
+- `INN-28` 已合入 `main@6c9d8a378d1f93d330704e7fa4c4ea95e8e48578`。
+- 第四批最终 focused 验证：`pytest tests/acceptance` 22 passed；`pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager` 57 passed；`python -m compileall src/ict_trader/replay tests/acceptance/test_m1_replay_observability_gate.py` passed。保留既有 `asyncio_mode` warning，环境缺少 `ruff` / `mypy` / `black`。
+
+第五批启动 gate：
+
+- `INN-30` 是第五批第一个实现 issue；启动前确认 branch `m1-inn-30-structured-narrative-profile-gate`、write scope 和 no external LLM 约束。
+- `INN-31` 依赖 `INN-30` 稳定；只处理本地版本化 historical data ingestion，不接 live feed / MCP / broker feed / 外部数据库。
+- `INN-32` 是治理 issue，可在 `INN-30` 后启动，但只允许裁决 broker adapter -> `ExecutionReport` projection CCR / ADR，不实现 broker adapter。
+- `INN-33` 最后启动，依赖 `INN-30` / `INN-31` 并读取 `INN-32` CCR 结论。
+- 任何第五批 backlog issue 只有 Patrick / 主架构师确认后才能切到 `todo`；不要用 agent mention 启动。
 
 启动 issue:
 
@@ -204,6 +218,8 @@ contract；应提交 CCR 或在 issue 评论中说明 blocker。
 - 不让 detector、setup 或 legacy `Setup` 直接生成可提交订单。
 - 不绕过 `RiskDecision` 创建 `ready` / `submitted` `OrderIntent`。
 - 不接真实 broker、paper broker、外部行情源或新增 data ingestion pipeline。
-- `INN-25` 已完成 deterministic replay data source；`INN-27` 不得在 `CCR-0002` contract 更新合入前启动。
-- 外部 LLM narrative pipeline、TV paper broker、live broker 和 external market-data ingestion 继续后置到第四批之后。
+- `INN-30` 不得调用外部 LLM；只能做 deterministic structured profile / narrative builder 和 validation gate。
+- `INN-31` 不得接外部行情源；只能做本地 historical data ingestion boundary。
+- `INN-32` 不得实现 broker adapter；只能裁决 broker projection CCR / ADR。
+- 外部 LLM 调用、TV paper broker、live broker、external market-data ingestion 和真实订单继续后置到第五批之后。
 - 不在 wrap-up、感谢或普通回复中使用 agent mention，避免触发无意义循环。

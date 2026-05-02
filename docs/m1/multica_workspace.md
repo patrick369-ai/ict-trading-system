@@ -1,6 +1,6 @@
 # Multica Workspace Registry
 
-Date: 2026-05-01
+Date: 2026-05-02
 
 ## 1. Workspace
 
@@ -70,6 +70,11 @@ Project purpose:
 | `INN-26` | `c11836ae-209d-4b30-bd06-037d83c299b0` | `[M1][CCR] 裁决 ExecutionReport / paper-sim fill contract` | Architecture Lead / `ict-architecture-lead` |
 | `INN-27` | `d4e35cb4-e4b9-45e1-87ab-ce049b7d3e53` | `[M1][EXECUTION] 打通 OrderIntent 到 paper-sim ExecutionReport/PositionState` | `ict-trading-flow` |
 | `INN-28` | `b8156c84-8c5b-4d25-b371-5c35288b26f6` | `[M1][OBS] 增加 replay observability 与第四批 runbook gate` | `ict-qa-replay` |
+| `INN-29` | `5fdd3fdf-8b38-4136-8940-c96dc508348e` | `[M1][LEAD] 收口第四批并规划第五批 work orders` | Architecture Lead / `ict-architecture-lead` |
+| `INN-30` | `d540c537-3654-4c49-a039-dcd028d177f9` | `[M1][NARRATIVE] 固化结构化 profile/narrative 到 TradingPlan 生成 gate` | `ict-trading-flow` |
+| `INN-31` | `32a6c417-3e98-4ad3-8a3c-f53b0b8529ac` | `[M1][DATA] 定义本地 historical market data ingestion 边界` | `ict-qa-replay` + `ict-market-structure` review |
+| `INN-32` | `ab1f01f8-9126-45b0-97b6-eb92b9b79e46` | `[M1][CCR] 裁决 broker adapter 到 ExecutionReport projection 边界` | Architecture Lead / `ict-architecture-lead` |
+| `INN-33` | `ec38d98c-a793-4723-b2eb-b59b047a0621` | `[M1][QA] 建立第五批 replay regression matrix 与 readiness runbook` | `ict-qa-replay` |
 
 ## 6. Assignment Gate
 
@@ -93,20 +98,27 @@ Project purpose:
 - `INN-22` OTE minimal flow。
 - `INN-23` OTE replay gate + runbook。
 
-第四批 issue 当前状态：
+第四批 issue 已完成并集成到 `main@6c9d8a378d1f93d330704e7fa4c4ea95e8e48578`：
 
 - `INN-25` deterministic replay data source 已完成并集成到 `main@4623b5105cc6285bd1e8b000208b2aa8743c085b`。
-- `INN-26` ExecutionReport / paper-sim fill contract CCR，`CCR-0002` / ADR-006 已 accepted，等待 review / merge。
-- `INN-27` internal deterministic paper-sim execution。
-- `INN-28` replay observability + fourth-batch runbook gate。
+- `INN-26` ExecutionReport / paper-sim fill contract CCR，`CCR-0002` / ADR-006 已 accepted，并集成到 `main@dba6e46fcd3e859ba500d7d8b53b8982c2bac931`。
+- `INN-27` internal deterministic paper-sim execution 已完成并集成到 `main@88f309881fa32f375c83c7166b01909c851d4bb1`。
+- `INN-28` replay observability + fourth-batch runbook gate 已完成并集成到 `main@6c9d8a378d1f93d330704e7fa4c4ea95e8e48578`。
+
+第五批 issue 已创建并保持 `backlog`：
+
+- `INN-30` structured profile / narrative -> `TradingPlan` deterministic gate。
+- `INN-31` local historical market data ingestion boundary。
+- `INN-32` broker adapter -> `ExecutionReport` projection CCR。
+- `INN-33` replay regression matrix / readiness runbook。
 
 Gate 规则：
 
 - 分配给 Agent 但 status 仍为 backlog 的 issue 不作为启动信号。
 - 只有 Patrick / 主架构师确认后，才分配 execution owner 并把对应 issue 切到 todo。
 - 切到 todo 前应再次确认 branch name、write scope、forbidden scope 和是否存在 open CCR。
-- `INN-27` 不得在 `CCR-0002` contract 更新合入前启动；合入后仍需 owner 确认再切到 todo。
-- 不通过 issue comment 中的 agent mention 启动第四批，除非 Patrick / 主架构师明确要求。
+- 第五批启动顺序为 `INN-30` -> `INN-31` -> `INN-33`，其中 `INN-32` 可在 `INN-30` 后作为治理任务启动，但不得实现 broker adapter。
+- 不通过 issue comment 中的 agent mention 启动第五批，除非 Patrick / 主架构师明确要求。
 
 ## 6.1 Branch Rules
 
@@ -130,6 +142,11 @@ m1-inn-25-deterministic-replay-data
 m1-inn-26-execution-report-ccr
 m1-inn-27-paper-sim-execution
 m1-inn-28-replay-observability-runbook
+m1-inn-29-fifth-batch-planning
+m1-inn-30-structured-narrative-profile-gate
+m1-inn-31-market-data-ingestion-boundary
+m1-inn-32-broker-execution-projection-ccr
+m1-inn-33-fifth-batch-regression-readiness
 ```
 
 如果 Git ref namespace 明确支持目录型分支，可使用 `m1/inn-15-contracts` 形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。

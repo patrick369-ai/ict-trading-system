@@ -1,18 +1,19 @@
 # M1 Work Orders
 
-Date: 2026-05-01
+Date: 2026-05-02
 
-Status: Draft v2 for `INN-24`
+Status: Draft v3 through `INN-29`
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
-Update 2026-05-01:
+Update 2026-05-02:
 
 - 第一批主链路 work orders `INN-15`、`INN-11`、`INN-13`、`INN-14`、`INN-12` 已集成到 `main@80450b16256f03724377b7d3c67fdd7c5709a6ef` 并在 Multica 标记为 done。
 - 第二批 work orders `INN-17`、`INN-18`、`INN-19` 已集成到 `main@fef291019dc5f65cf42092b2082b850a1ce2bead` 并在 Multica 标记为 done。
 - 第三批 work orders `INN-21`、`INN-22`、`INN-23` 已集成到 `main@84d0f2b1111cd93e80bb6ab06b7cbe03fc69fce9` 并在 Multica 标记为 done。
-- 第四批 work orders 已创建：`INN-25` deterministic replay data source、`INN-26` ExecutionReport / fill CCR、`INN-27` paper-sim execution、`INN-28` replay observability + runbook。`INN-26` 的 `CCR-0002` 已 accepted；其余实现任务保持不可自动启动。
-- 第四批裁决：先做可复现本地 replay data source 和 execution contract 治理，再进入 internal deterministic paper-sim execution，最后补 observability gate。外部 LLM narrative pipeline、TV paper broker、live broker 和外部行情源继续后置。
+- 第四批 work orders `INN-25`、`INN-26`、`INN-27`、`INN-28` 已完成并集成到 `main@6c9d8a378d1f93d330704e7fa4c4ea95e8e48578`。PR #14 / #15 / #16 / #17 均已 merged；最终第四批 focused 验证为 `pytest tests/acceptance` 22 passed、`pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager` 57 passed、`python -m compileall src/ict_trader/replay tests/acceptance/test_m1_replay_observability_gate.py` passed，保留既有 `asyncio_mode` warning 和本地缺少 `ruff` / `mypy` / `black` 的环境限制。
+- 第五批 work orders 已创建并保持 `backlog`：`INN-30` structured narrative / profile gate、`INN-31` local historical market data ingestion boundary、`INN-32` broker adapter projection CCR、`INN-33` replay regression matrix / readiness runbook。
+- 第五批裁决：先补 deterministic profile / narrative 到 `TradingPlan` 的结构化 gate，再扩展本地 historical market data ingestion；broker 只进入 `ExecutionReport` projection CCR，不实现 adapter；最后由 QA 收口 regression matrix。外部 LLM 调用、外部行情源、TV paper broker、live broker 和真实订单继续后置。
 
 ## 1. Branch Rules
 
@@ -38,6 +39,11 @@ m1-inn-25-deterministic-replay-data
 m1-inn-26-execution-report-ccr
 m1-inn-27-paper-sim-execution
 m1-inn-28-replay-observability-runbook
+m1-inn-29-fifth-batch-planning
+m1-inn-30-structured-narrative-profile-gate
+m1-inn-31-market-data-ingestion-boundary
+m1-inn-32-broker-execution-projection-ccr
+m1-inn-33-fifth-batch-regression-readiness
 ```
 
 如果远端和本地 Git ref namespace 明确支持目录型分支，也可以使用 `m1/inn-15-contracts` 这种形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。
@@ -309,13 +315,21 @@ Branch: `m1-inn-12-ccr`
 2. `INN-22` 在 `INN-21` 后接入 OTE 第二候选 setup 最小链路。
 3. `INN-23` 在 `INN-22` 后补 OTE replay gate 与 M1 runbook。
 
-第四批启动顺序：
+第四批已完成：
 
-1. `INN-25` 与 `INN-26` 可并行启动：一个稳定 deterministic replay data source，一个裁决 `ExecutionReport` / fill contract。
-2. `INN-27` 在 `INN-25` 与 `INN-26` 完成后启动，只做 internal deterministic paper-sim execution。
-3. `INN-28` 在 paper-sim gate 可运行后启动，补 replay observability 和第四批 runbook gate。
+1. `INN-25` 建立 deterministic replay data source 与 fixture hydration，PR #14 merged，`main@4623b5105cc6285bd1e8b000208b2aa8743c085b`。
+2. `INN-26` 裁决 `ExecutionReport` / paper-sim fill contract，`CCR-0002` accepted，PR #15 merged，`main@dba6e46fcd3e859ba500d7d8b53b8982c2bac931`。
+3. `INN-27` 实现 internal deterministic paper-sim execution boundary，PR #16 merged，`main@88f309881fa32f375c83c7166b01909c851d4bb1`。
+4. `INN-28` 补 replay observability 与第四批 runbook gate，PR #17 merged，`main@6c9d8a378d1f93d330704e7fa4c4ea95e8e48578`。
 
-本批暂不启动外部 LLM narrative pipeline、TV paper broker、live broker 或外部行情源。原因是当前 M1 已有结构化 `MarketNarrative -> TradingPlan` 输入边界，但还缺可复现数据来源和 execution report contract；在这两个边界稳定前接外部依赖会扩大不可复现故障面。
+第五批启动顺序：
+
+1. `INN-30` 先固化 structured profile / narrative 到 `TradingPlan` 的 deterministic builder 和 fail-closed gate，不调用外部 LLM。
+2. `INN-31` 在 `INN-30` 后扩展本地 historical market data ingestion 边界，只接版本化本地 JSON / CSV / manifest，不接外部源。
+3. `INN-32` 可在 `INN-30` 后启动治理工作，裁决 future broker adapter 到 `ExecutionReport` 的 projection boundary；不实现 TV paper broker、Tradovate、live broker 或任何外部 API。
+4. `INN-33` 最后启动，依赖 `INN-30` / `INN-31` 并读取 `INN-32` CCR 结论，收口第五批 regression matrix 和 readiness runbook。
+
+本批暂不启动外部 LLM narrative pipeline、TV paper broker、live broker、外部行情源或真实订单。原因是 M1 已有 deterministic data、paper-sim execution 和 observability gate，下一步风险不在于继续接外部依赖，而在于先让 profile / narrative / data ingestion / broker projection 的边界可测试、可审查、可回滚。
 
 ## 10. Work Order INN-17
 
@@ -648,7 +662,7 @@ Owner: Architecture Lead / `ict-architecture-lead`
 
 Issue ID: `f97d3b39-8bb8-4a62-b2a3-9725d134e5c2`
 
-Status: in_review
+Status: done
 
 Branch: `m1-inn-24-fourth-batch-work-orders`
 
@@ -688,7 +702,7 @@ Owner: `ict-qa-replay`，必要时由 `ict-market-structure` 审查 snapshot / d
 
 Issue ID: `1c6e9845-1ac3-4563-9356-981dd5004e9e`
 
-Status: backlog
+Status: done
 
 Branch: `m1-inn-25-deterministic-replay-data`
 
@@ -728,6 +742,12 @@ Branch: `m1-inn-25-deterministic-replay-data`
 - snapshot-visible `EntityRef` 仍必须能在 `active_events + recent_events` 解析。
 - 失败信息能区分 data hydration、snapshot、plan、setup、risk、order、position、review。
 
+### 18.6 Merge / Verification
+
+- PR #14 merged on 2026-05-01: `[M1][DATA] Add deterministic replay data source`。
+- Merge commit: `4623b5105cc6285bd1e8b000208b2aa8743c085b`。
+- Verification recorded by `ict-qa-replay`: `python -m pytest tests/acceptance` -> 15 passed；`python -m pytest tests/unit/data_pipeline` -> 14 passed；focused market_state / trading_flow / trade_manager / planning tests -> 38 passed；`git diff --check` passed。保留既有 `asyncio_mode` warning，环境缺少 `black` / `ruff`。
+
 ## 19. Work Order INN-26
 
 Title: `[M1][CCR] 裁决 ExecutionReport / paper-sim fill contract`
@@ -736,7 +756,7 @@ Owner: Architecture Lead / `ict-architecture-lead`
 
 Issue ID: `c11836ae-209d-4b30-bd06-037d83c299b0`
 
-Status: in_review
+Status: done
 
 Branch: `m1-inn-26-execution-report-ccr`
 
@@ -781,7 +801,9 @@ Branch: `m1-inn-26-execution-report-ccr`
 - `docs/m1/contracts.md` 已写入最小 `ExecutionReport` contract。
 - `docs/ADR/006-execution-report-paper-sim-boundary.md` 已更新为 `Accepted`。
 - `INN-25` 已完成并集成到 `main@4623b5105cc6285bd1e8b000208b2aa8743c085b`。
-- `INN-27` 继续等待本 contract 分支合入；合入后仍需 owner 确认再切到 todo。
+- PR #15 merged on 2026-05-02: `[M1][CCR] Accept ExecutionReport contract`。
+- Merge commit: `dba6e46fcd3e859ba500d7d8b53b8982c2bac931`。
+- Verification recorded by Architecture Lead: focused unit 30 passed、Unicorn / OTE lifecycle acceptance 7 passed、`git diff --check` passed，保留既有 `asyncio_mode` warning。
 
 ## 20. Work Order INN-27
 
@@ -791,7 +813,7 @@ Owner: `ict-trading-flow`
 
 Issue ID: `d4e35cb4-e4b9-45e1-87ab-ce049b7d3e53`
 
-Status: backlog
+Status: done
 
 Branch: `m1-inn-27-paper-sim-execution`
 
@@ -840,6 +862,12 @@ OrderIntent
 - `PositionState.lifecycle_events` / `TradeReview` 能追溯 plan、setup、candidate、risk、order 和 execution report。
 - Unicorn / OTE lifecycle replay gates 继续通过；新增 paper-sim gate 能定位 `[execution]`、`[position]`、`[review]`。
 
+### 20.6 Merge / Verification
+
+- PR #16 merged on 2026-05-02: `feat: add deterministic paper sim execution`。
+- Merge commit: `88f309881fa32f375c83c7166b01909c851d4bb1`。
+- Verification recorded by `ict-trading-flow`: `python -m pytest tests/acceptance` -> 18 passed；focused unit suite for trade_manager / trading_flow / planning / data_pipeline -> 56 passed；paper-sim focused gate -> 9 passed；`git diff --check` passed。保留既有 `asyncio_mode` warning，环境缺少 `ruff` / `black`。
+
 ## 21. Work Order INN-28
 
 Title: `[M1][OBS] 增加 replay observability 与第四批 runbook gate`
@@ -848,7 +876,7 @@ Owner: `ict-qa-replay`
 
 Issue ID: `b8156c84-8c5b-4d25-b371-5c35288b26f6`
 
-Status: backlog
+Status: done
 
 Branch: `m1-inn-28-replay-observability-runbook`
 
@@ -885,3 +913,255 @@ Branch: `m1-inn-28-replay-observability-runbook`
 - 失败前缀覆盖 `[data]`、`[execution]`，并保持既有阶段前缀兼容。
 - runbook 记录第四批 gates、常用测试命令、issue activation gate 和禁止事项。
 - 既有 Unicorn / OTE lifecycle gates 继续通过。
+
+### 21.6 Merge / Verification
+
+- PR #17 merged on 2026-05-02: `feat: add replay observability audit summary`。
+- Merge commit: `6c9d8a378d1f93d330704e7fa4c4ea95e8e48578`。
+- Verification recorded by `ict-qa-replay`: `pytest tests/acceptance` -> 22 passed；`pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager` -> 57 passed；`python -m compileall src/ict_trader/replay tests/acceptance/test_m1_replay_observability_gate.py` -> passed。保留既有 `asyncio_mode` warning，环境缺少 `ruff` / `mypy`。
+
+## 22. Work Order INN-29
+
+Title: `[M1][LEAD] 收口第四批并规划第五批 work orders`
+
+Owner: Architecture Lead / `ict-architecture-lead`
+
+Issue ID: `5fdd3fdf-8b38-4136-8940-c96dc508348e`
+
+Status: done
+
+Branch: `m1-inn-29-fifth-batch-planning`
+
+### 22.1 Goal
+
+更新第四批完成状态，裁决第五批 M1 work orders，并把第五批 issues 保持为 `backlog`，不自动触发实现 Agent。
+
+### 22.2 Write Scope
+
+- `docs/m1/work_orders.md`
+- `docs/m1/multica_workspace.md`
+- `docs/m1/architecture_lead_memory.md`
+- `docs/m1/contract_change_requests.md`
+- `docs/m1/model_landing_plan.md`
+- `docs/m1/acceptance_scenarios.md`
+- `docs/m1/runbook.md`
+- `docs/session_breaks/`
+- Multica issue comments / status
+
+### 22.3 Forbidden
+
+- 不改生产代码。
+- 不直接启动第五批实现 Agent。
+- 不私改跨 context contract；broker projection 先通过 `INN-32` / `CCR-0003` 裁决。
+- 不接 live broker、TV paper broker、外部行情源或外部 LLM。
+
+### 22.4 Acceptance
+
+- `INN-25`、`INN-26`、`INN-27`、`INN-28` 在台账中标记 done，main 为 `6c9d8a3`。
+- 第五批 work orders 明确 owner、branch、write scope、forbidden scope、验收标准和启动顺序。
+- 第五批 issues 创建后保持 `backlog`，且未通过 mention 或 status 触发实现 Agent。
+- 在 `INN-29` 写回中文决策摘要、issue id 列表和验证结果。
+
+## 23. Work Order INN-30
+
+Title: `[M1][NARRATIVE] 固化结构化 profile/narrative 到 TradingPlan 生成 gate`
+
+Owner: `ict-trading-flow`，Architecture Lead review contract boundary
+
+Issue ID: `d540c537-3654-4c49-a039-dcd028d177f9`
+
+Status: backlog
+
+Branch: `m1-inn-30-structured-narrative-profile-gate`
+
+### 23.1 Goal
+
+把当前 fixture / 人工输入的 `MarketNarrative -> TradingPlan` 收敛为结构化、可校验、可 replay 的 deterministic profile / narrative pipeline。第五批只做本地 builder 和 fail-closed gate，不调用外部 LLM。
+
+### 23.2 Inputs
+
+- `docs/domain_dictionary.md`
+- `docs/bounded_contexts.md`
+- `docs/m1/contracts.md`
+- `docs/m1/acceptance_scenarios.md`
+- `src/ict_trader/planning/`
+- `src/ict_trader/market_state/`
+- `tests/unit/planning/`
+- `tests/acceptance/`
+
+### 23.3 Write Scope
+
+- 在 `planning` 边界内补 deterministic profile / narrative builder 或 validator。
+- 让 `TradingPlanBuildResult` 明确表达 accepted / rejected 和 rejection reasons。
+- 校验 `draw_on_liquidity` 必须引用 snapshot-visible liquidity evidence。
+- 为 Unicorn / OTE 构造可复现 narrative -> plan acceptance gate。
+- 更新 acceptance scenario / runbook 中的 narrative / plan gate 说明。
+
+### 23.4 Forbidden
+
+- 不调用外部 LLM、LLM API、MCP 或知识库。
+- 不写 prompt orchestration，不引入 agentic reasoning。
+- 不改变 Unicorn / OTE setup、risk、order、execution 业务语义。
+- 不接 broker、paper broker、live feed 或外部行情源。
+- 不私改跨 context contract；字段不足时先提交 CCR。
+
+### 23.5 Acceptance
+
+- 给定 deterministic `MarketStateSnapshot` 和 explicit profile inputs，可以生成 valid `MarketNarrative` 与 `TradingPlan`。
+- 缺少 direction、DOL 无法在 snapshot 内解析、allowed setup 与 plan 不一致、profile 输入冲突时必须 fail closed，并返回可审查 reasons。
+- 新增 focused unit tests 覆盖 accepted / rejected plan build paths。
+- 新增或更新 acceptance gate，能从 Unicorn / OTE replay fixture 跑过 narrative / plan builder 后再进入既有 setup / risk / order / execution path。
+- 既有 `tests/acceptance` 和 focused planning / trading flow tests 继续通过。
+
+## 24. Work Order INN-31
+
+Title: `[M1][DATA] 定义本地 historical market data ingestion 边界`
+
+Owner: `ict-qa-replay`，必要时由 `ict-market-structure` review detector / snapshot 输入边界
+
+Issue ID: `32a6c417-3e98-4ad3-8a3c-f53b0b8529ac`
+
+Status: backlog
+
+Branch: `m1-inn-31-market-data-ingestion-boundary`
+
+### 24.1 Goal
+
+在 `INN-25` deterministic replay fixture source 已稳定后，扩展本地 historical market data ingestion 边界，让 M1 可以从版本化本地 JSON / CSV / manifest 生成 canonical `CandleSeries`，并把数据质量失败明确归因到 `[data]`。
+
+### 24.2 Inputs
+
+- `INN-30` structured narrative / plan gate 交付物
+- `docs/m1/contracts.md`
+- `docs/m1/acceptance_scenarios.md`
+- `docs/m1/runbook.md`
+- `src/ict_trader/data_pipeline/`
+- `src/ict_trader/market_state/`
+- `tests/fixtures/replay_data/`
+- `tests/unit/data_pipeline/`
+- `tests/acceptance/`
+
+### 24.3 Write Scope
+
+- 定义本地 historical candle source / manifest / validation 边界。
+- 将本地 JSON / CSV 或等价 fixture source 标准化为 `CandleSeries`。
+- 校验 symbol、timeframe、timestamp 单调性、OHLC 合法性、timezone / session metadata 和 data quality errors。
+- 更新 Unicorn / OTE replay fixture hydration，使其继续只消费 contract-visible candle / snapshot API。
+- 更新 acceptance scenario / runbook 的 data ingestion 命令和失败归因。
+
+### 24.4 Forbidden
+
+- 不接 live TradingView、MCP、broker feed、外部数据库或网络下载。
+- 不引入全量 backtest engine。
+- 不改变 market structure、setup、risk、order、execution 业务语义。
+- 不读取 legacy detector 私有结构绕过 `MarketStateSnapshot`。
+- 不私改 `CandleSeries` / `MarketStateSnapshot` contract；字段不足时先提交 CCR。
+
+### 24.5 Acceptance
+
+- 本地 historical data source 可以确定性生成 `CandleSeries`，并能驱动 Unicorn / OTE replay gates。
+- 数据质量错误必须 fail closed，并带 `[data]` 阶段说明，不得静默修正成可交易输入。
+- 新增 focused unit tests 覆盖 valid source、缺字段、乱序 timestamp、非法 OHLC、symbol/timeframe 不一致等路径。
+- 新增或更新 acceptance gate，证明本地 ingestion path 不依赖网络，也不读取 detector 私有状态。
+- `tests/acceptance`、`tests/unit/data_pipeline` 和相关 planning / trading flow focused tests 继续通过。
+
+## 25. Work Order INN-32
+
+Title: `[M1][CCR] 裁决 broker adapter 到 ExecutionReport projection 边界`
+
+Owner: Architecture Lead / `ict-architecture-lead`
+
+Issue ID: `ab1f01f8-9126-45b0-97b6-eb92b9b79e46`
+
+Status: backlog
+
+Branch: `m1-inn-32-broker-execution-projection-ccr`
+
+### 25.1 Goal
+
+在 internal deterministic paper-sim 已合入后，先裁决 future paper broker / external broker adapter 到 accepted `ExecutionReport` 的 projection boundary。第五批只做 CCR / ADR / contract review，不实现 broker adapter，不提交真实订单。
+
+### 25.2 Inputs
+
+- `docs/m1/contracts.md`
+- `docs/m1/contract_change_requests.md`
+- `docs/ADR/006-execution-report-paper-sim-boundary.md`
+- `docs/ADR/001-broker-adapter-choice.md`
+- `docs/m1/work_orders.md`
+- `src/ict_trader/execution_engine/`
+- `src/ict_trader/adapters/broker/`
+- `src/ict_trader/trade_manager/`
+
+### 25.3 Write Scope
+
+- 起草 `CCR-0003`：broker adapter projection 到 `ExecutionReport` 的边界、字段映射、raw payload 引用规则、错误状态和兼容策略。
+- 判断现有 `ExecutionReport.source="broker"` 是否足够；不足时提出最小 contract change，而不是让实现 Agent 私加字段。
+- 如裁决为 Accepted，同步更新 `contracts.md`、work orders、acceptance scenarios、runbook 和必要 ADR。
+- 明确后续 broker adapter implementation issue 的 activation gate。
+
+### 25.4 Forbidden
+
+- 不实现 TV paper broker、Tradovate、live broker 或任何外部 API adapter。
+- 不处理 token、secret、账号或真实订单权限。
+- 不改变 `DeterministicPaperSimExecutor` 的 paper-sim 语义。
+- 不把 broker raw response、DOM text、adapter dict 或 broker state machine 放进 `PositionState`。
+- 不绕过 `RiskDecision` 或 `OrderIntent.ready/submitted` gate。
+
+### 25.5 Acceptance
+
+- `CCR-0003` 有明确 status、impact、compatibility、test plan 和 deferred questions。
+- 若 Accepted，`contracts.md` 只增加最小必要 broker projection contract，不破坏 `source="paper_sim"` 现有 gates。
+- 若 Deferred / Rejected，后续 broker adapter issue 必须保持 backlog，并明确 blocker。
+- 文档明确 future broker adapter 只能输出 `ExecutionReport` projection，不能让 Trading Flow 依赖 adapter-local broker models。
+- 不修改 production broker / execution 代码。
+
+## 26. Work Order INN-33
+
+Title: `[M1][QA] 建立第五批 replay regression matrix 与 readiness runbook`
+
+Owner: `ict-qa-replay`
+
+Issue ID: `ec38d98c-a793-4723-b2eb-b59b047a0621`
+
+Status: backlog
+
+Branch: `m1-inn-33-fifth-batch-regression-readiness`
+
+### 26.1 Goal
+
+在第五批 narrative / local ingestion / broker projection CCR 完成后，建立 M1 replay regression matrix 与 readiness runbook，让 Patrick / 主架构师可以判断何时进入外部 LLM、外部行情源或真实 broker adapter 的下一阶段。
+
+### 26.2 Inputs
+
+- `INN-30` structured narrative / plan gate 交付物
+- `INN-31` local historical market data ingestion boundary 交付物
+- `INN-32` broker projection CCR 结论
+- `docs/m1/acceptance_scenarios.md`
+- `docs/m1/runbook.md`
+- `tests/acceptance/`
+- `tests/unit/planning/`
+- `tests/unit/data_pipeline/`
+- `tests/unit/trade_manager/`
+
+### 26.3 Write Scope
+
+- 建立第五批 focused regression matrix：data、snapshot、plan/narrative、setup、risk、order、execution、position、review、observability。
+- 补 runbook：如何判定外部 LLM / 外部行情源 / broker adapter 是否可以从 backlog 提升到 todo。
+- 统一常用测试命令和失败归因说明。
+- 必要时补 acceptance helper 或 smoke test，确保 matrix 可被本地稳定运行。
+
+### 26.4 Forbidden
+
+- 不调用外部 LLM。
+- 不接 live feed、TradingView live、MCP 实时源、broker feed 或外部数据库。
+- 不实现 TV paper broker、live broker 或真实订单提交。
+- 不修改 production flow 语义来迁就测试。
+- 不私改跨 context contract。
+
+### 26.5 Acceptance
+
+- runbook 记录第五批 gates、focused regression matrix、常用命令、失败阶段和 issue activation guard。
+- matrix 至少覆盖 existing M1 acceptance gates，以及第五批新增 narrative / data ingestion gate。
+- 若 `INN-32` 将 broker projection CCR 标为 Deferred / Rejected，runbook 必须明确 broker adapter 后续 blocker。
+- regression command 在本地稳定通过，或明确记录既有环境限制和可接受 warning。
+- 不留下需要外部服务才能通过的 M1 readiness gate。

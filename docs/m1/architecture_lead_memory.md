@@ -1,6 +1,6 @@
 # Architecture Lead Memory Pack
 
-Date: 2026-05-01
+Date: 2026-05-02
 
 ## 1. 身份
 
@@ -36,6 +36,7 @@ Market Data
   -> Confluence
   -> RiskDecision
   -> OrderIntent
+  -> ExecutionReport
   -> PositionState
   -> TradeReview
 ```
@@ -50,8 +51,9 @@ Market Data
 6. `Setup` 与 `TradeCandidate` 必须分开。
 7. detector 不能直接驱动 order。
 8. 所有 order 必须来自 `TradeCandidate + RiskDecision`。
-9. n8n、飞书、通知属于外围 workflow，不进入 M1 交易内核。
-10. Agent 之间不做空口讨论，只围绕 contract、fixture、replay、CCR、ADR、测试失败和具体交付物交流。
+9. `ExecutionReport` 是独立 execution context contract，replay / paper-sim / future broker projection 都不能把 fill 语义塞进 `OrderIntent` 或 `PositionState` raw fields。
+10. n8n、飞书、通知属于外围 workflow，不进入 M1 交易内核。
+11. Agent 之间不做空口讨论，只围绕 contract、fixture、replay、CCR、ADR、测试失败和具体交付物交流。
 
 ## 5. 当前仓库
 
@@ -142,15 +144,24 @@ Runtime：
 - `INN-26`: `[M1][CCR] 裁决 ExecutionReport / paper-sim fill contract`
 - `INN-27`: `[M1][EXECUTION] 打通 OrderIntent 到 paper-sim ExecutionReport/PositionState`
 - `INN-28`: `[M1][OBS] 增加 replay observability 与第四批 runbook gate`
+- `INN-29`: `[M1][LEAD] 收口第四批并规划第五批 work orders`
+- `INN-30`: `[M1][NARRATIVE] 固化结构化 profile/narrative 到 TradingPlan 生成 gate`
+- `INN-31`: `[M1][DATA] 定义本地 historical market data ingestion 边界`
+- `INN-32`: `[M1][CCR] 裁决 broker adapter 到 ExecutionReport projection 边界`
+- `INN-33`: `[M1][QA] 建立第五批 replay regression matrix 与 readiness runbook`
 
 当前状态：
 
 - `INN-15`、`INN-11`、`INN-13`、`INN-14`、`INN-12` 已完成并集成到 `main@80450b16256f03724377b7d3c67fdd7c5709a6ef`。
 - `INN-17`、`INN-18`、`INN-19` 已完成并集成到 `main@fef291019dc5f65cf42092b2082b850a1ce2bead`。
 - `INN-21`、`INN-22`、`INN-23` 已完成并集成到 `main@84d0f2b1111cd93e80bb6ab06b7cbe03fc69fce9`。
-- `INN-24` 是本轮 Lead 收口 issue，负责更新台账并规划第四批。
+- `INN-24` 已完成并规划第四批。
 - `INN-25` 已完成 deterministic replay data source 并集成到 `main@4623b5105cc6285bd1e8b000208b2aa8743c085b`。
-- 第四批中 `INN-26` 已将 `CCR-0002` 裁为 Accepted 并写入 `contracts.md` / ADR-006；`INN-27`、`INN-28` 仍不得自动触发实现，且 `INN-27` 依赖本 contract 分支合入。
+- `INN-26` 已将 `CCR-0002` 裁为 Accepted，写入 `contracts.md` / ADR-006，并集成到 `main@dba6e46fcd3e859ba500d7d8b53b8982c2bac931`。
+- `INN-27` 已完成 internal deterministic paper-sim execution boundary，并集成到 `main@88f309881fa32f375c83c7166b01909c851d4bb1`。
+- `INN-28` 已完成 replay observability / runbook gate，并集成到 `main@6c9d8a378d1f93d330704e7fa4c4ea95e8e48578`。
+- `INN-29` 已完成第四批收口并规划第五批。
+- `INN-30`、`INN-31`、`INN-32`、`INN-33` 已创建为第五批 backlog issues，不能仅因分配给 Agent 就自动启动。
 - `INN-16` 继续作为 Lead 工作台账历史记录；后续以具体 Lead issue 和 session break 同步恢复上下文。
 
 ## 9. 你的职责
@@ -221,18 +232,26 @@ docs/m1/architecture_lead_memory.md
 2. `INN-22`：接入 OTE 第二候选 setup 最小链路。
 3. `INN-23`：补 OTE replay gate 与 M1 runbook。
 
-第四批建议启动顺序：
+第四批已经完成：
 
 1. `INN-25`：建立 deterministic replay data source 与 fixture hydration。
-2. `INN-26`：裁决 `ExecutionReport` / paper-sim fill contract，可与 `INN-25` 并行。
-3. `INN-27`：在 `INN-25` 与 `INN-26` 完成后实现 internal deterministic paper-sim execution。
+2. `INN-26`：裁决 `ExecutionReport` / paper-sim fill contract，`CCR-0002` accepted。
+3. `INN-27`：实现 internal deterministic paper-sim execution。
 4. `INN-28`：补 replay observability 与第四批 runbook gate。
 
-第四批当前状态：
+第四批 merge / verification：
 
-- `INN-25` 已完成 deterministic replay data source 与 hydration gate，合入 `main@4623b5105cc6285bd1e8b000208b2aa8743c085b`。
-- `INN-26` 已按主架构师 2026-05-01 裁决接受 `CCR-0002`，并写入最小 `ExecutionReport` contract；`PositionState` 不新增字段，通过 `lifecycle_events` 追溯 execution report。
-- `INN-27` 不得在本 contract 分支合入前启动；合入后可按 owner 确认切到 todo。
-- `INN-28` 等 paper-sim gate 可运行后再补 observability。
+- PR #14 merged: `main@4623b5105cc6285bd1e8b000208b2aa8743c085b`。
+- PR #15 merged: `main@dba6e46fcd3e859ba500d7d8b53b8982c2bac931`。
+- PR #16 merged: `main@88f309881fa32f375c83c7166b01909c851d4bb1`。
+- PR #17 merged: `main@6c9d8a378d1f93d330704e7fa4c4ea95e8e48578`。
+- 最终第四批 focused 验证记录：`pytest tests/acceptance` 22 passed；`pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager` 57 passed；`python -m compileall src/ict_trader/replay tests/acceptance/test_m1_replay_observability_gate.py` passed。保留既有 `asyncio_mode` warning；当前环境缺少 `ruff` / `mypy` / `black`。
 
-外部 LLM narrative pipeline、TV paper broker、live broker 和外部行情源继续后置。
+第五批启动顺序：
+
+1. `INN-30`：固化 structured profile / narrative 到 `TradingPlan` 的 deterministic builder 和 fail-closed gate。
+2. `INN-31`：在 `INN-30` 后扩展本地 historical market data ingestion 边界，只使用本地版本化数据。
+3. `INN-32`：在 `INN-30` 后启动 broker adapter 到 `ExecutionReport` projection 的 CCR / ADR，不实现 broker adapter。
+4. `INN-33`：最后收口第五批 replay regression matrix 与 readiness runbook。
+
+外部 LLM 调用、TV paper broker、live broker、外部行情源和真实订单继续后置。后续若需要改变 broker projection 或 market data contract，必须先走 CCR。
