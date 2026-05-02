@@ -2,7 +2,7 @@
 
 Date: 2026-05-02
 
-Status: Draft v5 through `INN-33`; fifth-batch regression matrix and readiness guards added
+Status: Draft v6 through `INN-33`; activity attribution rule added
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -367,7 +367,7 @@ implementation issue。
 - `INN-31` 依赖 `INN-30` 稳定；只处理本地版本化 historical data ingestion，不接 live feed / MCP / broker feed / 外部数据库。
 - `INN-32` 已接受 `CCR-0003`，只裁决 broker adapter -> `ExecutionReport` projection CCR / ADR，不实现 broker adapter。
 - `INN-33` 最后启动，依赖 `INN-30` / `INN-31` 并读取 `INN-32` / `CCR-0003` 结论。
-- 任何第五批 backlog issue 只有 Patrick / 主架构师确认后才能切到 `todo`；不要用 agent mention 启动。
+- 任何第五批 backlog issue 只有用户批准并由 `Main Session Codex` 完成编排确认后才能切到 `todo`；不要用 agent mention 启动。
 
 启动 issue:
 
@@ -386,14 +386,18 @@ multica repo checkout https://github.com/patrick369-ai/ict-trading-system.git
 完成时必须先发中文结果评论，再置为 review：
 
 ```bash
-multica issue comment add <issue-id> --content "..."
+multica issue comment add <issue-id> --content "Activity Actor: <agent-or-main-session>
+Summary: <中文交付摘要>
+Verification: <测试命令与结果>"
 multica issue status <issue-id> in_review
 ```
 
 阻塞时必须说明 blocker 并置为 blocked：
 
 ```bash
-multica issue comment add <issue-id> --content "..."
+multica issue comment add <issue-id> --content "Activity Actor: <agent-or-main-session>
+Blocker: <中文 blocker 摘要>
+Needed Decision: <需要谁裁决或哪个 contract 缺口>"
 multica issue status <issue-id> blocked
 ```
 

@@ -2,7 +2,7 @@
 
 Date: 2026-05-02
 
-Status: Draft v2; no open CCR after `INN-32`
+Status: Draft v3; activity attribution wording aligned
 
 本文集中记录 M1 contract 的变更请求。任何影响 `docs/m1/contracts.md` 的字段、状态、边界、对象关系或跨 context 数据流的修改，都必须先进入本文件。
 
@@ -10,7 +10,7 @@ Status: Draft v2; no open CCR after `INN-32`
 
 1. 发起人新增 CCR，状态设为 `Proposed`。
 2. Architecture Lead 检查影响范围和不变量。
-3. Patrick / 主架构师裁决为 `Accepted`、`Rejected` 或 `Deferred`。
+3. 用户业务裁决和 `Main Session Codex` 集成确认后，CCR 状态设为 `Accepted`、`Rejected` 或 `Deferred`。
 4. `Accepted` 后同步修改 `contracts.md`、相关 work order、测试或 ADR。
 5. 执行 Agent 只能在 `Accepted` 后实现 contract 变更。
 
@@ -21,7 +21,7 @@ Status: Draft v2; no open CCR after `INN-32`
 | `Proposed` | 已提出，未裁决。 |
 | `Accepted` | 已接受，必须同步 contracts / tests / work orders。 |
 | `Rejected` | 不采用，保留理由。 |
-| `Deferred` | 暂不处理，等待更多实现证据或 Patrick 决策。 |
+| `Deferred` | 暂不处理，等待更多实现证据或用户业务裁决。 |
 
 ## 3. CCR Template
 
@@ -414,7 +414,7 @@ Future broker adapter implementation issue 必须新增或调整:
 
 ### Decision
 
-Accepted by Architecture Lead on 2026-05-02 for Patrick / 主架构师 review.
+Accepted by Architecture Lead on 2026-05-02 for user / `Main Session Codex` review.
 
 裁决边界:
 

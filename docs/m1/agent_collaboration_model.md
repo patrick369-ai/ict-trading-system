@@ -86,21 +86,45 @@ Agent 之间不做空口讨论，只围绕可检查、可版本化、可验收�
 - 哪个 acceptance scenario 失败。
 - 哪个 contract 需要变更。
 
+### 2.4 Multica 活动归因
+
+新建 Multica issue、issue comment、session break、work order 或状态恢复记录时，必须把活动创建方写清楚，不使用用户个人名称作为自动化活动作者。
+
+允许的活动创建方只有以下几类：
+
+- `Activity Actor: Main Session Codex`：当前主会话在做编排、review、merge、归档、状态同步或代写工作单。
+- `Activity Actor: ict-architecture-lead`：Multica 架构 Lead 分身产出的治理、work order、CCR、ADR 或台账活动。
+- `Activity Actor: ict-market-structure`、`ict-trading-flow`、`ict-qa-replay`：对应执行 Agent 的交付、blocker 或测试结果活动。
+- `Approved By: User`：只用于记录用户明确批准、业务裁决或方向选择；不能替代 `Activity Actor`。
+
+活动记录中不要写成“用户创建”“Patrick 创建”或“Patrick / 主架构师创建”。如果主会话根据用户指令代为创建 issue 或评论，应写成：
+
+```text
+Activity Actor: Main Session Codex
+Approved By: User
+```
+
+如果 `ict-architecture-lead` 自己在 Multica 内生成 Lead 台账或 work order，应写成：
+
+```text
+Activity Actor: ict-architecture-lead
+```
+
 ## 3. M1 研发小组
 
 M1 阶段建议只使用三个执行 Agent，加上一个架构 Lead。人数不宜更多。
 
 | 角色 | 建议 Multica Agent / Assignee | 核心职责 | 不负责 |
 | --- | --- | --- | --- |
-| Architecture / Domain Lead | 由主架构师承担 | 领域边界、命名、主链路、契约裁决、集成验收 | 不直接承包所有实现 |
-| Architecture Lead Shadow | `ict-architecture-lead` | Multica 内的架构治理分身，维护 contract、work order、ADR、CCR、issue 台账 | 不替代 Patrick 和当前主架构师做最终裁决 |
+| Main Session Architecture / Domain Lead | `Main Session Codex` | 领域边界、命名、主链路、契约裁决整理、集成验收、PR review / merge | 不直接承包所有实现 |
+| Architecture Lead Shadow | `ict-architecture-lead` | Multica 内的架构治理分身，维护 contract、work order、ADR、CCR、issue 台账 | 不替代用户业务裁决和主会话集成职责 |
 | Market Structure Agent | `ict-market-structure` | detector layer、结构事件、PDA/liquidity/MSS/BOS 输出、snapshot 输入 | 不生成交易计划，不下单 |
 | Trading Flow Agent | `ict-trading-flow` | setup、entry、trade candidate、risk、order、position 最小闭环 | 不定义 detector 语义，不绕过 risk |
 | QA / Replay Agent | `ict-qa-replay` | fixture、replay、端到端验收、回归测试 | 不改变领域模型，不替业务决策 |
 
 LLM narrative、n8n、飞书、通知、外部知识库暂不单独设 Agent。它们属于外围协同能力，等待 M1 主链路稳定后再拆分。
 
-`ict-architecture-lead` 是主架构师的显式上下文分身，不是当前主会话本身。它的记忆来源是 `docs/m1/architecture_lead_memory.md`、仓库文档和 Multica issue/comment。最终架构裁决仍由 Patrick 与当前主架构师确认。
+`ict-architecture-lead` 是主会话架构上下文在 Multica 内的显式分身，不是当前主会话本身。它的记忆来源是 `docs/m1/architecture_lead_memory.md`、仓库文档和 Multica issue/comment。最终业务方向由用户裁决，集成与合并由 `Main Session Codex` 负责确认。
 
 ## 4. 协作目标物
 

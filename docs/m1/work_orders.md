@@ -2,7 +2,7 @@
 
 Date: 2026-05-02
 
-Status: Draft v7 through `INN-33`
+Status: Draft v8 through `INN-33`; activity attribution rule added
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -17,7 +17,7 @@ Update 2026-05-02:
 
 ## 1. Branch Rules
 
-当前 M1 不直接在 `main` 开发。每个 issue 使用独立分支，完成后进入 review，再由 Patrick / 主架构师合并。
+当前 M1 不直接在 `main` 开发。每个 issue 使用独立分支，完成后进入 review，再由 `Main Session Codex` 合并；需要业务方向时单独记录 `Approved By: User`。
 
 分支命名：
 
@@ -53,7 +53,16 @@ m1-inn-33-fifth-batch-regression-readiness
 - 只修改 issue 负责范围内的文件。
 - 需要改 contract 时先提交 CCR，不能直接私改。
 - 交付时说明测试命令和结果。
-- 交付后在对应 Multica issue 留中文摘要。
+- 交付后在对应 Multica issue 留中文摘要，并显式写明 `Activity Actor`。
+
+## 1.1 Activity Attribution Rules
+
+所有新建的 Multica issue、comment、work order、session break 和状态恢复记录必须区分“活动创建方”和“批准者”。
+
+- 主会话编排、review、merge、归档或代写 issue/comment 时使用 `Activity Actor: Main Session Codex`。
+- Multica 架构 Lead 分身写治理记录时使用 `Activity Actor: ict-architecture-lead`。
+- 执行 Agent 写交付或 blocker 时使用自身 agent 名称，例如 `Activity Actor: ict-trading-flow`。
+- 用户明确批准或做业务裁决时使用 `Approved By: User`，不要把用户名称写成自动化活动作者。
 
 ## 2. Shared Acceptance
 
@@ -69,13 +78,13 @@ m1-inn-33-fifth-batch-regression-readiness
 
 Title: `[M1][LEAD] 架构 Lead 工作台账与决策同步`
 
-Owner: Architecture Lead / 主架构师
+Owner: `Main Session Codex` + `ict-architecture-lead`
 
 Branch: `m1-inn-16-lead-ledger` 或当前治理分支
 
 ### 3.1 Goal
 
-维护 M1 架构台账、决策、Multica issue 状态、work order 和 handoff，使 Patrick 可以从 Multica 和仓库恢复上下文。
+维护 M1 架构台账、决策、Multica issue 状态、work order 和 handoff，使用户、主会话和 Multica agents 可以从 Multica 和仓库恢复上下文。
 
 ### 3.2 Write Scope
 
@@ -120,7 +129,7 @@ Branch: `m1-inn-15-contracts`
 - `docs/m1/contracts.md`
 - `docs/m1/model_landing_plan.md`
 - 代码迁移计划文档
-- 必要时新增模型 skeleton，但需要先由主架构师确认
+- 必要时新增模型 skeleton，但需要先由 `Main Session Codex` 确认
 
 ### 4.4 Forbidden
 
@@ -762,7 +771,7 @@ Branch: `m1-inn-26-execution-report-ccr`
 
 ### 19.1 Goal
 
-在实现 paper-sim execution 前，先把 `OrderIntent -> ExecutionReport / fill -> PositionState` 的跨 context contract 写成 CCR / ADR，并由 Patrick / 主架构师裁决。
+在实现 paper-sim execution 前，先把 `OrderIntent -> ExecutionReport / fill -> PositionState` 的跨 context contract 写成 CCR / ADR，并由用户业务裁决和 `Main Session Codex` 集成确认。
 
 ### 19.2 Inputs
 
@@ -776,7 +785,7 @@ Branch: `m1-inn-26-execution-report-ccr`
 
 ### 19.3 Write Scope
 
-- 补全 `CCR-0002`，描述 `ExecutionReport` / fill / paper-sim execution boundary，并提交 Patrick / 主架构师裁决。
+- 补全 `CCR-0002`，描述 `ExecutionReport` / fill / paper-sim execution boundary，并提交用户业务裁决和 `Main Session Codex` 集成确认。
 - 裁决 `ExecutionReport` 与 `PositionState`、`OrderIntent` 的引用关系。
 - 如接受，更新 `contracts.md`、work order、acceptance scenario 和必要 ADR。
 - 明确 replay fill 与 future broker fill 的兼容边界。
@@ -786,7 +795,7 @@ Branch: `m1-inn-26-execution-report-ccr`
 - 不实现 paper-sim executor。
 - 不接 TV paper broker、live broker 或外部 broker API。
 - 不修改生产 flow 代码。
-- 不绕过 Patrick / 主架构师裁决直接更改 contract。
+- 不绕过用户业务裁决和 `Main Session Codex` 集成确认直接更改 contract。
 
 ### 19.5 Acceptance
 
@@ -882,7 +891,7 @@ Branch: `m1-inn-28-replay-observability-runbook`
 
 ### 21.1 Goal
 
-在 deterministic data source 和 paper-sim execution boundary 合入后，加固 M1 replay observability：让每次 replay / paper-sim gate 能输出可审查的阶段摘要、trace ids 和失败归因，方便 Patrick / 主架构师判断是否可以继续推进外部 LLM 或真实 broker adapter。
+在 deterministic data source 和 paper-sim execution boundary 合入后，加固 M1 replay observability：让每次 replay / paper-sim gate 能输出可审查的阶段摘要、trace ids 和失败归因，方便用户和 `Main Session Codex` 判断是否可以继续推进外部 LLM 或真实 broker adapter。
 
 ### 21.2 Inputs
 
@@ -1160,7 +1169,7 @@ Branch: `m1-inn-33-fifth-batch-regression-readiness`
 
 ### 26.1 Goal
 
-在第五批 narrative / local ingestion / broker projection CCR 完成后，建立 M1 replay regression matrix 与 readiness runbook，让 Patrick / 主架构师可以判断何时进入外部 LLM、外部行情源或真实 broker adapter 的下一阶段。
+在第五批 narrative / local ingestion / broker projection CCR 完成后，建立 M1 replay regression matrix 与 readiness runbook，让用户和 `Main Session Codex` 可以判断何时进入外部 LLM、外部行情源或真实 broker adapter 的下一阶段。
 
 ### 26.2 Inputs
 

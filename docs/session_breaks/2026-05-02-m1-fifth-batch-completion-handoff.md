@@ -99,8 +99,9 @@ Primary facts now live in:
 
 1. Start by fetching `origin/main` and confirming it is at `5866809f3df902876e102f5c553a738dcda39bd5` or newer.
 2. Do not start external LLM, external market data, TV paper broker, live broker, external API, token / secret work, or real order submission directly from this state.
-3. The next deliberate step should be a new Architecture Lead planning / work-order issue for the next batch. Keep new issues in `backlog` until Patrick / 主架构师 explicitly activates them.
+3. The next deliberate step should be a new Architecture Lead planning / work-order issue for the next batch. Keep new issues in `backlog` until the user approves and `Main Session Codex` activates them.
 4. Use Multica issue status transition to `todo` to activate agents. Avoid ordinary issue comments that mention issue IDs or agents unless the goal is to trigger a task.
-5. Future broker adapter implementation is no longer blocked by missing `ExecutionReport.source="broker"` contract fields, but it is still blocked until a separate implementation issue defines fake / local adapter evidence projection tests and forbidden scope.
-6. Future external LLM work must stay behind deterministic structured validation (`ProfileNarrativeInput` / `MarketNarrative` / `TradingPlanBuildResult`) and must start with fake / recorded local responses.
-7. Future external market data work must first normalize into `CandleSeries`, keep `[data]` fail-closed errors, and avoid live / network dependency in acceptance gates.
+5. New Multica activity, issue comments, work orders and handoff records must include `Activity Actor: Main Session Codex` or the exact Multica agent name. Use `Approved By: User` only for explicit user approval, not as the activity creator.
+6. Future broker adapter implementation is no longer blocked by missing `ExecutionReport.source="broker"` contract fields, but it is still blocked until a separate implementation issue defines fake / local adapter evidence projection tests and forbidden scope.
+7. Future external LLM work must stay behind deterministic structured validation (`ProfileNarrativeInput` / `MarketNarrative` / `TradingPlanBuildResult`) and must start with fake / recorded local responses.
+8. Future external market data work must first normalize into `CandleSeries`, keep `[data]` fail-closed errors, and avoid live / network dependency in acceptance gates.
