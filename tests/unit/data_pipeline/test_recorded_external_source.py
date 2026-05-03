@@ -454,6 +454,34 @@ def test_recorded_external_source_fails_closed_on_non_monotonic_timestamps(
         RecordedExternalCandleSource(manifest_path).load_dataset()
 
 
+def test_recorded_external_source_fails_closed_on_duplicate_timestamps(
+    tmp_path: Path,
+) -> None:
+    data_path = tmp_path / "recorded.json"
+    data_path.write_text(json.dumps({"bars": [_row(30), _row(30)]}), encoding="utf-8")
+    manifest_path = _write_manifest(tmp_path, files=[{"path": data_path.name}])
+
+    with pytest.raises(RecordedExternalDataError, match=r"^\[data\].*duplicate"):
+        RecordedExternalCandleSource(manifest_path).load_dataset()
+
+
+def test_recorded_external_source_fails_closed_on_session_gap_mismatch(
+    tmp_path: Path,
+) -> None:
+    data_path = tmp_path / "recorded.json"
+    data_path.write_text(json.dumps({"bars": [_row(30), _row(32)]}), encoding="utf-8")
+    manifest_path = _write_manifest(
+        tmp_path,
+        files=[{"path": data_path.name}],
+        dataset_overrides={
+            "data_watermark": datetime(2026, 5, 1, 13, 32, tzinfo=UTC).isoformat()
+        },
+    )
+
+    with pytest.raises(RecordedExternalDataError, match=r"^\[data\].*session continuity"):
+        RecordedExternalCandleSource(manifest_path).load_dataset()
+
+
 def test_recorded_external_source_fails_closed_on_open_bar(tmp_path: Path) -> None:
     data_path = tmp_path / "recorded.json"
     data_path.write_text(json.dumps({"bars": [_row(30, closed=False)]}), encoding="utf-8")

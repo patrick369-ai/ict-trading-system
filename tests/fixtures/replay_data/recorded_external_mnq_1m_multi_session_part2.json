@@ -1,0 +1,45 @@
+{
+  "external_source": "tradingview_recorded_export",
+  "source_schema": "tradingview_ohlcv_v1",
+  "symbol": "MNQ",
+  "interval": "1",
+  "timezone": "UTC",
+  "bars": [
+    {
+      "time": "2026-05-02T04:00:00+00:00",
+      "open": "18398.25",
+      "high": "18407.00",
+      "low": "18396.50",
+      "close": "18406.75",
+      "Volume": "100",
+      "closed": true
+    },
+    {
+      "time": "2026-05-02T04:01:00+00:00",
+      "open": "18406.75",
+      "high": "18412.25",
+      "low": "18400.25",
+      "close": "18411.50",
+      "Volume": "100",
+      "closed": true
+    },
+    {
+      "time": "2026-05-02T04:02:00+00:00",
+      "open": "18411.50",
+      "high": "18415.00",
+      "low": "18405.25",
+      "close": "18413.75",
+      "Volume": "100",
+      "closed": true
+    },
+    {
+      "time": "2026-05-02T04:03:00+00:00",
+      "open": "18413.75",
+      "high": "18421.50",
+      "low": "18409.75",
+      "close": "18418.25",
+      "Volume": "100",
+      "closed": true
+    }
+  ]
+}

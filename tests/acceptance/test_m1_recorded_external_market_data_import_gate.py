@@ -49,6 +49,7 @@ from tests.fixtures.m1_unicorn_replay import SCENARIO_ID as UNICORN_SCENARIO_ID
 from tests.fixtures.m1_unicorn_replay import m1_unicorn_bullish_replay_fixture
 
 ROLLOVER_MATRIX_DATASET_ID = "m1-es-5m-session-rollover-matrix"
+MULTI_SESSION_CONTINUITY_DATASET_ID = "m1-mnq-1m-multi-session-continuity-gate"
 
 
 def test_recorded_external_json_and_csv_sources_drive_unicorn_and_ote_replay_gates() -> None:
@@ -95,9 +96,13 @@ def test_recorded_external_manifest_matrix_hydrates_rollover_boundaries() -> Non
     source = RecordedExternalCandleSource(M1_RECORDED_EXTERNAL_MARKET_DATA_MANIFEST_PATH)
     datasets = [source.load_dataset(dataset_id) for dataset_id in source.dataset_ids]
 
-    if {UNICORN_SCENARIO_ID, OTE_SCENARIO_ID, ROLLOVER_MATRIX_DATASET_ID} - set(
-        source.dataset_ids
-    ):
+    expected_datasets = {
+        UNICORN_SCENARIO_ID,
+        OTE_SCENARIO_ID,
+        ROLLOVER_MATRIX_DATASET_ID,
+        MULTI_SESSION_CONTINUITY_DATASET_ID,
+    }
+    if expected_datasets - set(source.dataset_ids):
         _fail(
             "data",
             f"recorded manifest matrix is missing expected datasets: {source.dataset_ids}",
@@ -105,6 +110,7 @@ def test_recorded_external_manifest_matrix_hydrates_rollover_boundaries() -> Non
 
     for dataset in datasets:
         _assert_recorded_external_data_ready(dataset)
+        _assert_session_continuity(dataset)
         if dataset.series.symbol != dataset.series.candles[0].symbol:
             _fail("data", f"dataset {dataset.dataset_id} did not preserve symbol")
         if dataset.series.timeframe != dataset.series.candles[0].timeframe:
@@ -142,6 +148,37 @@ def test_recorded_external_manifest_matrix_hydrates_rollover_boundaries() -> Non
     ]
     if local_dates[0] == local_dates[-1]:
         _fail("data", "session rollover matrix must cross the local session date boundary")
+
+
+def test_recorded_external_multi_session_dataset_hydrates_snapshot_and_unicorn_gate() -> None:
+    source = RecordedExternalCandleSource(M1_RECORDED_EXTERNAL_MARKET_DATA_MANIFEST_PATH)
+    dataset = source.load_dataset(MULTI_SESSION_CONTINUITY_DATASET_ID)
+
+    _assert_recorded_external_data_ready(dataset)
+    _assert_session_continuity(dataset)
+    session_tz = ZoneInfo(dataset.session_timezone)
+    local_dates = {
+        candle.ts_utc.astimezone(session_tz).date() for candle in dataset.series.candles
+    }
+    if len(local_dates) < 2:
+        _fail("data", "multi-session fixture must cross local session date boundary")
+
+    fixture = m1_unicorn_bullish_replay_fixture(dataset)
+    snapshot = fixture.build_snapshot()
+    plan = fixture.build_trading_plan(snapshot)
+
+    _assert_snapshot_ready(snapshot, dataset)
+    _assert_lifecycle_result(
+        snapshot,
+        plan,
+        run_unicorn_trading_flow(
+            snapshot,
+            plan,
+            account_equity=Decimal("100000"),
+            decided_at=snapshot.as_of,
+        ),
+        SetupModel.UNICORN,
+    )
 
 
 @pytest.mark.parametrize(
@@ -202,6 +239,20 @@ def test_recorded_external_manifest_matrix_hydrates_rollover_boundaries() -> Non
             {},
             {},
             "strictly increasing",
+        ),
+        (
+            "duplicate_bars",
+            [{"minute": 30}, {"minute": 30}],
+            {},
+            {},
+            "duplicate candle timestamp",
+        ),
+        (
+            "session_gap_mismatch",
+            [{"minute": 30}, {"minute": 32}],
+            {},
+            {},
+            "session continuity gap mismatch",
         ),
         (
             "open_bar",
@@ -295,6 +346,18 @@ def _assert_recorded_external_data_ready(dataset: RecordedExternalCandleDataset)
         _fail("data", f"recorded external candles have unexpected source tags: {bad_sources}")
     if any(not candle.is_closed for candle in dataset.series.candles):
         _fail("data", "recorded external import must reject open / moving bars")
+
+
+def _assert_session_continuity(dataset: RecordedExternalCandleDataset) -> None:
+    expected_step = timedelta(seconds=dataset.series.timeframe.seconds())
+    candles = dataset.series.candles
+    gaps = [
+        (previous.ts_utc, current.ts_utc)
+        for previous, current in zip(candles, candles[1:], strict=False)
+        if current.ts_utc - previous.ts_utc != expected_step
+    ]
+    if gaps:
+        _fail("data", f"recorded session continuity gaps did not fail closed: {gaps}")
 
 
 def _assert_snapshot_ready(
