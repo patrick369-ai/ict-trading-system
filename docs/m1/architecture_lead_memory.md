@@ -172,6 +172,14 @@ Runtime：
 - `INN-51`: `[M1][DATA] 扩展 recorded session continuity 与 snapshot hydration gate`
 - `INN-52`: `[M1][EXECUTION] 强化 fake broker idempotency / out-of-order command guard`
 - `INN-53`: `[M1][QA] 建立第九批 focused regression matrix 与 offline activation runbook`
+- `INN-54`: `[M1][DATA] 体检用户提供 NQ 06-26 1M 历史K线并评估 replay 接入`
+- `INN-55`: `[M1][DATA] 接入用户 NQ 06-26 1M 真实历史数据小型 replay slice`
+- `INN-56`: `[M1][QA] 创建 NQ 06-26 real-data slice fixture 并接入 replay gate`，duplicate backlog，不激活
+- `INN-57`: `[M1][LEAD] 第十批 Bar-driven replay 架构边界与全员上下文同步`
+- `INN-58`: `[M1][DATA] 建立本地历史 K 线 bar-stream replay 输入层`
+- `INN-59`: `[M1][FLOW] 建立 M1BarDrivenRunner 薄闭环入口`
+- `INN-60`: `[M1][STRUCTURE] 审查 bar-driven snapshot / detector 输入边界`
+- `INN-61`: `[M1][QA] 第十批 bar-driven replay acceptance 与 regression 收口`
 
 当前状态：
 
@@ -210,6 +218,14 @@ Runtime：
 - `INN-49` 已完成第八批完成态收口与第九批 offline candidate work order 规划，并由 `Main Session Codex` 合入 PR #48, `main@1f4978643c3633f5bb1b975ec42977a45f64e1e3`。
 - `INN-50` / `INN-51` / `INN-52` / `INN-53` 已由 `Main Session Codex` 于 2026-05-03 14:27:38 CST 创建，并按依赖顺序激活、review、merge、标记 done；PR #51 through #54 均已 merged，最新主线为 `main@795a84d2d6397b93fe58b0d19ef9296214f90359`。
 - 主会话 ninth-batch in-review stage archive 已写入 `docs/session_breaks/2026-05-03-m1-ninth-batch-in-review-stage-archive.md`；ninth-batch completion handoff 已写入 `docs/session_breaks/2026-05-03-m1-ninth-batch-completion-handoff.md`。最终 readiness 为 `204 passed`，保留 1 个既有 `asyncio_mode` warning。
+- 主会话 real-data slice handoff 已合入 `main@51a1fb8` (`Document M1 real-data slice handoff`)。`INN-54` / `INN-55` 已完成用户 `NQ 06-26` 1m raw CSV 只读体检与 20-row small slice fixture 接入；`INN-56` 是 duplicate backlog，不激活。
+- `INN-57` 于 2026-05-03 22:41:08 CST / `2026-05-03T22:41:08+08:00` 由 `ict-architecture-lead` 启动，负责第十批 `bar-driven replay` 架构边界、agent context、CCR 判断和台账同步。
+- 第十批目标链路：`Local historical Candle stream -> M1BarDrivenRunner -> existing snapshot / plan / setup / risk / order / execution / position / review chain -> ReplayAuditSummary / artifact-friendly output`。本批是 offline / deterministic / local replay，不是 live feed。
+- `INN-58` local historical bar stream：assignee `ict-qa-replay`，status `done`，branch `m1-inn-58-local-historical-bar-stream`，merged as `main@299fb04`。
+- `INN-59` `M1BarDrivenRunner` thin orchestration：assignee `ict-trading-flow`，status `done`，branch `m1-inn-59-m1-bar-driven-runner`，merged as `main@6c15ce0`。
+- `INN-60` snapshot / detector input boundary review：assignee `ict-market-structure`，status `done`，branch `m1-inn-60-bar-driven-snapshot-boundary-review`，read-only，no CCR。
+- `INN-61` tenth-batch bar-driven regression readiness：assignee `ict-qa-replay`，status `backlog`，branch `m1-inn-61-tenth-batch-bar-driven-regression-readiness`；现在具备激活前置条件，但必须由 `Main Session Codex` 显式重检 latest main / open CCR / scope 后切状态。
+- 当前第十批薄闭环不需要 CCR：bar stream 复用现有 `Candle` / `CandleSeries`，runner 是 orchestration / replay entry，输出复用 `ReplayAuditSummary` 或 issue-local result envelope，不新增跨 context contract 字段或状态语义。若后续需要新增 runner output、snapshot candle window、plan / execution / position / review 字段，或改变状态语义，必须先提交 CCR。
 - `INN-16` 继续作为 Lead 工作台账历史记录；后续以具体 Lead issue 和 session break 同步恢复上下文。
 
 ## 9. 你的职责
@@ -355,3 +371,24 @@ docs/m1/architecture_lead_memory.md
 4. `INN-53`: `[M1][QA] 建立第九批 focused regression matrix 与 offline activation runbook`，owner `ict-qa-replay`，branch `m1-inn-53-ninth-batch-regression-readiness`，status `done`，PR #54。
 
 第九批继续保持 fake / recorded / local boundary；真实 external LLM、live / network market data、MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API / feed、token、secret、vendor account、broker account、captcha、交易权限和真实订单仍未授权。当前无 open CCR；若后续候选实施需要新增 narrative / plan、data / snapshot、execution / position / review contract 字段或状态语义，必须先提交 CCR。
+
+第十批 `bar-driven replay` 已由用户批准并由 `Main Session Codex` 创建执行 issue。该批不改变 M1 主链路，只把统一入口从一次性 replay / scattered acceptance nodes 调整为逐根 closed bar 驱动：
+
+```text
+Local historical Candle stream
+  -> M1BarDrivenRunner
+  -> existing snapshot / plan / setup / risk / order / execution / position / review chain
+  -> ReplayAuditSummary / artifact-friendly output
+```
+
+第十批职责边界：
+
+1. `ict-qa-replay`: `INN-58`，local historical bar-stream / fixtures / data-stage tests；不实现 runner，不改 trading semantics。
+2. `ict-trading-flow`: `INN-59`，`M1BarDrivenRunner` 薄闭环 orchestration；复用 existing flow / paper-sim / lifecycle / observability，不接 live feed 或 broker。
+3. `ict-market-structure`: `INN-60`，snapshot / detector 输入边界审查；不实现 setup、risk、order、runner 或 data stream。
+4. `ict-qa-replay`: `INN-61`，第十批 acceptance / regression 收口；保持 backlog，等待 `Main Session Codex` 显式激活。
+5. `Main Session Codex`: 总架构、编排、review、merge、Feishu / session break / final status。
+
+第十批当前 CCR 判断：不需要新增 CCR。触发 CCR 的条件是新增或改变 contract-facing runner output、`CandleSeries`、`MarketStateSnapshot`、`TradingPlan`、`ExecutionReport`、`PositionState`、`TradeReview` 字段或状态语义，或要求 detector / snapshot 对 raw real-data stream 暴露新的跨 context evidence model。
+
+第十批 no-go 仍保持：不接 live TradingView、MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API / feed、token、secret、vendor account、broker account、captcha、订阅权限、交易权限或真实订单；不提交 full raw CSV / full canonical CSV；不把 fake / recorded / local evidence 写成 live capability。

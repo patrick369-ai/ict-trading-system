@@ -95,6 +95,14 @@ Project purpose:
 | `INN-51` | `87f9f4fd-f853-4eab-bee2-310a3806af4e` | `[M1][DATA] 扩展 recorded session continuity 与 snapshot hydration gate` | `ict-qa-replay` |
 | `INN-52` | `19098b79-afa4-46ec-9187-3f57cb3192df` | `[M1][EXECUTION] 强化 fake broker idempotency / out-of-order command guard` | `ict-trading-flow` |
 | `INN-53` | `896f7bd0-0796-4085-9a9d-045a8b67bf5b` | `[M1][QA] 建立第九批 focused regression matrix 与 offline activation runbook` | `ict-qa-replay` |
+| `INN-54` | `39aa9b41-ff9a-4009-acba-72594c84e347` | `[M1][DATA] 体检用户提供 NQ 06-26 1M 历史K线并评估 replay 接入` | `ict-qa-replay` |
+| `INN-55` | `41c8e196-17a9-464d-919c-f3d482fdbbe5` | `[M1][DATA] 接入用户 NQ 06-26 1M 真实历史数据小型 replay slice` | `ict-qa-replay` |
+| `INN-56` | `b22faf42-a732-4cfa-824d-f5230bbdb4b8` | `[M1][QA] 创建 NQ 06-26 real-data slice fixture 并接入 replay gate` | duplicate; do not activate |
+| `INN-57` | `ae719afa-cbb6-4242-af00-54f858ad0a10` | `[M1][LEAD] 第十批 Bar-driven replay 架构边界与全员上下文同步` | Architecture Lead / `ict-architecture-lead` |
+| `INN-58` | `d8af48ee-5df6-4a4f-972b-7e4166f23f96` | `[M1][DATA] 建立本地历史 K 线 bar-stream replay 输入层` | `ict-qa-replay` |
+| `INN-59` | `a5469bbb-fddc-471c-aa2b-13544cfabfe3` | `[M1][FLOW] 建立 M1BarDrivenRunner 薄闭环入口` | `ict-trading-flow` |
+| `INN-60` | `0ba0505e-37e9-4019-8014-ab8b9f2f5d6e` | `[M1][STRUCTURE] 审查 bar-driven snapshot / detector 输入边界` | `ict-market-structure` |
+| `INN-61` | `280ae9fc-868f-4140-87ec-98aab0c1118e` | `[M1][QA] 第十批 bar-driven replay acceptance 与 regression 收口` | `ict-qa-replay` |
 
 ## 6. Assignment Gate
 
@@ -168,15 +176,28 @@ Project purpose:
 - 第八批 post-merge readiness baseline：`python -m pytest tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance -q` -> `186 passed, 1 warning`；保留 warning 是既有 `asyncio_mode` warning。
 - 当前不需要新增 CCR；若第八批之后需要新增 narrative / plan、data / snapshot、execution / position / review contract 字段或状态语义，必须先提交 CCR。
 
-`INN-49` / 第九批创建与激活状态：
+`INN-49` / 第九批完成状态：
 
 - `INN-49` 由 `ict-architecture-lead` 于 2026-05-03 14:14:19 CST 确认最新时间后启动，只做第八批完成态收口和下一批 offline candidate work orders 规划；PR #48 merged as `main@1f4978643c3633f5bb1b975ec42977a45f64e1e3`，status `done`。
 - `INN-50` / `INN-51` / `INN-52` / `INN-53` 已由 `Main Session Codex` 于 2026-05-03 14:27:38 CST 创建。
-- `INN-50` offline LLM provider preflight / redaction gate：status `in_progress`，assignee `ict-trading-flow`，branch `m1-inn-50-offline-llm-provider-preflight`。
-- `INN-51` recorded session continuity / snapshot hydration gate：status `in_progress`，assignee `ict-qa-replay`，branch `m1-inn-51-recorded-session-continuity-gate`。
-- `INN-52` fake broker idempotency / out-of-order command guard：status `backlog`，assignee `ict-trading-flow`，branch `m1-inn-52-fake-broker-idempotency-guard`，wait for `INN-50` completion。
-- `INN-53` ninth-batch regression readiness：status `backlog`，assignee `ict-qa-replay`，branch `m1-inn-53-ninth-batch-regression-readiness`，final QA issue after `INN-50` / `INN-51` / `INN-52` merge。
-- 下一批仍保持 fake / recorded / local boundary；真实 external LLM、live / network data、broker / vendor account、token、secret、broker API 或真实订单仍未授权。
+- `INN-50` offline LLM provider preflight / redaction gate：status `done`，assignee `ict-trading-flow`，branch `m1-inn-50-offline-llm-provider-preflight`，PR #51 merged as `main@95c1611167c1bbb372bf9e4c14edf02f6c40ffda`。
+- `INN-51` recorded session continuity / snapshot hydration gate：status `done`，assignee `ict-qa-replay`，branch `m1-inn-51-recorded-session-continuity-gate`，PR #52 merged as `main@20bd29dc71c0b26b257ccbadf468e190cb544c9a`。
+- `INN-52` fake broker idempotency / out-of-order command guard：status `done`，assignee `ict-trading-flow`，branch `m1-inn-52-fake-broker-idempotency-guard`，PR #53 merged as `main@88fe8edbc463c4e24596275b93acf1a526d28ca6`。
+- `INN-53` ninth-batch regression readiness：status `done`，assignee `ict-qa-replay`，branch `m1-inn-53-ninth-batch-regression-readiness`，PR #54 merged as `main@795a84d2d6397b93fe58b0d19ef9296214f90359`。
+- Ninth-batch completion handoff PR #55 merged as `main@167280acdb04bfb945f61e2716284276c433739b`。
+- 第九批最终 readiness baseline 为 `204 passed, 1 warning`，保留既有 `asyncio_mode` warning。
+
+Real-data slice / 第十批创建与激活状态：
+
+- `INN-54` 只读体检用户 `/mnt/c/Users/Patrick/Downloads/NQ_06-26_1M.csv`，status `done`，未提交 full raw CSV。
+- `INN-55` 接入 `NQ 06-26` 1m real historical small slice，status `done`，latest baseline `main@51a1fb8` includes `docs/session_breaks/2026-05-03-m1-real-data-slice-handoff.md`。
+- `INN-56` 是 duplicate backlog issue，保持不激活。
+- `INN-57` 由 `ict-architecture-lead` 于 2026-05-03 22:41:08 CST / `2026-05-03T22:41:08+08:00` 启动，负责第十批 `bar-driven replay` 架构边界、agent context、CCR 判断和台账同步。
+- `INN-58` local historical bar stream：status `done`，assignee `ict-qa-replay`，branch `m1-inn-58-local-historical-bar-stream`，merged as `main@299fb04`。
+- `INN-59` `M1BarDrivenRunner` thin orchestration：status `done`，assignee `ict-trading-flow`，branch `m1-inn-59-m1-bar-driven-runner`，merged as `main@6c15ce0`。
+- `INN-60` snapshot / detector input boundary review：status `done`，assignee `ict-market-structure`，branch `m1-inn-60-bar-driven-snapshot-boundary-review`，read-only，no CCR。
+- `INN-61` tenth-batch bar-driven regression readiness：status `backlog`，assignee `ict-qa-replay`，branch `m1-inn-61-tenth-batch-bar-driven-regression-readiness`，eligible for explicit activation by `Main Session Codex` after latest main / CCR / scope recheck。
+- 第十批目标是 `bar-driven replay`，不是 live feed；真实 external LLM、live / network data、MCP realtime、broker feed、TV paper broker、Tradovate、broker / vendor account、token、secret、broker API、交易权限或真实订单仍未授权。
 
 Gate 规则：
 
@@ -187,7 +208,8 @@ Gate 规则：
 - 已完成的 `INN-35` / `INN-36` / `INN-37` / `INN-38` 不再重新激活。
 - 已完成的 `INN-39` / `INN-40` / `INN-41` / `INN-42` / `INN-43` 不再重新激活。
 - `INN-44` 是治理 / planning issue，不是实现授权；第八批执行 issue 已由 `Main Session Codex` 单独创建、激活、review、merge 并切为 `done`。下一批仍必须单独确认 issue、owner、branch、write scope、forbidden scope 和 activation guard。
-- `INN-49` 是治理 / planning issue，不是实现授权；`INN-50` / `INN-51` 已由主会话创建并激活，`INN-52` / `INN-53` 已创建但保持 `backlog`，不得作为启动信号。
+- `INN-49` 是治理 / planning issue，不是实现授权；第九批执行 issue 已由 `Main Session Codex` 单独创建、激活、review、merge 并切为 `done`。
+- `INN-57` 是治理 / planning issue，不是 runner 实现授权；`INN-58` / `INN-59` / `INN-60` 已由 `Main Session Codex` 单独创建、激活、review、merge / 收口并切为 `done`，`INN-61` 已创建但保持 `backlog`，只有主会话显式切状态才作为启动信号。
 - 不通过 issue comment 中的 agent mention 启动下一批，除非用户明确要求并由 `Main Session Codex` 执行。
 
 ## 6.1 Activity Attribution
@@ -248,6 +270,12 @@ m1-inn-50-offline-llm-provider-preflight
 m1-inn-51-recorded-session-continuity-gate
 m1-inn-52-fake-broker-idempotency-guard
 m1-inn-53-ninth-batch-regression-readiness
+m1-inn-55-user-nq-realdata-slice
+m1-inn-57-tenth-batch-bar-driven-planning
+m1-inn-58-local-historical-bar-stream
+m1-inn-59-m1-bar-driven-runner
+m1-inn-60-bar-driven-snapshot-boundary-review
+m1-inn-61-tenth-batch-bar-driven-regression-readiness
 ```
 
 如果 Git ref namespace 明确支持目录型分支，可使用 `m1/inn-15-contracts` 形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。
