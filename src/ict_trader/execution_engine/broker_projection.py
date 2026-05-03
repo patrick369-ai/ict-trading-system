@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
-from ..adapters.broker.evidence import FakeBrokerEvidence, FakeBrokerEvidenceStatus
+from ..adapters.broker.evidence import (
+    FakeBrokerEvidence,
+    FakeBrokerEvidenceKind,
+    FakeBrokerEvidenceStatus,
+)
 from ..order_engine.models import OrderIntent, OrderIntentStatus
 from ..risk_engine.models import RiskDecision, RiskDecisionStatus
 from .models import ExecutionReport, ExecutionReportStatus, ExecutionSource
@@ -18,6 +23,9 @@ _EVIDENCE_STATUS_TO_REPORT_STATUS: dict[
     FakeBrokerEvidenceStatus,
     ExecutionReportStatus,
 ] = {
+    FakeBrokerEvidenceStatus.COMMAND_REQUESTED: ExecutionReportStatus.REJECTED,
+    FakeBrokerEvidenceStatus.COMMAND_ACCEPTED: ExecutionReportStatus.ACCEPTED,
+    FakeBrokerEvidenceStatus.COMMAND_REJECTED: ExecutionReportStatus.REJECTED,
     FakeBrokerEvidenceStatus.ADAPTER_REJECTED: ExecutionReportStatus.REJECTED,
     FakeBrokerEvidenceStatus.BROKER_REJECTED: ExecutionReportStatus.REJECTED,
     FakeBrokerEvidenceStatus.SUBMISSION_ACCEPTED: ExecutionReportStatus.ACCEPTED,
@@ -27,6 +35,58 @@ _EVIDENCE_STATUS_TO_REPORT_STATUS: dict[
     FakeBrokerEvidenceStatus.CANCELLED: ExecutionReportStatus.CANCELLED,
     FakeBrokerEvidenceStatus.EXPIRED: ExecutionReportStatus.EXPIRED,
     FakeBrokerEvidenceStatus.AMBIGUOUS: ExecutionReportStatus.REJECTED,
+}
+
+_EVIDENCE_STATUS_ALLOWED_KINDS: dict[
+    FakeBrokerEvidenceStatus,
+    frozenset[FakeBrokerEvidenceKind],
+] = {
+    FakeBrokerEvidenceStatus.COMMAND_REQUESTED: frozenset(
+        {FakeBrokerEvidenceKind.BROKER_SUBMISSION}
+    ),
+    FakeBrokerEvidenceStatus.COMMAND_ACCEPTED: frozenset(
+        {FakeBrokerEvidenceKind.BROKER_SUBMISSION}
+    ),
+    FakeBrokerEvidenceStatus.COMMAND_REJECTED: frozenset(
+        {FakeBrokerEvidenceKind.BROKER_REJECTION}
+    ),
+    FakeBrokerEvidenceStatus.ADAPTER_REJECTED: frozenset(
+        {FakeBrokerEvidenceKind.BROKER_REJECTION}
+    ),
+    FakeBrokerEvidenceStatus.BROKER_REJECTED: frozenset(
+        {FakeBrokerEvidenceKind.BROKER_REJECTION}
+    ),
+    FakeBrokerEvidenceStatus.SUBMISSION_ACCEPTED: frozenset(
+        {
+            FakeBrokerEvidenceKind.BROKER_SUBMISSION,
+            FakeBrokerEvidenceKind.BROKER_ORDER_EVENT,
+        }
+    ),
+    FakeBrokerEvidenceStatus.ORDER_CONFIRMED: frozenset(
+        {
+            FakeBrokerEvidenceKind.BROKER_ORDER,
+            FakeBrokerEvidenceKind.BROKER_ORDER_EVENT,
+        }
+    ),
+    FakeBrokerEvidenceStatus.PARTIALLY_FILLED: frozenset(
+        {FakeBrokerEvidenceKind.BROKER_FILL}
+    ),
+    FakeBrokerEvidenceStatus.FILLED: frozenset({FakeBrokerEvidenceKind.BROKER_FILL}),
+    FakeBrokerEvidenceStatus.CANCELLED: frozenset(
+        {
+            FakeBrokerEvidenceKind.BROKER_ORDER,
+            FakeBrokerEvidenceKind.BROKER_ORDER_EVENT,
+        }
+    ),
+    FakeBrokerEvidenceStatus.EXPIRED: frozenset(
+        {
+            FakeBrokerEvidenceKind.BROKER_ORDER,
+            FakeBrokerEvidenceKind.BROKER_ORDER_EVENT,
+        }
+    ),
+    FakeBrokerEvidenceStatus.AMBIGUOUS: frozenset(
+        {FakeBrokerEvidenceKind.BROKER_REJECTION}
+    ),
 }
 
 
@@ -139,6 +199,12 @@ def _evidence_consistency_rejection_reasons(
     evidence: FakeBrokerEvidence,
     report_status: ExecutionReportStatus,
 ) -> list[str]:
+    allowed_kinds = _EVIDENCE_STATUS_ALLOWED_KINDS[evidence.status]
+    if evidence.kind not in allowed_kinds:
+        allowed = ", ".join(sorted(kind.value for kind in allowed_kinds))
+        return [
+            f"{evidence.status.value} broker evidence kind must be one of: {allowed}",
+        ]
     if report_status == ExecutionReportStatus.FILLED:
         if evidence.cumulative_filled_quantity != order_intent.quantity:
             return ["filled broker evidence quantity must equal OrderIntent.quantity"]
@@ -151,6 +217,10 @@ def _evidence_consistency_rejection_reasons(
 
 
 def _non_fill_rejection_reasons(evidence: FakeBrokerEvidence) -> list[str]:
+    if evidence.status == FakeBrokerEvidenceStatus.COMMAND_REQUESTED:
+        return [
+            "broker command request is not accepted execution evidence",
+        ]
     if evidence.status == FakeBrokerEvidenceStatus.AMBIGUOUS:
         return [
             *evidence.status_reasons,
@@ -173,9 +243,63 @@ def _rejected_report(
         status=ExecutionReportStatus.REJECTED,
         source=ExecutionSource.BROKER,
         reported_at=reported_at,
-        rejection_reasons=reasons,
+        rejection_reasons=_contract_safe_rejection_reasons(reasons, evidence),
         raw_ref=evidence.ref,
     )
+
+
+def _contract_safe_rejection_reasons(
+    reasons: list[str],
+    evidence: FakeBrokerEvidence,
+) -> list[str]:
+    private_fragments = _private_broker_fragments(evidence)
+    safe: list[str] = []
+    withheld_private_reason = False
+
+    for reason in reasons:
+        if not reason.strip():
+            continue
+        if any(fragment in reason for fragment in private_fragments):
+            withheld_private_reason = True
+            continue
+        safe.append(reason)
+
+    if withheld_private_reason:
+        safe.append("broker adapter diagnostic withheld from contract projection")
+    if not safe:
+        safe.append("broker evidence failed closed")
+    return safe
+
+
+def _private_broker_fragments(evidence: FakeBrokerEvidence) -> set[str]:
+    fragments: set[str] = set()
+    for value in (
+        evidence.private_native_order_id,
+        evidence.private_account_id,
+        evidence.private_dom_text,
+        evidence.private_adapter_state,
+    ):
+        _collect_private_fragment(fragments, value)
+    _collect_private_fragment(fragments, evidence.private_raw_payload)
+    return fragments
+
+
+def _collect_private_fragment(fragments: set[str], value: Any) -> None:
+    if value is None:
+        return
+    if isinstance(value, dict):
+        _collect_private_fragment(fragments, repr(value))
+        for key, item in value.items():
+            _collect_private_fragment(fragments, key)
+            _collect_private_fragment(fragments, item)
+        return
+    if isinstance(value, (list, tuple, set)):
+        for item in value:
+            _collect_private_fragment(fragments, item)
+        return
+    text = str(value)
+    if len(text) >= 4:
+        fragments.add(text)
 
 
 __all__ = ["project_fake_broker_evidence_to_execution_report"]

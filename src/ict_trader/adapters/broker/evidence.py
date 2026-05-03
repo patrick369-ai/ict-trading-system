@@ -27,6 +27,9 @@ class FakeBrokerEvidenceKind(StrEnum):
 
 
 class FakeBrokerEvidenceStatus(StrEnum):
+    COMMAND_REQUESTED = "command_requested"
+    COMMAND_ACCEPTED = "command_accepted"
+    COMMAND_REJECTED = "command_rejected"
     ADAPTER_REJECTED = "adapter_rejected"
     BROKER_REJECTED = "broker_rejected"
     SUBMISSION_ACCEPTED = "submission_accepted"
@@ -115,6 +118,7 @@ class FakeBrokerEvidence(BaseModel):
                 raise ValueError(f"{self.status.value} evidence cannot include slippage")
 
         if self.status in {
+            FakeBrokerEvidenceStatus.COMMAND_REJECTED,
             FakeBrokerEvidenceStatus.ADAPTER_REJECTED,
             FakeBrokerEvidenceStatus.BROKER_REJECTED,
             FakeBrokerEvidenceStatus.AMBIGUOUS,
