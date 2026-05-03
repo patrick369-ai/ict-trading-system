@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v15 through `INN-53`; ninth-batch offline readiness verified
+Status: Draft v16 through `INN-55`; user NQ real-data slice fixture added
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -51,11 +51,40 @@ Latest `INN-53` local verification on 2026-05-03 15:13 CST /
 python -m pytest tests/acceptance
 ```
 
+`INN-55` user NQ real-data slice focused check:
+
+```bash
+python -m pytest tests/unit/data_pipeline/test_local_historical_source.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py
+```
+
+该 check 只使用版本化本地 fixture：
+
+```text
+tests/fixtures/replay_data/local_historical_manifest.json
+  dataset_id: m1-user-nq-06-26-1m-realdata-slice
+  -> tests/fixtures/replay_data/local_historical_nq_06_26_1m_realdata_slice.csv
+```
+
+Boundary and data policy:
+
+- 原始用户 CSV SHA256:
+  `3a3c83102c8923eac0c3939fc69b33099d166b1a35bb103213abc6fd8018700d`。
+- 不提交 full raw CSV 或 full canonical CSV；repo 只保留 20-row small slice。
+- Canonical timestamp policy:
+  `America/New_York` wall-clock bar close/end label -> minus one minute -> UTC open
+  `ts_utc`。
+- Slice window:
+  `2026-03-20T13:30:00+00:00` through `2026-03-20T13:49:00+00:00`；
+  `data_watermark=2026-03-20T13:49:00+00:00`。
+- 该 fixture 不代表 live feed、broker feed、MCP realtime、external API、paper broker、
+  broker account、trading permission 或真实订单接入。
+- 真实数据 window 必须避免跨越已知缺口；验收断言 strict 1m continuity，不能静默补齐缺口。
+
 第九批 focused regression matrix：
 
 | Stage | Primary local command | Coverage | Failure owner / first check |
 | --- | --- | --- | --- |
-| data | `python -m pytest tests/unit/data_pipeline tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py` | deterministic replay fixture、local historical manifest、`INN-41` recorded external manifest matrix、`INN-46` recorded vendor manifest / columnar payload normalization、`INN-51` multi-session continuity / gap fail-closed、nested metadata guard、manifest containment / symlink guard、multi-symbol / multi-timeframe JSON / CSV hydration、session rollover、data quality fail-closed | fixture source、manifest metadata、resolved path containment、UTC timestamp、OHLC、closedness、symbol / timeframe、session timezone、session continuity、watermark、`CandleSeries` source tags |
+| data | `python -m pytest tests/unit/data_pipeline tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py` | deterministic replay fixture、local historical manifest、`INN-55` user NQ real-data small slice、`INN-41` recorded external manifest matrix、`INN-46` recorded vendor manifest / columnar payload normalization、`INN-51` multi-session continuity / gap fail-closed、nested metadata guard、manifest containment / symlink guard、multi-symbol / multi-timeframe JSON / CSV hydration、session rollover、data quality fail-closed | fixture source、manifest metadata、resolved path containment、UTC timestamp、OHLC、closedness、symbol / timeframe、session timezone、session continuity、watermark、`CandleSeries` source tags |
 | snapshot | `python -m pytest tests/acceptance/test_m1_unicorn_detector_snapshot_gate.py tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py` | `MarketStructureEvent` projection、`MarketStateSnapshot` refs、recent candles、latest price from local / recorded `CandleSeries`、`INN-51` multi-session snapshot hydration | snapshot builder、fixture evidence refs、recent candle hydration、latest price、build warnings、snapshot-visible ref resolution |
 | plan / narrative | `python -m pytest tests/unit/adapters/test_llm_provider_preflight.py tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_structured_narrative_plan_gate.py tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py` | deterministic profile input、`INN-40` fake / recorded LLM multi-response envelope、`INN-45` offline prompt / response orchestration harness、`INN-50` offline provider preflight / redaction sentinel、stable rejection taxonomy、`MarketNarrative`、`TradingPlanBuildResult` accepted / rejected、rejected-plan no-flow guard、DOL ref validation | provider request schema、redaction sentinel、forbidden provider field suppression、prompt / response envelope schema、offline response order、profile input、taxonomy code、builder rejection reasons、snapshot-visible DOL |
 | setup | `python -m pytest tests/unit/trading_flow tests/acceptance/test_m1_unicorn_full_flow_replay_gate.py tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py` | Unicorn / OTE `SetupDecision` and `TradeCandidate` | setup fail-closed conditions、evidence refs、allowed setup |

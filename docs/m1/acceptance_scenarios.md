@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v15 through `INN-53`; ninth-batch offline readiness verified
+Status: Draft v16 through `INN-55`; user NQ real-data slice fixture added
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -524,7 +524,17 @@ Fixture source:
 tests/fixtures/replay_data/local_historical_manifest.json
   -> tests/fixtures/replay_data/local_historical_unicorn.json
   -> tests/fixtures/replay_data/local_historical_ote.csv
+  -> tests/fixtures/replay_data/local_historical_nq_06_26_1m_realdata_slice.csv
 ```
+
+`INN-55` adds a small versioned real historical slice for `NQ 06-26` 1m. It is derived from
+the user-provided raw CSV with SHA256
+`3a3c83102c8923eac0c3939fc69b33099d166b1a35bb103213abc6fd8018700d`; the full raw file and
+full canonical CSV are not committed. The canonical timestamp policy is
+`America/New_York` wall-clock bar close/end label minus one minute, converted to UTC
+open-time `ts_utc`. The committed slice covers `2026-03-20T13:30:00+00:00` through
+`2026-03-20T13:49:00+00:00` and must remain strictly 1m continuous; gaps are not silently
+filled.
 
 Hydration path:
 
@@ -558,6 +568,9 @@ Manifest v1 requires:
 Required scenarios:
 
 - local JSON / CSV / manifest source hydrates `CandleSeries` and drives Unicorn / OTE replay gates.
+- user `NQ 06-26` real-data small slice hydrates canonical `CandleSeries` with `UTC` open-time
+  timestamps, `America/New_York` session metadata, strict 1m ordering, OHLCV, closed bars,
+  source tags and `data_watermark`.
 - invalid OHLC, missing fields, unordered timestamps, symbol / timeframe mismatch, or timezone metadata errors fail closed.
 - data source path remains versioned and local; no network access is required.
 
@@ -574,6 +587,7 @@ Failure stages:
 Forbidden:
 
 - 不接 live TradingView、MCP 实时源、broker feed、外部数据库或网络下载。
+- 不把 `INN-55` small slice 解释为 live feed、broker 接入或完整 backtest 数据集。
 - 不绕过 `MarketStateSnapshot` 读取 detector 私有状态。
 - 不引入 full backtest engine。
 
@@ -1542,3 +1556,51 @@ Go / no-go:
 - No-go: real external LLM calls、live / network data、TV paper broker、Tradovate、live broker、
   external API / feed、token / secret handling、vendor account、broker account permissions and
   real orders still require separate user approval, issue, branch and guard.
+
+### M1-RP-028 User NQ Real Historical Slice Gate
+
+Related issue: `INN-55`
+
+Purpose:
+
+把用户提供的 `NQ 06-26` 1m 真实历史数据以 small slice 形式纳入 M1 local replay
+acceptance。该 gate 只证明 versioned local fixture 可以 hydrate 为 canonical `CandleSeries`；
+不代表 live feed、broker feed、外部 API、paper broker 或真实订单接入。
+
+Command:
+
+```bash
+python -m pytest tests/unit/data_pipeline/test_local_historical_source.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py
+```
+
+Fixture:
+
+```text
+tests/fixtures/replay_data/local_historical_manifest.json
+  dataset_id: m1-user-nq-06-26-1m-realdata-slice
+  -> tests/fixtures/replay_data/local_historical_nq_06_26_1m_realdata_slice.csv
+```
+
+Data policy:
+
+- Raw source SHA256:
+  `3a3c83102c8923eac0c3939fc69b33099d166b1a35bb103213abc6fd8018700d`.
+- Canonical timestamp policy:
+  `America/New_York` wall-clock bar close/end label -> minus one minute -> UTC open
+  `ts_utc`.
+- Slice window:
+  `2026-03-20T13:30:00+00:00` through `2026-03-20T13:49:00+00:00`.
+- `data_watermark` equals the latest closed candle timestamp:
+  `2026-03-20T13:49:00+00:00`.
+- The slice must be strictly 1m continuous; if a future real-data fixture crosses a gap, it
+  must fail or be represented explicitly, not silently filled.
+
+Required assertions:
+
+- `symbol="NQ 06-26"` and `timeframe="1m"` hydrate into canonical `CandleSeries`.
+- `session.name="CME_GLOBEX_ET_DISPLAY_CLOSE_LABEL"` and
+  `session.timezone="America/New_York"` hydrate from manifest metadata.
+- All candles carry
+  `source="local_historical:m1-local-historical-candles-v1:m1-user-nq-06-26-1m-realdata-slice"`.
+- First / last OHLCV values and closed-bar flags match the committed slice.
+- No production trading flow, detector, risk, order, position or review semantics are changed.

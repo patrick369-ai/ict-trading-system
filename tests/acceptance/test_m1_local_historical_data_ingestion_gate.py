@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -19,6 +20,7 @@ from ict_trader.data_pipeline import (
     LocalHistoricalCandleDataset,
     LocalHistoricalCandleSource,
     LocalHistoricalDataError,
+    Timeframe,
 )
 from ict_trader.entry_engine import TradeCandidate
 from ict_trader.market_state import MarketStateSnapshot, iter_snapshot_visible_refs
@@ -42,7 +44,10 @@ from ict_trader.trade_manager import (
 )
 from tests.fixtures.m1_ote_replay import SCENARIO_ID as OTE_SCENARIO_ID
 from tests.fixtures.m1_ote_replay import m1_ote_bullish_replay_fixture
-from tests.fixtures.m1_replay_data import M1_LOCAL_HISTORICAL_MANIFEST_PATH
+from tests.fixtures.m1_replay_data import (
+    M1_LOCAL_HISTORICAL_MANIFEST_PATH,
+    M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID,
+)
 from tests.fixtures.m1_unicorn_replay import SCENARIO_ID as UNICORN_SCENARIO_ID
 from tests.fixtures.m1_unicorn_replay import m1_unicorn_bullish_replay_fixture
 
@@ -85,6 +90,88 @@ def test_local_historical_json_and_csv_sources_drive_unicorn_and_ote_replay_gate
         ),
         SetupModel.OTE,
     )
+
+
+def test_user_nq_realdata_slice_hydrates_canonical_candle_series() -> None:
+    source = LocalHistoricalCandleSource(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
+    dataset = source.load_dataset(M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID)
+    candles = dataset.series.candles
+
+    expected_first_ts = datetime(2026, 3, 20, 13, 30, tzinfo=UTC)
+    expected_last_ts = datetime(2026, 3, 20, 13, 49, tzinfo=UTC)
+    expected_ts = tuple(expected_first_ts + timedelta(minutes=index) for index in range(20))
+
+    if dataset.source_path != M1_LOCAL_HISTORICAL_MANIFEST_PATH:
+        _fail("data", "NQ real-data slice did not come from the versioned manifest")
+    if dataset.dataset_id != M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID:
+        _fail("data", "NQ real-data dataset_id mismatch")
+    if dataset.series.symbol != "NQ 06-26":
+        _fail("data", "NQ real-data slice symbol did not hydrate into CandleSeries")
+    if dataset.series.timeframe != Timeframe.M1:
+        _fail("data", "NQ real-data slice timeframe did not hydrate into CandleSeries")
+    if dataset.session_name != "CME_GLOBEX_ET_DISPLAY_CLOSE_LABEL":
+        _fail("data", "NQ real-data session name did not hydrate from manifest")
+    if dataset.session_timezone != "America/New_York":
+        _fail("data", "NQ real-data session timezone did not hydrate from manifest")
+    if dataset.as_of != datetime(2026, 3, 20, 13, 50, tzinfo=UTC):
+        _fail("data", "NQ real-data as_of mismatch")
+    if dataset.data_watermark != expected_last_ts:
+        _fail("data", "NQ real-data data_watermark must equal latest closed candle")
+    if len(candles) != 20:
+        _fail("data", f"NQ real-data slice expected 20 candles, got {len(candles)}")
+    if tuple(candle.ts_utc for candle in candles) != expected_ts:
+        _fail(
+            "data",
+            "NQ real-data slice must preserve strict 1m UTC open-time ordering without gap fill",
+        )
+
+    first_close_label = (candles[0].ts_utc + timedelta(minutes=1)).astimezone(
+        ZoneInfo(dataset.session_timezone)
+    )
+    if first_close_label.isoformat() != "2026-03-20T09:31:00-04:00":
+        _fail("data", "NQ real-data close-label policy did not map to UTC open ts_utc")
+
+    first = candles[0]
+    last = candles[-1]
+    if (
+        first.open,
+        first.high,
+        first.low,
+        first.close,
+        first.volume,
+    ) != (
+        Decimal("24487.25"),
+        Decimal("24491.25"),
+        Decimal("24422.25"),
+        Decimal("24424"),
+        Decimal("5238"),
+    ):
+        _fail("data", "NQ real-data first candle OHLCV mismatch")
+    if (
+        last.open,
+        last.high,
+        last.low,
+        last.close,
+        last.volume,
+    ) != (
+        Decimal("24434.75"),
+        Decimal("24438.25"),
+        Decimal("24410.75"),
+        Decimal("24414.75"),
+        Decimal("915"),
+    ):
+        _fail("data", "NQ real-data last candle OHLCV mismatch")
+
+    expected_source = f"local_historical:{dataset.source_id}:{dataset.dataset_id}"
+    if dataset.series.source_id != f"{dataset.source_id}:{dataset.dataset_id}":
+        _fail("data", "NQ real-data CandleSeries.source_id mismatch")
+    bad_sources = [candle.source for candle in candles if candle.source != expected_source]
+    if bad_sources:
+        _fail("data", f"NQ real-data candles have unexpected source tags: {bad_sources}")
+    if any(not candle.is_closed for candle in candles):
+        _fail("data", "NQ real-data slice must contain only closed bars")
+    if any(candle.raw.get("dataset_id") != dataset.dataset_id for candle in candles):
+        _fail("data", "NQ real-data candle raw metadata lost dataset_id traceability")
 
 
 @pytest.mark.parametrize(
