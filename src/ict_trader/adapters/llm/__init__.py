@@ -19,6 +19,11 @@ from .client import (
     LLMProviderConfig,
     LLMResponse,
 )
+from .offline_orchestration import (
+    OfflineLLMNarrativePlanAttempt,
+    OfflineLLMNarrativePlanResult,
+    orchestrate_offline_llm_narrative_plan,
+)
 from .recorded_response import (
     RECORDED_LLM_NARRATIVE_PROMPT_SCHEMA_VERSION,
     RECORDED_LLM_NARRATIVE_SCHEMA_VERSION,
@@ -41,6 +46,8 @@ __all__ = [
     "LLMConfig",
     "LLMProviderConfig",
     "LLMResponse",
+    "OfflineLLMNarrativePlanAttempt",
+    "OfflineLLMNarrativePlanResult",
     "RECORDED_LLM_NARRATIVE_PROMPT_SCHEMA_VERSION",
     "RECORDED_LLM_NARRATIVE_SCHEMA_VERSION",
     "RecordedLLMNarrativePrompt",
@@ -52,5 +59,6 @@ __all__ = [
     "RecordedLLMNarrativeValidationResult",
     "RecordedLLMResponseSource",
     "build_trading_plan_from_recorded_llm_response",
+    "orchestrate_offline_llm_narrative_plan",
     "validate_recorded_llm_narrative_response",
 ]
