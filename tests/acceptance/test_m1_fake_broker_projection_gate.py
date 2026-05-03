@@ -24,6 +24,7 @@ from ict_trader.execution_engine import (
     ExecutionReport,
     ExecutionReportStatus,
     ExecutionSource,
+    project_fake_broker_evidence_sequence_to_execution_reports,
     project_fake_broker_evidence_to_execution_report,
 )
 from ict_trader.order_engine.models import OrderIntent, OrderIntentStatus
@@ -33,6 +34,7 @@ from ict_trader.trade_manager import (
     PositionStatus,
     TradeReview,
     build_position_state_from_execution_report,
+    build_position_state_from_execution_reports,
     build_trade_review_skeleton,
     mark_position_closed,
 )
@@ -138,6 +140,123 @@ def test_fake_broker_partially_filled_report_drives_partial_position() -> None:
         _fail("position", f"expected partial PositionState, got {position.status.value}")
     if report.ref not in position.lifecycle_events:
         _fail("position", "partial PositionState missing execution_report lifecycle ref")
+
+
+def test_fake_broker_duplicate_fill_sequence_is_idempotent_for_report_and_position() -> None:
+    flow = _approved_flow()
+    submitted_order = _with_order_status(flow.order_intent, OrderIntentStatus.SUBMITTED)
+    first_fill = _broker_fill_evidence(
+        submitted_order,
+        quantity=submitted_order.quantity,
+        private_native_order_id="DUP-NATIVE-LEAK",
+        private_raw_payload={"raw": "DUP-RAW-LEAK"},
+        private_dom_text="DUP-DOM-LEAK",
+        private_adapter_state="DUP-STATE-LEAK",
+    )
+    duplicate_fill = first_fill.model_copy(
+        update={
+            "id": first_fill.id,
+            "observed_at": submitted_order.created_at + timedelta(minutes=2),
+            "filled_at": submitted_order.created_at + timedelta(seconds=90),
+        }
+    )
+
+    reports = project_fake_broker_evidence_sequence_to_execution_reports(
+        submitted_order,
+        flow.risk_decision,
+        [duplicate_fill, first_fill, first_fill],
+    )
+    filled_reports = [
+        report for report in reports if report.status == ExecutionReportStatus.FILLED
+    ]
+    if len(filled_reports) != 1:
+        _fail("execution", f"expected one filled broker report, got {len(filled_reports)}")
+
+    position = build_position_state_from_execution_reports(
+        submitted_order,
+        flow.risk_decision,
+        [*reports, *reports],
+    )
+    if position.status != PositionStatus.OPEN:
+        _fail("position", f"expected one open PositionState, got {position.status.value}")
+    if position.lifecycle_events.count(filled_reports[0].ref) != 1:
+        _fail("position", "duplicate broker fill report ref was applied more than once")
+
+    _assert_no_private_broker_leak(
+        submitted_order,
+        filled_reports[0],
+        position,
+        leak_sentinels=[
+            "DUP-NATIVE-LEAK",
+            "DUP-RAW-LEAK",
+            "DUP-DOM-LEAK",
+            "DUP-STATE-LEAK",
+        ],
+    )
+
+
+def test_fake_broker_out_of_order_cancel_before_fill_never_opens_position() -> None:
+    flow = _approved_flow()
+    submitted_order = _with_order_status(flow.order_intent, OrderIntentStatus.SUBMITTED)
+    late_fill = _broker_fill_evidence(
+        submitted_order,
+        quantity=submitted_order.quantity,
+    ).model_copy(
+        update={
+            "observed_at": submitted_order.created_at + timedelta(minutes=3),
+            "filled_at": submitted_order.created_at + timedelta(minutes=2),
+        }
+    )
+    cancelled = FakeBrokerEvidence(
+        kind=FakeBrokerEvidenceKind.BROKER_ORDER_EVENT,
+        order_intent_id=submitted_order.id,
+        symbol=submitted_order.symbol,
+        side=BrokerOrderSide(submitted_order.side.value),
+        status=FakeBrokerEvidenceStatus.CANCELLED,
+        observed_at=submitted_order.created_at + timedelta(minutes=1),
+        private_native_order_id="OOO-CANCEL-NATIVE-LEAK",
+        private_raw_payload={"raw": "OOO-CANCEL-RAW-LEAK"},
+        private_dom_text="OOO-CANCEL-DOM-LEAK",
+        private_adapter_state="OOO-CANCEL-STATE-LEAK",
+    )
+
+    reports = project_fake_broker_evidence_sequence_to_execution_reports(
+        submitted_order,
+        flow.risk_decision,
+        [late_fill, cancelled],
+    )
+    if len(reports) != 1:
+        _fail("execution", f"expected one terminal broker report, got {len(reports)}")
+    if reports[0].status != ExecutionReportStatus.CANCELLED:
+        _fail("execution", f"expected cancelled broker report, got {reports[0].status.value}")
+    if reports[0].filled_at is not None or reports[0].filled_quantity is not None:
+        _fail("execution", "cancel-before-fill sequence must not project fill fields")
+    if reports[0].raw_ref != cancelled.ref:
+        _fail("execution", "out-of-order terminal report raw_ref must trace cancel evidence")
+
+    position = build_position_state_from_execution_reports(
+        submitted_order,
+        flow.risk_decision,
+        reports,
+    )
+    if position.status != PositionStatus.CANCELLED:
+        _fail("position", f"expected cancelled PositionState, got {position.status.value}")
+    if position.opened_at is not None or position.avg_entry_price is not None:
+        _fail("position", "cancel-before-fill sequence must not open a PositionState")
+    if reports[0].ref not in position.lifecycle_events:
+        _fail("position", "cancelled PositionState missing execution_report lifecycle ref")
+
+    _assert_no_private_broker_leak(
+        submitted_order,
+        reports[0],
+        position,
+        leak_sentinels=[
+            "OOO-CANCEL-NATIVE-LEAK",
+            "OOO-CANCEL-RAW-LEAK",
+            "OOO-CANCEL-DOM-LEAK",
+            "OOO-CANCEL-STATE-LEAK",
+        ],
+    )
 
 
 @pytest.mark.parametrize(

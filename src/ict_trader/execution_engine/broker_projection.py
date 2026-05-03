@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Iterable
+from uuid import UUID
 
 from ..adapters.broker.evidence import (
     FakeBrokerEvidence,
@@ -89,6 +90,47 @@ _EVIDENCE_STATUS_ALLOWED_KINDS: dict[
     ),
 }
 
+_FILL_EVIDENCE_STATUSES = frozenset(
+    {
+        FakeBrokerEvidenceStatus.FILLED,
+        FakeBrokerEvidenceStatus.PARTIALLY_FILLED,
+    }
+)
+
+_ACCEPTED_EVIDENCE_STATUSES = frozenset(
+    {
+        FakeBrokerEvidenceStatus.COMMAND_ACCEPTED,
+        FakeBrokerEvidenceStatus.SUBMISSION_ACCEPTED,
+        FakeBrokerEvidenceStatus.ORDER_CONFIRMED,
+    }
+)
+
+_TERMINAL_NON_FILL_EVIDENCE_STATUSES = frozenset(
+    {
+        FakeBrokerEvidenceStatus.COMMAND_REJECTED,
+        FakeBrokerEvidenceStatus.ADAPTER_REJECTED,
+        FakeBrokerEvidenceStatus.BROKER_REJECTED,
+        FakeBrokerEvidenceStatus.CANCELLED,
+        FakeBrokerEvidenceStatus.EXPIRED,
+        FakeBrokerEvidenceStatus.AMBIGUOUS,
+    }
+)
+
+_SEQUENCE_STATUS_SORT_RANK: dict[FakeBrokerEvidenceStatus, int] = {
+    FakeBrokerEvidenceStatus.COMMAND_REQUESTED: 0,
+    FakeBrokerEvidenceStatus.COMMAND_ACCEPTED: 1,
+    FakeBrokerEvidenceStatus.SUBMISSION_ACCEPTED: 2,
+    FakeBrokerEvidenceStatus.ORDER_CONFIRMED: 3,
+    FakeBrokerEvidenceStatus.COMMAND_REJECTED: 4,
+    FakeBrokerEvidenceStatus.ADAPTER_REJECTED: 4,
+    FakeBrokerEvidenceStatus.BROKER_REJECTED: 4,
+    FakeBrokerEvidenceStatus.CANCELLED: 4,
+    FakeBrokerEvidenceStatus.EXPIRED: 4,
+    FakeBrokerEvidenceStatus.AMBIGUOUS: 4,
+    FakeBrokerEvidenceStatus.PARTIALLY_FILLED: 5,
+    FakeBrokerEvidenceStatus.FILLED: 5,
+}
+
 
 def project_fake_broker_evidence_to_execution_report(
     order_intent: OrderIntent,
@@ -170,6 +212,35 @@ def project_fake_broker_evidence_to_execution_report(
     )
 
 
+def project_fake_broker_evidence_sequence_to_execution_reports(
+    order_intent: OrderIntent,
+    risk_decision: RiskDecision,
+    evidence_items: Iterable[FakeBrokerEvidence],
+    *,
+    reported_at: datetime | None = None,
+) -> list[ExecutionReport]:
+    """Project duplicate/out-of-order fake broker evidence into M1 reports.
+
+    M1 deliberately emits at most one contract-facing broker report for an
+    adapter-local evidence sequence. Multi-fill ledgers, native broker order ids
+    and reconciliation states remain outside the current contract and require a
+    future CCR.
+    """
+
+    selected_evidence = _select_sequence_projection_evidence(evidence_items)
+    if selected_evidence is None:
+        return []
+
+    return [
+        project_fake_broker_evidence_to_execution_report(
+            order_intent,
+            risk_decision,
+            selected_evidence,
+            reported_at=reported_at,
+        )
+    ]
+
+
 def _projection_gate_rejection_reasons(
     order_intent: OrderIntent,
     risk_decision: RiskDecision,
@@ -192,6 +263,67 @@ def _projection_gate_rejection_reasons(
     if evidence.side.value != order_intent.side.value:
         reasons.append("broker evidence side must match OrderIntent.side")
     return reasons
+
+
+def _select_sequence_projection_evidence(
+    evidence_items: Iterable[FakeBrokerEvidence],
+) -> FakeBrokerEvidence | None:
+    ordered = sorted(
+        _deduplicate_evidence(evidence_items),
+        key=_sequence_sort_key,
+    )
+    if not ordered:
+        return None
+
+    first_fill = next(
+        (evidence for evidence in ordered if evidence.status in _FILL_EVIDENCE_STATUSES),
+        None,
+    )
+
+    terminal_candidates = [
+        evidence
+        for evidence in ordered
+        if evidence.status in _TERMINAL_NON_FILL_EVIDENCE_STATUSES
+    ]
+    if first_fill is not None:
+        terminal_candidates = [
+            evidence
+            for evidence in terminal_candidates
+            if evidence.observed_at <= first_fill.observed_at
+        ]
+    if terminal_candidates:
+        return terminal_candidates[0]
+
+    if first_fill is not None:
+        return first_fill
+
+    accepted_candidates = [
+        evidence for evidence in ordered if evidence.status in _ACCEPTED_EVIDENCE_STATUSES
+    ]
+    if accepted_candidates:
+        return accepted_candidates[-1]
+
+    return ordered[-1]
+
+
+def _deduplicate_evidence(
+    evidence_items: Iterable[FakeBrokerEvidence],
+) -> list[FakeBrokerEvidence]:
+    deduplicated_by_ref: dict[tuple[str, UUID, str], FakeBrokerEvidence] = {}
+    for evidence in evidence_items:
+        ref_key = (evidence.ref.kind, evidence.ref.id, evidence.ref.context)
+        existing = deduplicated_by_ref.get(ref_key)
+        if existing is None or _sequence_sort_key(evidence) < _sequence_sort_key(existing):
+            deduplicated_by_ref[ref_key] = evidence
+    return list(deduplicated_by_ref.values())
+
+
+def _sequence_sort_key(evidence: FakeBrokerEvidence) -> tuple[datetime, int, str]:
+    return (
+        evidence.observed_at,
+        _SEQUENCE_STATUS_SORT_RANK[evidence.status],
+        str(evidence.id),
+    )
 
 
 def _evidence_consistency_rejection_reasons(
@@ -302,4 +434,7 @@ def _collect_private_fragment(fragments: set[str], value: Any) -> None:
         fragments.add(text)
 
 
-__all__ = ["project_fake_broker_evidence_to_execution_report"]
+__all__ = [
+    "project_fake_broker_evidence_sequence_to_execution_reports",
+    "project_fake_broker_evidence_to_execution_report",
+]
