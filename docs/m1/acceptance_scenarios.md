@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v12 through `INN-41`; `INN-42` / `INN-43` remain planned offline gates
+Status: Draft v13 through `INN-43`; seventh-batch offline readiness verified
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -1060,16 +1060,17 @@ Forbidden:
 - 不新增 `unknown` status、native broker id、multi-fill ledger、replace / OCO / bracket lifecycle、
   account sync 或 reconciliation 字段；需要时先提交 CCR。
 
-### M1-RP-019 Planned Seventh-Batch Focused Regression Readiness Gate
+### M1-RP-019 Seventh-Batch Focused Regression Readiness Gate
 
 Related issue: `INN-43`
 
 Purpose:
 
-在 `INN-40` / `INN-41` / `INN-42` 均完成后，提供一个本地、确定性、无外部依赖的第七批
-focused regression matrix，并给出下一阶段 go / no-go。
+在 `INN-40` / `INN-41` / `INN-42` 均完成并 merge 后，提供一个本地、确定性、无外部依赖的第七批
+focused regression matrix，并给出下一阶段 go / no-go。该 gate 只收口 QA / replay / regression
+readiness，不扩展 production flow 语义或 M1 contract。
 
-Planned command:
+Command:
 
 ```bash
 python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance
@@ -1077,15 +1078,36 @@ python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/da
 
 Required coverage:
 
-- `[data]`: recorded market data matrix、manifest compatibility、session / watermark fail-closed。
-- `[plan]`: LLM multi-response fixture、provider-agnostic envelope、rejection taxonomy。
-- `[execution]`: fake broker non-fill lifecycle、single-report partial fill、`raw_ref` and leak guard。
-- Existing `[snapshot]` / `[setup]` / `[risk]` / `[order]` / `[position]` / `[review]` /
-  observability gates from sixth-batch readiness remain covered.
+- `[data]`: `INN-41` recorded market data matrix、multi-symbol / multi-timeframe manifest、
+  session rollover、closed bar 和 watermark fail-closed。
+- `[snapshot]`: recorded / local `CandleSeries` hydration、`MarketStructureEvent.raw_ref`、
+  `MarketStateSnapshot` build warnings 和 snapshot-visible ref resolution。
+- `[plan]`: `INN-40` LLM multi-response fixture、provider-agnostic envelope、stable rejection
+  taxonomy、`TradingPlanBuildResult.accepted` / `rejected` 和 rejected-plan no-flow guard。
+- `[setup]` / `[risk]` / `[order]`: Unicorn / OTE `SetupDecision`、`TradeCandidate`、
+  `RiskDecision`、`OrderIntent` 的既有 fail-closed 语义。
+- `[execution]`: `INN-42` fake broker non-fill lifecycle、single-report partial fill guard、
+  `raw_ref.context="broker_adapter"` 和 raw payload / native id / DOM leak guard。
+- `[position]` / `[review]`: filled / partially filled broker report 才能 open / partial；
+  non-fill / rejected broker report 不得打开 position，但必须保留 `execution_report` traceability。
+- observability: `ReplayAuditSummary` stage summaries and trace ids remain stable.
+
+Latest local verification:
+
+```text
+2026-05-03 12:43 CST / 2026-05-03T04:43Z activation session:
+python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance
+171 passed, 1 warning
+```
+
+The accepted warning is the existing
+`PytestConfigWarning: Unknown config option: asyncio_mode` local environment warning.
 
 Go / no-go:
 
 - Go: only to another fake / recorded / local evidence issue if this command passes and no CCR is open.
+  The new issue must have separate user approval, issue, branch, owner, write scope, forbidden scope
+  and activation guard.
 - No-go: real external LLM calls、live / network data、TV paper broker、Tradovate、live broker、
   external API / feed、token / secret handling、broker account permissions and real orders still require
   separate user approval, issue, branch and guard.
