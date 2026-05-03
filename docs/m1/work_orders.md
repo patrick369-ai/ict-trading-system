@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v12 through `INN-44`; seventh-batch completed and eighth-batch offline candidate work orders planned by `INN-44`
+Status: Draft v13 through `INN-45` / `INN-46` activation; eighth-batch offline work orders created by `Main Session Codex`
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -20,6 +20,7 @@ Update 2026-05-03:
 - `INN-39` 已由 `ict-architecture-lead` 于 2026-05-03 11:39:56 CST 确认最新时间后启动，核对 PR #26 through #31 均 merged，当前 `origin/main@ad65688d8619c8044498a42e59f4748b986190bd`。
 - 第七批 `INN-40` LLM multi-response fixture / rejection taxonomy、`INN-41` recorded market data matrix、`INN-42` fake broker lifecycle guards、`INN-43` seventh-batch regression readiness 已完成并合入 main。第七批 completion handoff 为 `main@9f99a5038788339f9966040cd73718fa92debb1e`；主会话阶段存档 PR #39 后最新 review baseline 为 `main@7a91f78b687b32982bb701f78d39a020c8559ae5`，readiness baseline 为 `171 passed`，保留 1 个既有 `asyncio_mode` warning。
 - `INN-44` 由 `ict-architecture-lead` 于 2026-05-03 12:58:11 CST 启动，负责收口第七批完成态并规划第八批 offline candidate work orders。`INN-44` 不创建或启动实现类 issue，只给出建议的 `INN-45` / `INN-46` / `INN-47` / `INN-48` 列表，等待 `Main Session Codex` 后续 review / activation。
+- `INN-44` 已由 `Main Session Codex` review / merge as PR #40, `main@b4db3047a255f658c6b99fdcb8d1584245b02f2f`。主会话于 2026-05-03 13:17:58 CST 创建第八批 `INN-45` / `INN-46` / `INN-47` / `INN-48`，并于 13:20:05 CST 只激活可并行且写域不重叠的 `INN-45` / `INN-46`。
 
 ## 1. Branch Rules
 
@@ -397,6 +398,17 @@ Branch: `m1-inn-12-ccr`
 第八批建议启动顺序：`INN-45` 与 `INN-46` 可并行准备；`INN-47` 应在 `ict-trading-flow` 空闲且 `CCR-0003` / ADR-007 边界复核后启动；`INN-48` 最后启动，依赖 `INN-45` / `INN-46` / `INN-47` 完成并进入 review / merged。以上均只是建议 issue 列表，尚未由 `INN-44` 自动创建或触发。
 
 第八批仍未授权真实 external LLM、live / network market data、MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API / feed、token、secret、broker account、captcha、交易权限或真实订单。当前不需要新增 CCR；若任何下一批 issue 需要新增 `ProfileNarrativeInput`、`MarketNarrative`、`TradingPlan`、`CandleSeries`、`MarketStateSnapshot`、`ExecutionReport`、`PositionState` 或 `TradeReview` 字段，或改变状态语义，必须先提交 CCR。
+
+第八批创建 / 激活状态：
+
+| Issue | Issue ID | Owner | Branch | Current Status |
+| --- | --- | --- | --- | --- |
+| `INN-45` | `b545b716-09cd-410d-8e69-6d1c7bbfe0d9` | `ict-trading-flow` | `m1-inn-45-offline-llm-orchestration-harness` | `todo`; activated 2026-05-03 13:20:05 CST |
+| `INN-46` | `84b605d4-9729-40e8-bc61-2388ca51bc5f` | `ict-qa-replay` | `m1-inn-46-recorded-vendor-data-normalization` | `todo`; activated 2026-05-03 13:20:05 CST |
+| `INN-47` | `7be4be65-65db-4c04-8295-1ccbd05d6836` | `ict-trading-flow` | `m1-inn-47-fake-broker-command-lifecycle` | `backlog`; wait for `ict-trading-flow` to finish `INN-45` |
+| `INN-48` | `88f9ead5-1165-427c-985d-224d0f1628eb` | `ict-qa-replay` | `m1-inn-48-eighth-batch-regression-readiness` | `backlog`; final QA issue after `INN-45` / `INN-46` / `INN-47` merge |
+
+Parallel guard for `INN-45` / `INN-46`: `Main Session Codex` narrowed write scopes during activation. `INN-45` owns LLM / planning harness code and focused unit tests only. `INN-46` owns recorded data pipeline / replay fixtures and focused unit tests only. Shared runbook, acceptance matrix, work order and workspace documents are reserved for `INN-48` or main-session ledger updates.
 
 ## 10. Work Order INN-17
 
