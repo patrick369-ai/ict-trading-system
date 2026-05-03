@@ -2601,3 +2601,334 @@ Recommended follow-up, if activated later by `Main Session Codex`:
 ```
 
 No UI follow-up is currently activated by this ledger entry.
+
+## 45. Work Order INN-63
+
+Title: `[M1][LEAD] 第十一批 HTF / multi-timeframe bar-driven replay 规划与全员上下文同步`
+
+Activity Actor: `ict-architecture-lead`
+
+Approved By: User
+
+Owner: `ict-architecture-lead`
+
+Issue ID: `c0ead208-ed9c-4a09-b908-ac856313c500`
+
+Status: done; reviewed and merged by `Main Session Codex` on 2026-05-03 23:38:42 CST
+
+Branch: `m1-inn-63-htf-multitimeframe-bar-driven-planning`
+
+Current task time confirmed: 2026-05-03 23:28:00 CST / `2026-05-03T23:28:00+08:00`
+
+Main Session review:
+
+- Review time confirmed: 2026-05-03 23:38:42 CST / `2026-05-03T15:38:42Z`.
+- Reviewed agent output from run `e41ac9c5-aaba-4b9f-83a4-51ed46fcbbb1`.
+- Accepted scope: governance docs and planning handoff only.
+- Forbidden scope check: no production code, tests, live feed, broker, external API, external LLM,
+  credentials, full raw CSV, full canonical CSV or real orders.
+- Validation: agent `git diff --check` passed; main integration diff remains docs-only.
+
+### 45.1 Activation Context
+
+`Main Session Codex` rechecked and approved activation at 2026-05-03 23:26:50 CST /
+`2026-05-03T15:26:50Z`. Current integration baseline is `main@a7b14d4`
+(`Add Bloomberg console read-model prototype`). The UI read-model from `INN-62` is projection-only
+and does not change core M1 contracts. Current open CCR state is none.
+
+This work order is planning / governance only. It does not create, activate or implement execution
+issues. Future execution issues must remain backlog until `Main Session Codex` explicitly confirms
+latest main, branch, write scope, forbidden scope and open CCR state.
+
+### 45.2 Goal And Non-Goal
+
+第十一批目标是在 offline / deterministic 边界内为 `M1BarDrivenRunner` 补齐 HTF /
+multi-timeframe readiness。目标不是替换第十批 closed-bar runner，而是让同一个 runner 入口能
+逐步消费显式的 HTF context：
+
+```text
+Local / recorded M1 closed bars
+  -> explicit HTF aggregation or versioned offline HTF fixtures
+  -> MarketStateSnapshot.recent_candles / timeframe_states hydration
+  -> TradingPlan provider with HTF profile / narrative evidence
+  -> M1BarDrivenRunner fail-closed setup / risk / order / execution / position / review chain
+```
+
+Non-goal:
+
+- 不接 live feed、MCP realtime、broker feed、external API、external LLM 或真实 broker。
+- 不把 M1-only bars 写成已经覆盖 HTF bias / narrative / H1-H4 orderflow。
+- 不新增 core contract 字段或状态语义来绕过 fixture / provider 不足。
+- 不创建或激活 execution issue；只提出候选 issue。
+
+### 45.3 M1-Only Coverage And Gap
+
+M1-only closed bars can cover:
+
+- `LocalHistoricalBarStream` closedness、ordering、watermark、source traceability。
+- `M1BarDrivenRunner` per-bar orchestration and fail-closed localization。
+- injected `MarketStateSnapshot` / `TradingPlan` provider happy path and rejection path。
+- Unicorn / OTE setup chain under already-hydrated contract-visible evidence。
+- `RiskDecision`、`OrderIntent`、deterministic paper-sim `ExecutionReport`、`PositionState`、
+  `TradeReview` and `ReplayAuditSummary` traceability。
+
+M1-only closed bars cannot by themselves cover:
+
+- `WeeklyProfile` / `DailyProfile` / `SessionState` validity。
+- H1 / H4 orderflow and HTF liquidity draw context。
+- `MarketNarrative.directional_bias` / `draw_on_liquidity` quality。
+- snapshot-visible HTF event refs and multi-timeframe `TimeframeState` completeness。
+- plan provider behavior when HTF context is missing, stale, ambiguous or contract-incomplete。
+
+Therefore the next execution batch must make HTF source policy explicit before trading-flow wiring is
+treated as meaningful readiness.
+
+### 45.4 Boundary Plan
+
+Data / fixture boundary:
+
+- Use only committed local / recorded fixtures. Do not call vendor APIs, TradingView live, MCP
+  realtime, external database or broker feed.
+- HTF evidence can be produced by deterministic aggregation from local M1 bars only where the target
+  timeframe is valid for the fixture window. Existing `aggregate_batch` supports UTC-aligned M5 /
+  M15 / H1; H4 / D1 require explicit session / calendar policy and should remain recorded fixture
+  evidence until a separate aggregation decision is made.
+- Partial HTF buckets must stay non-closed or fail closed; no silent fill, future leakage or
+  "complete enough" inference.
+
+Snapshot hydration boundary:
+
+- Reuse existing `MarketStateSnapshot.recent_candles: dict[Timeframe, list[Candle]]` and
+  `timeframe_states: dict[Timeframe, TimeframeState]` first.
+- Snapshot providers must not expose detector private objects. HTF refs visible to setup / plan must
+  still resolve through `active_events + recent_events`.
+- `build_warnings` remain fail-closed for runner consumption.
+
+TradingPlan provider boundary:
+
+- `TradingPlan` still comes from structured `MarketNarrative` / profile input, not free text.
+- Missing or stale HTF context must produce `None`, neutral / no-trade plan, or plan rejection before
+  setup. It must not synthesize executable bias from M1-only bars.
+- If `draw_on_liquidity` is a price, it still must trace back to snapshot-visible liquidity or
+  key-level evidence before entering an executable plan.
+
+Runner boundary:
+
+- Prefer keeping `SnapshotProvider(candle, closed_candles)` and `PlanProvider(snapshot)` intact.
+  Providers can aggregate / hydrate HTF context from the closed history without changing runner
+  result contracts.
+- Any need to change public runner result fields, failure-stage enum, provider contract, or core M1
+  model fields must stop and raise a CCR.
+
+### 45.5 CCR Decision
+
+No CCR is needed for the proposed eleventh-batch plan if execution stays within these assumptions:
+
+- HTF bars are represented as existing `Candle` objects keyed by existing `Timeframe` values.
+- Snapshot hydration uses existing `MarketStateSnapshot.recent_candles`, `timeframe_states`,
+  `active_events`, `recent_events`, `liquidity_map`, `structure_map` and `build_warnings`.
+- `TradingPlan` provider uses existing `MarketNarrative`, `TradingPlan` and fail-closed builder
+  semantics.
+- `M1BarDrivenRunner` result envelope and `ReplayAuditSummary` contract are not expanded.
+
+CCR trigger:
+
+- Add or change `CandleSeries`, `MarketStateSnapshot`, `TimeframeState`, `MarketNarrative`,
+  `TradingPlan`, `M1BarDrivenCandleResult`, `ReplayAuditSummary`, `ExecutionReport`,
+  `PositionState` or `TradeReview` contract fields or status semantics.
+- Add a new contract-facing timeframe / session calendar model for H4 / D1 aggregation.
+- Allow unresolved HTF refs, raw vendor payload, detector private state, free-text narrative or
+  provider diagnostics into core contracts.
+- Change failure-stage semantics or require runner output to encode new HTF-specific stages.
+
+### 45.6 Forbidden Scope
+
+- No live market data, MCP realtime, broker feed, TV paper broker, Tradovate, live broker, external
+  API, external database, external LLM, vendor account, broker account, credentials, captcha,
+  subscription permission, trading permission or real orders.
+- No full raw user CSV or full canonical CSV commit.
+- No detector -> order shortcut; all executable paths still require `MarketStateSnapshot`,
+  `TradingPlan`, `SetupDecision`, `TradeCandidate`, `RiskDecision` and `OrderIntent`.
+- No production UI projector, broker path, live path or dashboard core field expansion in this batch.
+
+### 45.7 Acceptance
+
+- Candidate execution issues are documented with owner, branch, write scope, dependencies,
+  activation guard, forbidden scope and parallel / serial order.
+- M1-only coverage and HTF gaps are explicit.
+- CCR decision and CCR triggers are explicit.
+- `docs/m1/work_orders.md`, `docs/m1/multica_workspace.md`,
+  `docs/m1/architecture_lead_memory.md` and a planning handoff under `docs/session_breaks/` are
+  updated so another Agent can resume context from repo documents.
+- Completion comment on `INN-63` confirms time, changed files, candidate issue list, CCR judgment,
+  forbidden-scope status and next-step recommendation.
+
+## 46. Eleventh-Batch Candidate Work Orders
+
+Activity Actor: `ict-architecture-lead`
+
+Planning status: candidate only. These issues are not created or activated by this ledger entry.
+
+Recommended execution sequence:
+
+1. `INN-64` and `INN-65` may run in parallel after `INN-63` is merged.
+2. `INN-66` should wait for both `INN-64` data policy and `INN-65` snapshot boundary review.
+3. `INN-67` must run last after `INN-64` / `INN-65` / `INN-66` are reviewed and merged.
+
+| Candidate | Proposed Title | Owner | Proposed Branch | Dependency | Parallelism |
+| --- | --- | --- | --- | --- | --- |
+| `INN-64` | `[M1][DATA] 建立 offline HTF / multi-timeframe fixture 与 aggregation policy gate` | `ict-qa-replay` | `m1-inn-64-offline-htf-multitimeframe-fixtures` | `INN-63` merged | Can run with `INN-65` |
+| `INN-65` | `[M1][STRUCTURE] 审查 HTF snapshot hydration / detector evidence contract impact` | `ict-market-structure` | `m1-inn-65-htf-snapshot-boundary-review` | `INN-63` merged | Can run with `INN-64` |
+| `INN-66` | `[M1][FLOW] 接入 M1BarDrivenRunner multi-timeframe provider fail-closed wiring` | `ict-trading-flow` | `m1-inn-66-bar-driven-mtf-provider-wiring` | `INN-64` + `INN-65` reviewed | Serial after data / structure |
+| `INN-67` | `[M1][QA] 第十一批 HTF / multi-timeframe bar-driven regression readiness` | `ict-qa-replay` | `m1-inn-67-eleventh-batch-mtf-regression-readiness` | `INN-64` + `INN-65` + `INN-66` merged | Last |
+
+### 46.1 Suggested Issue INN-64
+
+Owner: `ict-qa-replay`
+
+Goal:
+
+- Define offline HTF / multi-timeframe fixture policy for bar-driven replay.
+- Prove valid M1 -> M5 / M15 / H1 deterministic aggregation where the local fixture window supports
+  closed target buckets.
+- Keep H4 / D1 as versioned recorded fixture evidence or explicit no-go until session / calendar
+  policy is separately accepted.
+
+Write scope:
+
+- `tests/fixtures/replay_data/`
+- `tests/fixtures/`
+- `tests/unit/data_pipeline/`
+- `tests/acceptance/`
+- `docs/m1/acceptance_scenarios.md` and `docs/m1/runbook.md` only for gate documentation.
+
+Activation guard:
+
+- `INN-63` merged.
+- `Main Session Codex` confirms latest main, open CCR state none, and no live / broker / external
+  scope.
+
+Forbidden:
+
+- Do not modify setup, detector, risk, order, execution, position, review or runner semantics.
+- Do not submit full raw CSV / full canonical CSV.
+- Do not silently fill gaps or mark incomplete HTF buckets closed.
+
+Acceptance:
+
+- Fixture policy states which HTF bars are aggregated, which are recorded, and which are no-go.
+- Tests catch mixed symbol / timeframe, partial bucket, ordering, duplicate and future-leakage cases.
+- Artifacts remain local / deterministic and source-traceable.
+
+### 46.2 Suggested Issue INN-65
+
+Owner: `ict-market-structure`
+
+Goal:
+
+- Review whether existing `MarketStateSnapshot` / `TimeframeState` / ref-resolution contracts are
+  sufficient for HTF / multi-timeframe bar-driven readiness.
+- Define snapshot hydration expectations for HTF `recent_candles`, `timeframe_states`,
+  `liquidity_map`, `structure_map` and event refs without implementing detectors.
+
+Write scope:
+
+- Read-only code review and issue comment by default.
+- If a repository note is explicitly requested by `Main Session Codex`, keep it under
+  `docs/m1/work_orders.md` or a future accepted CCR path.
+
+Activation guard:
+
+- `INN-63` merged.
+- `Main Session Codex` confirms latest main and whether `INN-64` is running in parallel.
+
+Forbidden:
+
+- Do not implement detectors, setup, runner, data stream, risk, order or tests.
+- Do not add contract fields directly. If current contracts are insufficient, raise a CCR blocker.
+
+Acceptance:
+
+- Confirms no-CCR path if existing `recent_candles` / `timeframe_states` / ref-resolution invariants
+  are sufficient.
+- Otherwise lists the minimal CCR request and blocks `INN-66` until adjudicated.
+- Documents failure modes for stale HTF candle, unresolved HTF ref, mismatched symbol / timeframe and
+  missing DOL evidence.
+
+### 46.3 Suggested Issue INN-66
+
+Owner: `ict-trading-flow`
+
+Goal:
+
+- Wire `M1BarDrivenRunner` providers so existing runner entry can consume multi-timeframe
+  `MarketStateSnapshot` and `TradingPlan` inputs.
+- Preserve fail-closed behavior when HTF context is missing, stale, neutral, no-trade or
+  contract-incomplete.
+
+Write scope:
+
+- `src/ict_trader/replay/`
+- `tests/unit/replay/`
+- `tests/fixtures/m1_unicorn_replay.py`
+- `tests/fixtures/m1_ote_replay.py`
+- Narrow planning/provider helper modules only if they reuse existing contracts.
+
+Activation guard:
+
+- `INN-64` data policy reviewed.
+- `INN-65` contract impact review says no CCR is required, or the required CCR has been accepted.
+- `Main Session Codex` confirms latest main and forbidden scope.
+
+Forbidden:
+
+- Do not implement data ingestion, detector internals, external LLM, broker, live feed or real
+  orders.
+- Do not change runner result contract, `ReplayStage`, core M1 contracts or plan semantics without
+  accepted CCR.
+- Do not synthesize executable `TradingPlan` from M1-only candles.
+
+Acceptance:
+
+- Provider wiring can produce snapshot / plan success path with M1 + HTF context.
+- Missing / stale HTF context fails at `[snapshot]` or `[plan]` before setup.
+- Neutral / no-trade narrative cannot produce executable setup / order path.
+- Existing tenth-batch runner regression remains green.
+
+### 46.4 Suggested Issue INN-67
+
+Owner: `ict-qa-replay`
+
+Goal:
+
+- Add eleventh-batch focused regression / readiness matrix after HTF fixture, snapshot review and
+  provider wiring land.
+- Record the new default command and go / no-go for future offline HTF bar-driven work.
+
+Write scope:
+
+- `tests/unit/data_pipeline/`
+- `tests/unit/replay/`
+- `tests/unit/planning/`
+- `tests/acceptance/`
+- `docs/m1/acceptance_scenarios.md`
+- `docs/m1/runbook.md`
+- `docs/session_breaks/` readiness handoff only if requested.
+
+Activation guard:
+
+- `INN-64` / `INN-65` / `INN-66` merged or explicitly reviewed by `Main Session Codex`.
+- Open CCR state none, or any needed CCR accepted and implemented.
+
+Forbidden:
+
+- Do not change production semantics to make regression pass.
+- Do not add live / broker / external dependency to readiness.
+- Do not relabel fake / recorded / local evidence as live capability.
+
+Acceptance:
+
+- Focused command covers `[data]`, `[snapshot]`, `[plan]`, `[setup]`, `[risk]`, `[order]`,
+  `[execution]`, `[position]`, `[review]` and observability surfaces.
+- Regression matrix distinguishes M1-only orchestration readiness from true HTF context readiness.
+- Final handoff recommends next go / no-go without activating live / broker scope.

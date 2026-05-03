@@ -103,6 +103,8 @@ Project purpose:
 | `INN-59` | `a5469bbb-fddc-471c-aa2b-13544cfabfe3` | `[M1][FLOW] 建立 M1BarDrivenRunner 薄闭环入口` | `ict-trading-flow` |
 | `INN-60` | `0ba0505e-37e9-4019-8014-ab8b9f2f5d6e` | `[M1][STRUCTURE] 审查 bar-driven snapshot / detector 输入边界` | `ict-market-structure` |
 | `INN-61` | `280ae9fc-868f-4140-87ec-98aab0c1118e` | `[M1][QA] 第十批 bar-driven replay acceptance 与 regression 收口` | `ict-qa-replay` |
+| `INN-62` | `75c5ddc4-8fe4-419a-a094-7a32473489c7` | `[UI][PROTOTYPE] Bloomberg 风格 console read-model 原型` | UI projection-only / `ict-architecture-lead` |
+| `INN-63` | `c0ead208-ed9c-4a09-b908-ac856313c500` | `[M1][LEAD] 第十一批 HTF / multi-timeframe bar-driven replay 规划与全员上下文同步` | Architecture Lead / `ict-architecture-lead` |
 
 ## 6. Assignment Gate
 
@@ -201,6 +203,26 @@ Real-data slice / 第十批创建与激活状态：
 - 第十批 completion baseline：`python -m pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/unit/replay tests/acceptance -q` -> `205 passed, 1 warning`，保留既有 `asyncio_mode` warning。
 - 下一阶段上下文：offline / deterministic HTF / multi-timeframe bar-driven readiness。M1-only bars 已足够验证 runner orchestration，但不足以独立覆盖 bias、narrative、orderflow；下一阶段需要显式规划 HTF fixture / aggregation / snapshot hydration policy。
 
+UI read-model / 第十一批 planning 状态：
+
+- `INN-62` 已由 `Main Session Codex` 合入 `main@a7b14d4`，只新增
+  `docs/m1/user_interface/bloomberg_console.md`、
+  `docs/m1/user_interface/dashboard_state.schema.json`、
+  `docs/m1/user_interface/bloomberg_console.html`；该 UI schema 是 projection-only，不改变
+  M1 core contracts。
+- `INN-63` 已由 `Main Session Codex` 于 2026-05-03 23:26:50 CST /
+  `2026-05-03T15:26:50Z` 完成 activation guard 并切到 `todo`。
+- `INN-63` branch: `m1-inn-63-htf-multitimeframe-bar-driven-planning`。
+- `ict-architecture-lead` 于 2026-05-03 23:28:00 CST /
+  `2026-05-03T23:28:00+08:00` 确认当前任务时间并开始 planning。
+- `INN-63` 只授权治理规划、agent context、CCR 判断和 work order proposal；不授权
+  detector、runner、data ingestion、setup、risk、order、tests、UI projector、broker 或 live path
+  实现。
+- Proposed eleventh-batch issues only: `INN-64` data / fixture policy (`ict-qa-replay`),
+  `INN-65` snapshot boundary review (`ict-market-structure`), `INN-66` runner provider wiring
+  (`ict-trading-flow`), `INN-67` regression readiness (`ict-qa-replay`)。这些 candidate issue
+  尚未创建或激活，必须由 `Main Session Codex` 另行执行 activation guard。
+
 Gate 规则：
 
 - 分配给 Agent 但 status 仍为 backlog 的 issue 不作为启动信号。
@@ -212,6 +234,8 @@ Gate 规则：
 - `INN-44` 是治理 / planning issue，不是实现授权；第八批执行 issue 已由 `Main Session Codex` 单独创建、激活、review、merge 并切为 `done`。下一批仍必须单独确认 issue、owner、branch、write scope、forbidden scope 和 activation guard。
 - `INN-49` 是治理 / planning issue，不是实现授权；第九批执行 issue 已由 `Main Session Codex` 单独创建、激活、review、merge 并切为 `done`。
 - `INN-57` 是治理 / planning issue，不是 runner 实现授权；`INN-58` / `INN-59` / `INN-60` / `INN-61` 已由 `Main Session Codex` 单独创建、激活、review、merge / 收口并切为 `done`。后续第十一批 execution issue 仍必须由主会话显式切状态才作为启动信号。
+- `INN-63` 是治理 / planning issue，不是 HTF fixture、snapshot hydration、runner provider
+  wiring 或 regression 实现授权；`INN-64` through `INN-67` 目前只是候选 work orders。
 - 不通过 issue comment 中的 agent mention 启动下一批，除非用户明确要求并由 `Main Session Codex` 执行。
 
 ## 6.1 Activity Attribution
@@ -278,6 +302,7 @@ m1-inn-58-local-historical-bar-stream
 m1-inn-59-m1-bar-driven-runner
 m1-inn-60-bar-driven-snapshot-boundary-review
 m1-inn-61-tenth-batch-bar-driven-regression-readiness
+m1-inn-63-htf-multitimeframe-bar-driven-planning
 ```
 
 如果 Git ref namespace 明确支持目录型分支，可使用 `m1/inn-15-contracts` 形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。

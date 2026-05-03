@@ -180,6 +180,8 @@ Runtime：
 - `INN-59`: `[M1][FLOW] 建立 M1BarDrivenRunner 薄闭环入口`
 - `INN-60`: `[M1][STRUCTURE] 审查 bar-driven snapshot / detector 输入边界`
 - `INN-61`: `[M1][QA] 第十批 bar-driven replay acceptance 与 regression 收口`
+- `INN-62`: `[UI][PROTOTYPE] Bloomberg 风格 console read-model 原型`，UI projection-only，非 M1 core execution issue
+- `INN-63`: `[M1][LEAD] 第十一批 HTF / multi-timeframe bar-driven replay 规划与全员上下文同步`
 
 当前状态：
 
@@ -401,9 +403,12 @@ Context sync time: `2026-05-03 23:19:29 CST` / `2026-05-03T15:19:29Z`
 
 最新主线：
 
+- `a7b14d4 Add Bloomberg console read-model prototype`
 - `ea3a16b Add tenth-batch bar-driven replay readiness`
 - 第十批完成态 readiness：`205 passed, 1 warning`，warning 是既有 `asyncio_mode`。
 - `INN-57` / `INN-58` / `INN-59` / `INN-60` / `INN-61` 均为 `done`。
+- `INN-62` 已由 `Main Session Codex` 合入 `main@a7b14d4`，只新增 UI read-model /
+  prototype 文件，不改变 M1 core contracts。
 
 下一阶段目标：
 
@@ -442,3 +447,27 @@ UI side context:
   `docs/m1/user_interface/bloomberg_console.html`.
 - The UI schema is projection-only and does not change core M1 contracts. Future dashboard projector
   implementation needs a separate issue; any required core field changes need CCR first.
+
+INN-63 activation / planning context:
+
+- Activity Actor: `ict-architecture-lead`
+- Current task time confirmed: 2026-05-03 23:28:00 CST /
+  `2026-05-03T23:28:00+08:00`
+- `INN-63` 已由 `Main Session Codex` 在 2026-05-03 23:26:50 CST /
+  `2026-05-03T15:26:50Z` 完成 activation guard，status `todo`。
+- `INN-63` 只做第十一批 planning / governance / CCR 判断，不实现 detector、runner、data
+  ingestion、setup、risk、order、tests、UI projector、broker 或 live path。
+- 第十一批 candidate issues are proposals only:
+  `INN-64` offline HTF / multi-timeframe fixture and aggregation policy (`ict-qa-replay`),
+  `INN-65` HTF snapshot hydration / detector evidence contract impact review
+  (`ict-market-structure`),
+  `INN-66` `M1BarDrivenRunner` multi-timeframe provider fail-closed wiring
+  (`ict-trading-flow`),
+  `INN-67` eleventh-batch HTF / multi-timeframe regression readiness (`ict-qa-replay`)。
+- Suggested execution order: `INN-64` and `INN-65` may run in parallel after `INN-63` is merged;
+  `INN-66` waits for both; `INN-67` runs last.
+- Current CCR judgment: no CCR needed if HTF context uses existing `Candle`, `Timeframe`,
+  `MarketStateSnapshot.recent_candles`, `timeframe_states`, `MarketNarrative`, `TradingPlan`,
+  `M1BarDrivenCandleResult` and `ReplayAuditSummary` semantics. Any new contract-facing field,
+  status, H4 / D1 session calendar model, runner result field, provider contract expansion or
+  unresolved HTF ref behavior must trigger a CCR before implementation.
