@@ -21,6 +21,10 @@ from ...planning import (
     RiskBudget,
     TradingPlanBuildResult,
 )
+from .provider_preflight import (
+    OfflineLLMProviderPreflightLike,
+    preflight_offline_llm_provider_fixture,
+)
 from .recorded_response import (
     RecordedLLMNarrativePromptLike,
     RecordedLLMNarrativeRejectionCode,
@@ -96,6 +100,7 @@ def orchestrate_offline_llm_narrative_plan(
     allowed_setups: Iterable[SetupModel],
     current_session: str,
     allowed_sessions: Iterable[str],
+    provider_request: OfflineLLMProviderPreflightLike | None = None,
     required_setups: Iterable[SetupModel] | None = None,
     trading_date: date | None = None,
     invalidation_rules: Iterable[str] | None = None,
@@ -114,6 +119,21 @@ def orchestrate_offline_llm_narrative_plan(
     session_list = list(allowed_sessions)
     required_setup_list = list(required_setups or [])
     invalidation_rule_list = list(invalidation_rules or [])
+
+    if provider_request is not None:
+        preflight_result = preflight_offline_llm_provider_fixture(
+            request=provider_request,
+            prompt=prompt,
+            responses=response_list,
+            snapshot=snapshot,
+        )
+        if preflight_result.rejected:
+            return OfflineLLMNarrativePlanResult(
+                plan_result=TradingPlanBuildResult(
+                    rejection_reasons=list(preflight_result.rejection_reasons),
+                    warnings=list(preflight_result.warnings),
+                )
+            )
 
     if not response_list:
         return OfflineLLMNarrativePlanResult(
