@@ -132,14 +132,14 @@ Project purpose:
 - `INN-38` sixth-batch focused regression matrix / activation runbook：status `done` after `ict-qa-replay` delivery and `Main Session Codex` review；default readiness command 146 passed，保留既有 `asyncio_mode` warning。
 - 第六批 issues 均归入 M1 project `0c135ed8-8d2c-459e-a572-a1a4d95344f5`；真实 external LLM、live / network market data、TV paper broker、Tradovate、live broker、external API / feed、token、secret、broker account、captcha、交易权限和真实订单仍未授权。
 
-第七批规划状态：
+第七批执行状态：
 
-- `INN-39` 已由 `ict-architecture-lead` 启动，确认时间 `2026-05-03 11:39:56 CST / 2026-05-03T03:39:56Z`，核对 PR #26 through #31 merged，当前 `origin/main@ad65688d8619c8044498a42e59f4748b986190bd`。
-- `INN-40` fake / recorded LLM multi-response fixture 与 rejection taxonomy：status `backlog`，assignee `ict-trading-flow`，branch `m1-inn-40-llm-multi-response-taxonomy`。
-- `INN-41` recorded market data multi-symbol / timeframe / session manifest gate：status `backlog`，assignee `ict-qa-replay`，branch `m1-inn-41-recorded-market-data-matrix`。
-- `INN-42` fake broker non-fill lifecycle 与 `raw_ref` leak guard：status `backlog`，assignee `ict-trading-flow`，branch `m1-inn-42-fake-broker-lifecycle-guards`。
-- `INN-43` seventh-batch focused regression matrix / offline activation runbook：status `backlog`，assignee `ict-qa-replay`，branch `m1-inn-43-seventh-batch-regression-readiness`。
-- 第七批 issues 均归入 M1 project `0c135ed8-8d2c-459e-a572-a1a4d95344f5`，保持 `backlog`，未触发执行 Agent。
+- `INN-39` 已由 `ict-architecture-lead` 完成规划并合入 `main@39ae85efc6774df39827d748191b0ab3d9f06fa2`。
+- `INN-40` fake / recorded LLM multi-response fixture 与 rejection taxonomy：status `done`，assignee `ict-trading-flow`，PR #33 merged as `main@e532e06dd3fee65140a12a9366ec1899cee81dff`。
+- `INN-41` recorded market data multi-symbol / timeframe / session manifest gate：status `done`，assignee `ict-qa-replay`，PR #34 merged as `main@970c3b0572cb11daf096f2e92a942c36da1f61e7`。
+- `INN-42` fake broker non-fill lifecycle 与 `raw_ref` leak guard：status `in_progress`，assignee `ict-trading-flow`，branch `m1-inn-42-fake-broker-lifecycle-guards`，run `ca0068b7-ab07-4510-861c-3a9696293e28`。
+- `INN-43` seventh-batch focused regression matrix / offline activation runbook：status `backlog`，assignee `ict-qa-replay`，branch `m1-inn-43-seventh-batch-regression-readiness`；等待 `INN-42` merged / done 后再激活。
+- 第七批 issues 均归入 M1 project `0c135ed8-8d2c-459e-a572-a1a4d95344f5`；当前 post-merge readiness baseline 为 `163 passed`，保留既有 `asyncio_mode` warning。
 - 第七批仍只允许 fake / recorded / local evidence；真实 external LLM、live / network market data、TV paper broker、Tradovate、live broker、external API / feed、token、secret、broker account、captcha、交易权限和真实订单仍未授权。
 
 Gate 规则：
