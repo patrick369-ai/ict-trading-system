@@ -85,6 +85,7 @@ Project purpose:
 | `INN-41` | `11778bca-f26d-4e3d-96ab-dcb7ce707aed` | `[M1][DATA] 扩展 recorded market data multi-symbol/timeframe/session manifest gate` | `ict-qa-replay` |
 | `INN-42` | `6e3a12be-fca5-4e61-ac10-c964ead9eaf3` | `[M1][EXECUTION] 扩展 fake broker non-fill lifecycle 与 raw_ref leak guard` | `ict-trading-flow` |
 | `INN-43` | `2210d8d5-fea4-4e53-a274-e3aeb3be5919` | `[M1][QA] 建立第七批 focused regression matrix 与 offline activation runbook` | `ict-qa-replay` |
+| `INN-44` | `271b90dd-c990-48ce-9376-75b8094207b5` | `[M1][LEAD] 收口第七批并规划第八批离线 work orders` | Architecture Lead / `ict-architecture-lead` |
 
 ## 6. Assignment Gate
 
@@ -140,8 +141,16 @@ Project purpose:
 - `INN-42` fake broker non-fill lifecycle 与 `raw_ref` leak guard：status `done`，assignee `ict-trading-flow`，PR #36 merged as `main@e541835e370cfdef401fb3ecb9a8cbe0517e7cb8`。
 - `INN-43` seventh-batch focused regression matrix / offline activation runbook：status `done`，assignee `ict-qa-replay`，PR #37 merged as `main@b17cd4cfadc93fced434a72069999dbf7c22c05e`。
 - `INN-43` duplicate run `e56756a1-14c8-4d50-b5cf-bb87b57b7f52` 已确认只是重复复核，未作为第二交付合并。
+- 第七批 completion handoff 已合入 `main@9f99a5038788339f9966040cd73718fa92debb1e`。
+- 主会话 pre-eighth-batch stage archive PR #39 已合入 `main@7a91f78b687b32982bb701f78d39a020c8559ae5`，作为第八批实施前阶段存档。
 - 第七批 issues 均归入 M1 project `0c135ed8-8d2c-459e-a572-a1a4d95344f5`；当前 post-merge readiness baseline 为 `171 passed`，保留既有 `asyncio_mode` warning。
 - 第七批仍只允许 fake / recorded / local evidence；真实 external LLM、live / network market data、TV paper broker、Tradovate、live broker、external API / feed、token、secret、broker account、captcha、交易权限和真实订单仍未授权。
+
+第八批规划状态：
+
+- `INN-44` 已由 `ict-architecture-lead` 于 2026-05-03 12:58:11 CST 确认最新时间后启动，负责收口第七批完成态并规划第八批 offline candidate work orders。
+- `INN-44` 不创建或启动实现类 issue；建议的 `INN-45` offline LLM orchestration harness、`INN-46` recorded vendor data normalization、`INN-47` fake broker command lifecycle projection、`INN-48` eighth-batch regression readiness 仅为规划建议。
+- 当前不需要新增 CCR；若第八批后续需要新增 narrative / plan、data / snapshot、execution / position / review contract 字段或状态语义，必须先提交 CCR。
 
 Gate 规则：
 
@@ -151,7 +160,7 @@ Gate 规则：
 - `INN-32` 治理任务已完成 broker projection CCR 裁决；`INN-33` 已读取 `INN-30` / `INN-31` 交付物和 `INN-32` / `CCR-0003` 结论并完成验收。
 - 已完成的 `INN-35` / `INN-36` / `INN-37` / `INN-38` 不再重新激活。
 - 已完成的 `INN-39` / `INN-40` / `INN-41` / `INN-42` / `INN-43` 不再重新激活。
-- 下一批 issue 只有用户批准并由 `Main Session Codex` 完成编排确认后，才允许从 `backlog` 切到 `todo`。
+- `INN-44` 是治理 / planning issue，不是实现授权；第八批候选 issue 只有用户批准并由 `Main Session Codex` 完成编排确认后，才允许创建或从 `backlog` 切到 `todo`。
 - 不通过 issue comment 中的 agent mention 启动下一批，除非用户明确要求并由 `Main Session Codex` 执行。
 
 ## 6.1 Activity Attribution
@@ -202,6 +211,7 @@ m1-inn-40-llm-multi-response-taxonomy
 m1-inn-41-recorded-market-data-matrix
 m1-inn-42-fake-broker-lifecycle-guards
 m1-inn-43-seventh-batch-regression-readiness
+m1-inn-44-eighth-batch-planning
 ```
 
 如果 Git ref namespace 明确支持目录型分支，可使用 `m1/inn-15-contracts` 形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。
