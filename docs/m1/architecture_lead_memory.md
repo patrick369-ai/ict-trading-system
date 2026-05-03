@@ -182,8 +182,11 @@ Runtime：
 - `INN-34` 已完成第五批收口和第六批 backlog 规划。
 - `INN-35`、`INN-36`、`INN-37`、`INN-38` 已完成并合入 main；PR #26 through #29 merged。
 - PR #30 第六批 completion handoff 和 PR #31 next-batch start handoff 已 merged；当前 `origin/main@ad65688d8619c8044498a42e59f4748b986190bd`。
-- `INN-39` 已启动第七批规划，确认时间 `2026-05-03 11:39:56 CST / 2026-05-03T03:39:56Z`。
-- `INN-40`、`INN-41`、`INN-42`、`INN-43` 已创建为第七批 backlog，并归入 M1 project；不得自动触发实现 Agent。
+- `INN-39` 已完成第七批规划并合入 `main@39ae85efc6774df39827d748191b0ab3d9f06fa2`。
+- `INN-40` 已完成 fake / recorded LLM multi-response fixture 与 rejection taxonomy，并合入 `main@e532e06dd3fee65140a12a9366ec1899cee81dff`。
+- `INN-41` 已完成 recorded market data multi-symbol / timeframe / session manifest gate，并合入 `main@970c3b0572cb11daf096f2e92a942c36da1f61e7`。
+- `INN-42` 已由 `Main Session Codex` 激活给 `ict-trading-flow`，status `in_progress`，run `ca0068b7-ab07-4510-861c-3a9696293e28`，agent 确认时间 `2026-05-03 12:19:22 CST / 2026-05-03T04:19:22Z`。
+- `INN-43` 仍为 backlog；必须等待 `INN-42` review / merged / done 后再由 `Main Session Codex` 激活。
 - `INN-16` 继续作为 Lead 工作台账历史记录；后续以具体 Lead issue 和 session break 同步恢复上下文。
 
 ## 9. 你的职责
