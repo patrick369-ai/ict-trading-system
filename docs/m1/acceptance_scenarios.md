@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v14 through `INN-48`; eighth-batch offline readiness verified
+Status: Draft v15 through `INN-53`; ninth-batch offline readiness verified
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -1323,6 +1323,214 @@ Acceptance assertions:
   `[data]` quality checks or `MarketStateSnapshot`.
 - `INN-47` output enters M1 only as `ExecutionReport(source="broker")`; adapter-local broker models,
   native status、native IDs、account IDs、DOM text and raw payload stay behind sanitized `raw_ref`.
+- Any contract field gap blocks on CCR; tests must not be made green by changing production
+  trading semantics.
+
+Go / no-go:
+
+- Go: only to another fake / recorded / local evidence issue if this command passes and no CCR is open.
+  The new issue must have separate user approval, issue, branch, owner, write scope, forbidden scope
+  and activation guard.
+- No-go: real external LLM calls、live / network data、TV paper broker、Tradovate、live broker、
+  external API / feed、token / secret handling、vendor account、broker account permissions and
+  real orders still require separate user approval, issue, branch and guard.
+
+### M1-RP-024 Offline Provider Preflight / Redaction Gate
+
+Related issue: `INN-50`
+
+Purpose:
+
+在 `INN-45` offline orchestration harness 基础上，验证 fake provider request preflight 和
+redaction gate 保持 deterministic `[plan]` fail-closed，不调用 external LLM provider、不读取
+token / secret，也不让 provider-only payload 进入 executable planning input。
+
+Command:
+
+```bash
+python -m pytest tests/unit/adapters/test_llm_provider_preflight.py tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py
+```
+
+Target flow:
+
+```text
+fake provider request
+  -> offline provider preflight / redaction
+  -> RecordedLLMNarrativePrompt + RecordedLLMNarrativeResponse[]
+  -> ProfileNarrativeInput / MarketNarrative / TradingPlanBuildResult
+  -> accepted TradingPlan or stable recorded_llm.* rejection taxonomy
+```
+
+Required scenarios:
+
+- accepted fake provider request must use `network_access=False` and a valid
+  `OFFLINE_LLM_REDACTION_SENTINEL`.
+- expected response ids must match local response fixture order before plan validation runs.
+- provider request prompt / response schema mismatch must fail closed at `[plan]`.
+- forbidden provider-only fields, credentials and unredacted sentinel values must not echo in
+  rejection reasons or contract-facing planning objects.
+- rejected preflight must not produce `SetupDecision`, `TradeCandidate`, `RiskDecision`,
+  `OrderIntent` or `ExecutionReport`.
+
+Forbidden:
+
+- 不调用 Anthropic、Gemini、OpenAI、MCP、知识库、provider SDK 或任何 external LLM API。
+- 不要求 API key、token、secret、account、billing、prompt cache、retry、fallback 或网络。
+- 不新增 `ProfileNarrativeInput`、`MarketNarrative` 或 `TradingPlan` contract 字段；字段不足先提交 CCR。
+
+### M1-RP-025 Recorded Session Continuity / Snapshot Hydration Gate
+
+Related issue: `INN-51`
+
+Purpose:
+
+在 `INN-46` recorded vendor normalization gate 基础上，验证 recorded multi-session payload、
+session continuity、duplicate timestamp guard 和 snapshot hydration 能继续保持 `[data]` /
+`[snapshot]` fail-closed。该 gate 只证明本地 recorded data readiness，不授权 live feed、
+MCP realtime、broker feed、vendor API、外部数据库或 network download。
+
+Command:
+
+```bash
+python -m pytest tests/unit/data_pipeline/test_recorded_external_source.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py
+```
+
+Fixture source:
+
+```text
+tests/fixtures/replay_data/recorded_external_manifest.json
+  -> m1-mnq-1m-multi-session-continuity-gate
+```
+
+Required scenarios:
+
+- multi-session recorded dataset hydrates canonical `CandleSeries` with stable symbol,
+  timeframe, source id, source tags and timezone-aware UTC candle timestamps.
+- session continuity must match timeframe step; gaps and duplicate timestamps fail closed with
+  `[data]`.
+- data watermark must be no earlier than the latest closed candle and no later than `as_of`.
+- local session dates must cross the configured session timezone boundary while UTC timestamps
+  remain strictly increasing.
+- `MarketStateSnapshot.recent_candles`, latest price and `MarketStructureEvent.raw_ref` must hydrate
+  from the canonical `CandleSeries`.
+- recorded raw bars must not bypass `CandleSeries` / `MarketStateSnapshot` into setup、risk、order、
+  execution、position or review.
+
+Forbidden:
+
+- 不接 live TradingView、MCP realtime、broker feed、vendor API、外部数据库、network download、
+  pagination backfill 或 credentials。
+- 不新增 `CandleSeries`、manifest、session metadata 或 `MarketStateSnapshot` contract 字段；
+  字段不足先提交 CCR。
+
+### M1-RP-026 Fake Broker Idempotency / Out-of-Order Command Guard
+
+Related issue: `INN-52`
+
+Purpose:
+
+在 `INN-47` fake broker command lifecycle gate 基础上，验证 fake adapter-local duplicate fill /
+partial evidence 和 out-of-order terminal command evidence 不会重复投影 broker report、重复打开
+position，或让 late fill 覆盖 terminal cancel / reject / expire。
+
+Command:
+
+```bash
+python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py
+```
+
+Target flow:
+
+```text
+approved RiskDecision + OrderIntent.ready/submitted
+  -> fake adapter-local duplicate / out-of-order evidence
+  -> one ExecutionReport(source="broker") or fail-closed terminal report
+  -> idempotent PositionState / TradeReview traceability
+```
+
+Required scenarios:
+
+- duplicate filled broker evidence must project one filled `ExecutionReport` and one open
+  `PositionState` lifecycle ref.
+- duplicate partially filled evidence must project one partial report and one partial position
+  lifecycle ref.
+- out-of-order cancelled / rejected / expired terminal evidence must prevent late fill projection,
+  carry the terminal evidence `raw_ref`, and keep position closed / cancelled / invalidated.
+- raw payload、native broker id、account id、DOM text 和 adapter state must not leak into
+  `OrderIntent`、`ExecutionReport` outside `raw_ref`、`PositionState` or `TradeReview`.
+- rejected risk、draft order、cancelled intent and non-projectable order statuses must not produce
+  filled broker reports.
+
+Forbidden:
+
+- 不接 TV paper broker、Tradovate、live broker、external broker API、broker account、token、
+  secret、broker permission 或真实订单。
+- 不新增 native broker id、unknown native status、multi-fill ledger、replace / OCO / bracket
+  lifecycle、account sync 或 reconciliation 字段；字段不足先提交 CCR。
+
+### M1-RP-027 Ninth-Batch Focused Regression Readiness Gate
+
+Related issue: `INN-53`
+
+Purpose:
+
+在 `INN-50` / `INN-51` / `INN-52` 均完成并 merge 后，提供一个本地、确定性、无外部依赖的
+第九批 focused regression matrix，并给出下一阶段 go / no-go。该 gate 只收口 QA / replay /
+regression readiness，不扩展 production flow 语义或 M1 contract。
+
+Activation guard:
+
+- `INN-50` / `INN-51` / `INN-52` must be complete and in review / merged.
+- `Main Session Codex` must confirm branch、write scope、forbidden scope、open CCR and latest
+  main commit before activation.
+- Any contract field gap blocks on CCR; QA matrix must not work around contract insufficiency.
+
+Command:
+
+```bash
+python -m pytest tests/unit/adapters/test_llm_provider_preflight.py tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance
+```
+
+Required coverage:
+
+- `[data]`: `INN-51` recorded session continuity、duplicate timestamp guard、multi-session
+  manifest、watermark、closed bar and recorded vendor matrix fail-closed.
+- `[snapshot]`: recorded / vendor / local `CandleSeries` hydration、recent candles、latest price、
+  `MarketStructureEvent.raw_ref`、`MarketStateSnapshot` build warnings and snapshot-visible ref resolution.
+- `[plan]`: `INN-50` offline provider preflight / redaction、`INN-45` orchestration、`INN-40`
+  envelope / taxonomy、`TradingPlanBuildResult.accepted` / `rejected` and rejected-plan no-flow guard.
+- `[setup]` / `[risk]` / `[order]`: Unicorn / OTE `SetupDecision`、`TradeCandidate`、
+  `RiskDecision`、`OrderIntent` existing fail-closed semantics.
+- `[execution]`: `INN-52` duplicate / out-of-order broker evidence guard、`INN-47` fake command
+  lifecycle projection、`INN-42` non-fill / partial lifecycle、`raw_ref.context="broker_adapter"`
+  and raw payload / native id / DOM leak guard.
+- `[position]` / `[review]`: filled / partially filled broker report can open / partial exactly
+  once; non-fill、terminal cancel / reject / expire and duplicate evidence must not duplicate or
+  incorrectly open position, while preserving `execution_report` traceability.
+- observability: `ReplayAuditSummary` stage summaries and trace ids remain stable.
+
+Latest local verification:
+
+```text
+2026-05-03 15:13 CST / 2026-05-03T07:13Z activation session:
+python -m pytest tests/unit/adapters/test_llm_provider_preflight.py tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance -q
+204 passed, 1 warning
+```
+
+The accepted warning is the existing
+`PytestConfigWarning: Unknown config option: asyncio_mode` local environment warning.
+
+Acceptance assertions:
+
+- The command must not require external LLM provider availability、live TradingView、MCP realtime、
+  broker feed、external database、broker account、vendor account、token、secret、captcha、
+  broker permission or real order access.
+- `INN-50` output enters M1 only through structured provider preflight and planning validation;
+  prompt text, provider metadata or unredacted provider fields cannot become executable trading input.
+- `INN-51` output enters M1 only as canonical `CandleSeries`; recorded raw bars cannot bypass
+  `[data]` quality checks or `MarketStateSnapshot`.
+- `INN-52` output enters M1 only as `ExecutionReport(source="broker")`; duplicate and terminal
+  evidence must remain idempotent and adapter-local broker details stay behind sanitized `raw_ref`.
 - Any contract field gap blocks on CCR; tests must not be made green by changing production
   trading semantics.
 

@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v14 through `INN-48`; eighth-batch offline readiness verified
+Status: Draft v15 through `INN-53`; ninth-batch offline readiness verified
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -23,10 +23,10 @@ contract 变更，先提交 Contract Change Request。
 
 ## 2. Gate 命令与 Regression Matrix
 
-第八批 readiness 的默认本地回归命令：
+第九批 readiness 的默认本地回归命令：
 
 ```bash
-python -m pytest tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance
+python -m pytest tests/unit/adapters/test_llm_provider_preflight.py tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance
 ```
 
 该命令覆盖 existing M1 acceptance gates、`INN-30` structured narrative / plan gate、
@@ -35,12 +35,14 @@ python -m pytest tests/unit/adapters/test_llm_offline_orchestration.py tests/uni
 以及 `INN-40` LLM multi-response taxonomy、`INN-41` recorded market data matrix、
 `INN-42` fake broker lifecycle guards、`INN-45` offline LLM orchestration harness、
 `INN-46` recorded vendor payload normalization / manifest hardening、`INN-47` fake broker
-command lifecycle projection、paper-sim execution / observability path。
+command lifecycle projection、`INN-50` offline provider preflight / redaction gate、
+`INN-51` recorded session continuity / snapshot hydration gate、`INN-52` fake broker
+idempotency / out-of-order command guard、paper-sim execution / observability path。
 它不得访问 TradingView、MCP、live feed、broker feed、external LLM、外部数据库、token、
 secret 或真实订单权限。
 
-Latest `INN-48` local verification on 2026-05-03 13:54 CST /
-2026-05-03T05:54Z: this command passed with `186 passed, 1 warning`。保留的 warning 是既有
+Latest `INN-53` local verification on 2026-05-03 15:13 CST /
+2026-05-03T07:13Z: this command passed with `204 passed, 1 warning`。保留的 warning 是既有
 `PytestConfigWarning: Unknown config option: asyncio_mode`，不影响 M1 readiness 判定。
 
 快速只跑 acceptance gates：
@@ -49,19 +51,19 @@ Latest `INN-48` local verification on 2026-05-03 13:54 CST /
 python -m pytest tests/acceptance
 ```
 
-第八批 focused regression matrix：
+第九批 focused regression matrix：
 
 | Stage | Primary local command | Coverage | Failure owner / first check |
 | --- | --- | --- | --- |
-| data | `python -m pytest tests/unit/data_pipeline tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py` | deterministic replay fixture、local historical manifest、`INN-41` recorded external manifest matrix、`INN-46` recorded vendor manifest / columnar payload normalization、nested metadata guard、manifest containment / symlink guard、multi-symbol / multi-timeframe JSON / CSV hydration、session rollover、data quality fail-closed | fixture source、manifest metadata、resolved path containment、UTC timestamp、OHLC、closedness、symbol / timeframe、session timezone、watermark、`CandleSeries` source tags |
-| snapshot | `python -m pytest tests/acceptance/test_m1_unicorn_detector_snapshot_gate.py tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py` | `MarketStructureEvent` projection、`MarketStateSnapshot` refs、recent candles、latest price from local / recorded `CandleSeries` | snapshot builder、fixture evidence refs、build warnings、snapshot-visible ref resolution |
-| plan / narrative | `python -m pytest tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_structured_narrative_plan_gate.py tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py` | deterministic profile input、`INN-40` fake / recorded LLM multi-response envelope、`INN-45` offline prompt / response orchestration harness、stable rejection taxonomy、`MarketNarrative`、`TradingPlanBuildResult` accepted / rejected、rejected-plan no-flow guard、DOL ref validation | prompt / response envelope schema、offline response order、profile input、taxonomy code、builder rejection reasons、snapshot-visible DOL |
+| data | `python -m pytest tests/unit/data_pipeline tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py` | deterministic replay fixture、local historical manifest、`INN-41` recorded external manifest matrix、`INN-46` recorded vendor manifest / columnar payload normalization、`INN-51` multi-session continuity / gap fail-closed、nested metadata guard、manifest containment / symlink guard、multi-symbol / multi-timeframe JSON / CSV hydration、session rollover、data quality fail-closed | fixture source、manifest metadata、resolved path containment、UTC timestamp、OHLC、closedness、symbol / timeframe、session timezone、session continuity、watermark、`CandleSeries` source tags |
+| snapshot | `python -m pytest tests/acceptance/test_m1_unicorn_detector_snapshot_gate.py tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py` | `MarketStructureEvent` projection、`MarketStateSnapshot` refs、recent candles、latest price from local / recorded `CandleSeries`、`INN-51` multi-session snapshot hydration | snapshot builder、fixture evidence refs、recent candle hydration、latest price、build warnings、snapshot-visible ref resolution |
+| plan / narrative | `python -m pytest tests/unit/adapters/test_llm_provider_preflight.py tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_structured_narrative_plan_gate.py tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py` | deterministic profile input、`INN-40` fake / recorded LLM multi-response envelope、`INN-45` offline prompt / response orchestration harness、`INN-50` offline provider preflight / redaction sentinel、stable rejection taxonomy、`MarketNarrative`、`TradingPlanBuildResult` accepted / rejected、rejected-plan no-flow guard、DOL ref validation | provider request schema、redaction sentinel、forbidden provider field suppression、prompt / response envelope schema、offline response order、profile input、taxonomy code、builder rejection reasons、snapshot-visible DOL |
 | setup | `python -m pytest tests/unit/trading_flow tests/acceptance/test_m1_unicorn_full_flow_replay_gate.py tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py` | Unicorn / OTE `SetupDecision` and `TradeCandidate` | setup fail-closed conditions、evidence refs、allowed setup |
 | risk | `python -m pytest tests/unit/trading_flow tests/acceptance/test_m1_paper_sim_execution_gate.py` | `RiskDecision.approved` / `rejected` and no-order guard | `RiskBudget`、account equity、open positions、daily loss inputs |
 | order | `python -m pytest tests/unit/trading_flow tests/acceptance/test_m1_unicorn_full_flow_replay_gate.py tests/acceptance/test_m1_paper_sim_execution_gate.py` | `OrderIntent.ready` only after approved risk; rejected risk produces no submitted order | `RiskDecision` traceability、order factory guard |
-| execution | `python -m pytest tests/unit/trade_manager/test_paper_sim_execution.py tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_paper_sim_execution_gate.py tests/acceptance/test_m1_fake_broker_projection_gate.py` | deterministic `ExecutionReport(source="paper_sim")` fill / reject, `INN-42` fake broker `ExecutionReport(source="broker")` projection, `INN-47` fake command request / accepted / rejected lifecycle projection, non-fill lifecycle, single-report partial guard, status / kind mismatch guard, and leak guard | `ExecutionReport` contract、paper-sim executor、broker projection helper、fake command evidence、filled vs non-fill status、`raw_ref.context`、partial quantity |
-| position | `python -m pytest tests/unit/trade_manager tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py tests/acceptance/test_m1_paper_sim_execution_gate.py tests/acceptance/test_m1_fake_broker_projection_gate.py` | `PositionState` planned / submitted / open / partial / closed / invalidated / cancelled, execution-driven open guard, non-fill report no-open guard, fake command accepted / rejected no-open guard | lifecycle helper、execution report ref、open guard、partial quantity、non-fill status、command lifecycle status |
-| review | `python -m pytest tests/unit/trade_manager tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py tests/acceptance/test_m1_paper_sim_execution_gate.py tests/acceptance/test_m1_fake_broker_projection_gate.py` | `TradeReview` skeleton traceability to plan / setup / candidate / risk / order / execution / position, including broker `execution_report` lifecycle refs and fake command projection refs | review builder、position -> order link、execution report link、command evidence ref、missing refs |
+| execution | `python -m pytest tests/unit/trade_manager/test_paper_sim_execution.py tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_paper_sim_execution_gate.py tests/acceptance/test_m1_fake_broker_projection_gate.py` | deterministic `ExecutionReport(source="paper_sim")` fill / reject, `INN-42` fake broker `ExecutionReport(source="broker")` projection, `INN-47` fake command request / accepted / rejected lifecycle projection, `INN-52` duplicate fill idempotency / out-of-order terminal command guard, non-fill lifecycle, single-report partial guard, status / kind mismatch guard, and leak guard | `ExecutionReport` contract、paper-sim executor、broker projection helper、fake command evidence、filled vs non-fill status、duplicate report key、out-of-order terminal evidence、`raw_ref.context`、partial quantity |
+| position | `python -m pytest tests/unit/trade_manager tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py tests/acceptance/test_m1_paper_sim_execution_gate.py tests/acceptance/test_m1_fake_broker_projection_gate.py` | `PositionState` planned / submitted / open / partial / closed / invalidated / cancelled, execution-driven open guard, duplicate fill idempotency, out-of-order cancel / reject no-open guard, non-fill report no-open guard, fake command accepted / rejected no-open guard | lifecycle helper、execution report ref、open guard、partial quantity、duplicate lifecycle ref、non-fill status、terminal command lifecycle status |
+| review | `python -m pytest tests/unit/trade_manager tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py tests/acceptance/test_m1_paper_sim_execution_gate.py tests/acceptance/test_m1_fake_broker_projection_gate.py` | `TradeReview` skeleton traceability to plan / setup / candidate / risk / order / execution / position, including broker `execution_report` lifecycle refs, duplicate / terminal evidence refs and fake command projection refs | review builder、position -> order link、execution report link、command evidence ref、idempotent lifecycle refs、missing refs |
 | observability | `python -m pytest tests/acceptance/test_m1_replay_observability_gate.py` | `ReplayAuditSummary` stable stage summaries and trace ids | summary builder、stage status vs subject status |
 
 Broker projection readiness is a contract / ADR review gate under `INN-32` / `CCR-0003`.
@@ -106,6 +108,20 @@ paper broker, live broker, credentials or real orders.
 their passing state as authorization for real external LLM, live / network market data, MCP
 realtime, broker feed, TV paper broker, Tradovate, live broker, external APIs, credentials,
 vendor accounts or real orders.
+
+第九批 completed gates:
+
+| Gate | Issue | Local command | Required offline evidence |
+| --- | --- | --- | --- |
+| offline LLM provider preflight / redaction | `INN-50` | `python -m pytest tests/unit/adapters/test_llm_provider_preflight.py tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py` | fake provider request preflight stays local; `network_access=False`; redaction sentinel is required; credentials / provider-only payload values do not echo into rejection reasons or executable planning input |
+| recorded session continuity / snapshot hydration | `INN-51` | `python -m pytest tests/unit/data_pipeline/test_recorded_external_source.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py` | multi-session recorded manifest hydrates canonical `CandleSeries`; session continuity gaps, duplicates and watermark mismatch fail closed at `[data]`; recent candles and raw refs hydrate into `MarketStateSnapshot` without live feed |
+| fake broker idempotency / out-of-order command guard | `INN-52` | `python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py` | duplicate fill / partial evidence projects one broker report and one position lifecycle ref; out-of-order terminal cancel / reject / expire evidence prevents late fill projection and keeps raw payload behind sanitized `raw_ref` |
+| ninth-batch regression readiness | `INN-53` | `python -m pytest tests/unit/adapters/test_llm_provider_preflight.py tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance` | focused matrix covering `INN-50` / `INN-51` / `INN-52` plus eighth-batch M1 lifecycle / execution / observability coverage |
+
+`INN-50` / `INN-51` / `INN-52` / `INN-53` remain fake / recorded / local only. Do not use
+their passing state as authorization for real external LLM, live / network market data, MCP
+realtime, broker feed, TV paper broker, Tradovate, live broker, external APIs, credentials,
+vendor accounts, broker accounts, trading permissions or real orders.
 
 ### 2.1 Sixth-Batch Go / No-Go
 
@@ -230,6 +246,53 @@ No-go remains:
 - real orders
 - 把 `INN-45` / `INN-46` / `INN-47` 的 fake / recorded / local gate 写成真实外部依赖已接入
 
+### 2.1.3 Ninth-Batch Offline Readiness
+
+`INN-50` / `INN-51` / `INN-52` 已由 `Main Session Codex` review / merge 到
+`main@88fe8edbc463c4e24596275b93acf1a526d28ca6` 后启动 `INN-53`。第九批仍只证明
+offline、deterministic、fake / recorded / local evidence readiness，不授权真实外部依赖。
+
+Ninth-batch activation guard for `INN-53`:
+
+- `INN-50` / `INN-51` / `INN-52` 必须已经完成并进入 review / merged。
+- `Main Session Codex` 必须重新确认 branch、write scope、forbidden scope、open CCR 和 latest main commit。
+- 如任一交付发现 contract 不足，必须先提交 CCR，不能用 QA matrix 绕过。
+
+Ninth-batch gates and evidence:
+
+| Gate | Issue | Local command | Required offline evidence |
+| --- | --- | --- | --- |
+| offline LLM provider preflight / redaction | `INN-50` | `python -m pytest tests/unit/adapters/test_llm_provider_preflight.py tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py` | fake provider preflight requires `network_access=False`, stable response fixture order and `OFFLINE_LLM_REDACTION_SENTINEL`; forbidden provider fields, credentials and unredacted values never echo into planning rejection reasons or executable input |
+| recorded session continuity / snapshot hydration | `INN-51` | `python -m pytest tests/unit/data_pipeline/test_recorded_external_source.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py` | recorded multi-session fixture hydrates canonical `CandleSeries`; duplicate timestamps, session continuity gaps and watermark mismatch fail closed at `[data]`; snapshot recent candles, latest price and raw refs remain traceable |
+| fake broker idempotency / out-of-order command guard | `INN-52` | `python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py` | duplicate filled / partial broker evidence is idempotent for report and position lifecycle refs; out-of-order terminal cancel / reject / expire evidence prevents late fill projection and keeps raw payload behind sanitized `raw_ref` |
+| ninth-batch regression readiness | `INN-53` | `python -m pytest tests/unit/adapters/test_llm_provider_preflight.py tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance` | focused matrix covers `INN-50` / `INN-51` / `INN-52` plus existing Unicorn / OTE lifecycle, data, plan, risk, order, execution, position, review and observability coverage |
+
+Completion / verification:
+
+- `INN-50`: PR #51 merged as `main@95c1611167c1bbb372bf9e4c14edf02f6c40ffda`。
+- `INN-51`: PR #52 merged as `main@20bd29dc71c0b26b257ccbadf468e190cb544c9a`。
+- `INN-52`: PR #53 merged as `main@88fe8edbc463c4e24596275b93acf1a526d28ca6`。
+- `INN-53`: default readiness command verified locally on 2026-05-03 15:13 CST /
+  2026-05-03T07:13Z with `204 passed, 1 warning`。
+
+Go:
+
+- 可以继续规划新的 fake / recorded / local evidence issue，但必须有单独 user approval、issue、
+  branch、owner、write scope、forbidden scope 和 activation guard。
+- 新 issue 仍必须从 structured provider preflight、canonical `CandleSeries` 或
+  `ExecutionReport(source="broker")` projection boundary 开始，不能直接接真实服务。
+- 若需要新增 `ProfileNarrativeInput`、`MarketNarrative`、`TradingPlan`、`CandleSeries`、
+  `MarketStateSnapshot`、`ExecutionReport`、`PositionState` 或 `TradeReview` 字段，先提交 CCR。
+
+No-go remains:
+
+- real external LLM provider calls
+- live / network data, MCP realtime, broker feed
+- TV paper broker, Tradovate, live broker, external API / feed
+- token / secret handling, vendor account, broker account, captcha, permissions
+- real orders
+- 把 `INN-50` / `INN-51` / `INN-52` 的 fake / recorded / local gate 写成真实外部依赖已接入
+
 ### 2.2 Individual Gate Commands
 
 Unicorn detector -> snapshot gate:
@@ -309,6 +372,12 @@ INN-45 offline orchestration harness with planning builder coverage:
 python -m pytest tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py
 ```
 
+INN-50 offline provider preflight / redaction focused gate:
+
+```bash
+python -m pytest tests/unit/adapters/test_llm_provider_preflight.py tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py
+```
+
 Local historical data ingestion gate:
 
 ```bash
@@ -327,7 +396,19 @@ INN-46 recorded vendor normalization focused gate:
 python -m pytest tests/unit/data_pipeline/test_recorded_external_source.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py
 ```
 
+INN-51 recorded session continuity / snapshot hydration focused gate:
+
+```bash
+python -m pytest tests/unit/data_pipeline/test_recorded_external_source.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py
+```
+
 INN-47 fake broker command lifecycle focused gate:
+
+```bash
+python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py
+```
+
+INN-52 fake broker idempotency / out-of-order command focused gate:
 
 ```bash
 python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py
@@ -355,27 +436,27 @@ Replay acceptance 的断言消息必须带阶段前缀，便于定位责任边�
 
 | Prefix | 负责定位 |
 | --- | --- |
-| `[data]` | 本地 replay data source、recorded external / recorded vendor matrix、fixture hydration、manifest containment、`Candle` / `CandleSeries` 输入是否确定性可复现。 |
+| `[data]` | 本地 replay data source、recorded external / recorded vendor matrix、fixture hydration、manifest containment、session continuity、duplicate timestamp、watermark、`Candle` / `CandleSeries` 输入是否确定性可复现。 |
 | `[projection]` | detector output 是否投影成 contract-visible `MarketStructureEvent`。当前只用于 Unicorn detector gate。 |
-| `[snapshot]` | replay fixture、`MarketStateSnapshot` build warning、snapshot-visible refs、required evidence。 |
-| `[plan]` | recorded LLM prompt / response envelope、offline orchestration response order、multi-response rejection taxonomy、`TradingPlanBuildResult.status`、`MarketNarrative`、`TradingPlan` 是否存在，方向、setup allow-list、session、`draw_on_liquidity` 是否可解析。 |
+| `[snapshot]` | replay fixture、`MarketStateSnapshot` build warning、recent candles hydration、latest price、snapshot-visible refs、required evidence。 |
+| `[plan]` | recorded LLM prompt / response envelope、offline provider preflight、redaction sentinel、forbidden provider field suppression、offline orchestration response order、multi-response rejection taxonomy、`TradingPlanBuildResult.status`、`MarketNarrative`、`TradingPlan` 是否存在，方向、setup allow-list、session、`draw_on_liquidity` 是否可解析。 |
 | `[setup]` | `SetupDecision` 是否 fail-closed 或 confirmed，evidence refs 是否可解析。 |
 | `[risk]` | `RiskDecision` 状态、rejection reasons、position sizing。 |
 | `[order]` | `OrderIntent` 是否只在 approved risk 后进入 `ready` / `submitted`。 |
-| `[execution]` | `ExecutionReport` / simulated fill 是否只来自 approved ready / submitted `OrderIntent`，fake broker command lifecycle、non-fill、partial 和 raw-ref guards 是否符合 contract。第四批 `INN-27` 在 `CCR-0002` 后引入。 |
-| `[position]` | `PositionState` lifecycle、open / partial guard、non-fill no-open guard、时间字段和 `OrderIntent` / `ExecutionReport` traceability。 |
+| `[execution]` | `ExecutionReport` / simulated fill 是否只来自 approved ready / submitted `OrderIntent`，fake broker command lifecycle、duplicate fill idempotency、out-of-order terminal command guard、non-fill、partial 和 raw-ref guards 是否符合 contract。第四批 `INN-27` 在 `CCR-0002` 后引入。 |
+| `[position]` | `PositionState` lifecycle、open / partial guard、duplicate lifecycle ref guard、out-of-order terminal no-open guard、non-fill no-open guard、时间字段和 `OrderIntent` / `ExecutionReport` traceability。 |
 | `[review]` | `TradeReview` skeleton 的 plan / setup / candidate / risk / order / execution / position 引用链。 |
 
 定位原则：
 
-- `[data]` 失败先检查 deterministic fixture source、recorded manifest / payload、vendor alias normalization、resolved path containment 和 source tags，不接外部数据源临时补洞。
-- `[snapshot]` 失败先检查 `tests/fixtures/`，不要读取 legacy detector 私有结构补洞。
-- `[plan]` 失败先检查 recorded prompt / response envelope、offline orchestration response order、taxonomy code、deterministic profile / narrative builder、`TradingPlanBuildResult.rejection_reasons` 或 fixture 的 `TradingPlan` 输入，不让 setup 直接读取 narrative 文本。
+- `[data]` 失败先检查 deterministic fixture source、recorded manifest / payload、vendor alias normalization、session continuity、watermark、resolved path containment 和 source tags，不接外部数据源临时补洞。
+- `[snapshot]` 失败先检查 `tests/fixtures/`、recent candles、latest price 和 snapshot-visible refs，不要读取 legacy detector 私有结构补洞。
+- `[plan]` 失败先检查 recorded prompt / response envelope、provider preflight request、redaction sentinel、offline orchestration response order、taxonomy code、deterministic profile / narrative builder、`TradingPlanBuildResult.rejection_reasons` 或 fixture 的 `TradingPlan` 输入，不让 setup 直接读取 narrative 文本。
 - `[setup]` 失败先检查 `setup_engine` 的 fail-closed 条件和 evidence refs。
 - `[risk]` 失败先检查 `RiskBudget`、account equity、open positions 和 daily loss 输入。
 - `[order]` 失败先检查 `RiskDecision` 与 `OrderIntent` traceability，不绕过 risk 生成 order。
-- `[execution]` 失败先检查 accepted `ExecutionReport` contract、paper-sim executor、fake broker projection helper、fake command evidence、`raw_ref` 和 filled vs non-fill status，不把 fill 语义塞进 `OrderIntent`。
-- `[position]` / `[review]` 失败先检查 `trade_manager` lifecycle helper 和 `execution_report` refs，不新增 broker / paper execution contract。
+- `[execution]` 失败先检查 accepted `ExecutionReport` contract、paper-sim executor、fake broker projection helper、fake command evidence、duplicate report key、out-of-order terminal evidence、`raw_ref` 和 filled vs non-fill status，不把 fill 语义塞进 `OrderIntent`。
+- `[position]` / `[review]` 失败先检查 `trade_manager` lifecycle helper、idempotent lifecycle refs 和 `execution_report` refs，不新增 broker / paper execution contract。
 
 ### 3.1 Replay Observability Summary
 
@@ -501,6 +582,9 @@ RecordedExternalCandleSource
 - `m1-ote-bullish-lifecycle-replay-gate`: `MNQ` / `1m` / CSV。
 - `m1-es-5m-session-rollover-matrix`: `ES` / `5m` / JSON；UTC timestamps 对应
   `America/New_York` local session date rollover，`data_watermark` 等于最新 closed candle。
+- `m1-mnq-1m-multi-session-continuity-gate`: `MNQ` / `1m` / multi-session JSON；连续
+  UTC candles 对应 `America/New_York` local session date rollover，用于验证 session continuity
+  和 snapshot hydration。
 
 `INN-46` 继续在本地 recorded boundary 内扩展 vendor normalization fixture：
 
@@ -537,6 +621,7 @@ snapshot / setup / risk / order。
 - source metadata / row-level `symbol`、`timeframe` 和 `source_schema` 若存在，必须匹配
   dataset metadata。
 - recorded bar timestamp 必须严格递增，不允许乱序或重复。
+- recorded session continuity 必须匹配 timeframe step；gap 或 duplicate timestamp 必须 fail closed。
 - `high >= open/low/close` 且 `low <= open/high/close`。
 - recorded bar 必须是 closed bar；open / moving bar 必须 fail closed。
 - `data_watermark` 不得早于最新 candle timestamp，也不得晚于 `as_of`。
@@ -544,6 +629,8 @@ snapshot / setup / risk / order。
   symbol / timeframe mismatch 和 watermark mismatch 都必须 fail closed。
 - columnar payload、nested metadata 和 vendor field aliases 必须显式 normalize；unsupported
   aliases、missing required field、manifest path escape 或 symlink escape 必须 fail closed。
+- multi-session fixture 必须可以 hydrate `MarketStateSnapshot.recent_candles`、latest price 和
+  `MarketStructureEvent.raw_ref`，不得绕过 canonical `CandleSeries`。
 - 所有 recorded external data quality error 必须 fail closed，并由
   `RecordedExternalDataError` 输出 `[data]` 前缀。
 
@@ -584,6 +671,12 @@ evidence status / kind mismatch 必须 fail closed。rejected risk、draft order
 不得生成 filled report；raw payload、native order id、account id、DOM text 和 adapter state 不得进入
 contract-facing objects。
 
+`INN-52` 继续在同一 fake / local boundary 内扩展 idempotency / out-of-order guard：duplicate
+filled / partially filled evidence 只能产生一个 broker `ExecutionReport` 和一个 position
+lifecycle ref；out-of-order terminal rejected / cancelled / expired evidence 必须阻止 late fill
+projection，不得打开 position。该 guard 不引入 native broker id、multi-fill ledger、replace /
+OCO / bracket lifecycle、account sync 或 reconciliation 字段。
+
 Future broker adapter activation gate:
 
 - `CCR-0003` / ADR-007 已合入主分支。
@@ -594,6 +687,8 @@ Future broker adapter activation gate:
 - `PositionState.open` / `partial` 只能由 `filled` / `partially_filled` `ExecutionReport` 驱动。
 - fake command requested / accepted / rejected 只表达 command lifecycle，不表达真实 broker
   connectivity、native broker id 或 live order status。
+- duplicate filled / partially filled evidence 必须 idempotent；position lifecycle refs 不能重复应用。
+- out-of-order terminal evidence 优先于 late fill，且 terminal report 的 `raw_ref` 必须指向 terminal evidence。
 - single-report `partially_filled` 必须满足 `0 < filled_quantity < OrderIntent.quantity`；
   等于或超过 full quantity 的 partial evidence 必须 fail closed，不得打开 position。
 
@@ -602,12 +697,14 @@ Projection failure triage:
 - `[execution]` rejected：先看 adapter projection 是否正确映射 explicit broker rejection / validation failure，并确认 `rejection_reasons` 非空。
 - `[execution]` accepted：只说明 broker / adapter 接受或确认了订单但没有 fill，不得打开 position。
 - `[execution]` expired / cancelled：不得携带 fill fields，不得打开 position。
+- `[execution]` duplicate：不得重复生成 filled / partially filled report，也不得重复应用 lifecycle ref。
+- `[execution]` out-of-order terminal：cancelled / rejected / expired terminal evidence 必须阻止 late fill projection。
 - `[position]` open 出现在非 fill broker report 后，属于 contract violation。
 - 发现需要 `unknown` state、native broker id、multi-fill ledger、replace / OCO / bracket lifecycle 或 account sync 字段时，停止实现并提交新的 CCR。
 
 ## 8. 外部依赖 Readiness Guard
 
-以下 guard 用于判断第八批之后的 external LLM、external market data 或 broker adapter
+以下 guard 用于判断第九批之后的 external LLM、external market data 或 broker adapter
 issue 是否可以从 `backlog` 提升到 `todo`。这些 guard 不是真实外部服务实现授权；它们只说明
 最小前置条件，并且仍需单独 user approval、issue、branch 和 guard。
 
@@ -618,11 +715,13 @@ issue 是否可以从 `backlog` 提升到 `todo`。这些 guard 不是真实外�
 - `python -m pytest tests/unit/planning tests/acceptance/test_m1_structured_narrative_plan_gate.py` 本地通过。
 - `python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py` 本地通过。
 - `python -m pytest tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py` 本地通过。
+- `python -m pytest tests/unit/adapters/test_llm_provider_preflight.py tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py` 本地通过。
 - 新 issue 明确 LLM 只产生 structured narrative / profile candidate，不直接生成 `OrderIntent`。
 - LLM output 必须先落到现有 `ProfileNarrativeInput` / `MarketNarrative` / `TradingPlanBuildResult` validation path。
 - 下一阶段仍必须先保留 fake / recorded local LLM multi-response fixture、provider-agnostic envelope
-  和 offline orchestration harness；acceptance gate 不能依赖网络、token 或 provider availability。
-- provider prompt、retry、成本控制、secret 读取和安全过滤写在 adapter / orchestration 边界，不进入 setup / risk / order。
+  和 offline orchestration harness；provider preflight 必须证明 `network_access=False`、redaction
+  sentinel 和 forbidden field suppression；acceptance gate 不能依赖网络、token 或 provider availability。
+- provider prompt、retry、成本控制、secret 读取和安全过滤写在 adapter / orchestration 边界，不进入 setup / risk / order；provider-only fields 不得进入 rejection reasons 或 executable input。
 - 若需要新增 `MarketNarrative`、`TradingPlan` 或 profile fields，先提交 CCR。
 
 保持 `backlog` / blocked 的条件：
@@ -635,9 +734,9 @@ issue 是否可以从 `backlog` 提升到 `todo`。这些 guard 不是真实外�
 
 可以考虑提升到 `todo` 的条件：
 
-- `python -m pytest tests/unit/data_pipeline tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py` 本地通过，并覆盖 `INN-41` multi-symbol / multi-timeframe / session rollover recorded matrix 和 `INN-46` recorded vendor payload normalization / manifest containment guard。
+- `python -m pytest tests/unit/data_pipeline tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py` 本地通过，并覆盖 `INN-41` multi-symbol / multi-timeframe / session rollover recorded matrix、`INN-46` recorded vendor payload normalization / manifest containment guard 和 `INN-51` multi-session continuity / snapshot hydration。
 - 新 issue 明确 adapter 输出必须先标准化为 `CandleSeries`，再进入 detector / snapshot。
-- 首个实现先使用 local recorded payload 或 fake source 测试 parsing、quality errors、timezone / session metadata、session rollover 和 watermarks。
+- 首个实现先使用 local recorded payload 或 fake source 测试 parsing、quality errors、timezone / session metadata、session rollover、continuity gaps、duplicate timestamps 和 watermarks。
 - data quality error 必须继续 fail closed 并带 `[data]` 前缀。
 - acceptance gate 不能依赖 live TradingView、MCP realtime、broker feed、外部数据库或网络下载。
 - 若需要扩展 `CandleSeries`、session metadata 或 snapshot candle window contract，先提交 CCR。
@@ -659,10 +758,10 @@ guard。
 
 - `CCR-0003` / ADR-007 已在目标分支可见。
 - `python -m pytest tests/unit/trade_manager/test_paper_sim_execution.py tests/acceptance/test_m1_paper_sim_execution_gate.py` 本地通过。
-- `python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py` 本地通过，并覆盖 `INN-42` non-fill lifecycle、partial quantity、`raw_ref` / leak guards 和 `INN-47` fake command requested / accepted / rejected lifecycle projection。
+- `python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py` 本地通过，并覆盖 `INN-42` non-fill lifecycle、partial quantity、`raw_ref` / leak guards、`INN-47` fake command requested / accepted / rejected lifecycle projection 和 `INN-52` duplicate / out-of-order terminal guards。
 - 新 issue 明确 target broker stage、owner、write scope、forbidden scope，并禁止 token、secret、真实账户和真实订单。
 - 下一阶段仍需先使用 fake / local adapter evidence，验证 `OrderIntent + RiskDecision -> ExecutionReport(source="broker")` projection。
-- tests 必须覆盖 status mapping、fake command status / kind mismatch、`raw_ref.context="broker_adapter"` 必填、raw payload leak guard、single-report partial quantity guard，以及只有 `filled` / `partially_filled` report 才能打开 / partial `PositionState`。
+- tests 必须覆盖 status mapping、fake command status / kind mismatch、duplicate idempotency、out-of-order terminal cancel / reject / expire before late fill、`raw_ref.context="broker_adapter"` 必填、raw payload leak guard、single-report partial quantity guard，以及只有 `filled` / `partially_filled` report 才能打开 / partial `PositionState`。
 
 保持 `backlog` / blocked 的条件：
 
@@ -733,6 +832,36 @@ readiness command。该完成态只允许继续推进 fake / recorded / local ev
   review contract 字段，或 native broker state、multi-fill ledger、replace / OCO / bracket
   lifecycle、account sync / reconciliation，但没有先提交 CCR。
 
+### 8.7 Ninth-batch completion guard
+
+`INN-49` 规划第九批，`INN-50` / `INN-51` / `INN-52` 已 merge，`INN-53` 最后运行
+readiness command。该完成态只允许继续推进 fake / recorded / local evidence 的离线 readiness，
+不是外部服务授权。
+
+第九批完成态应满足：
+
+1. `INN-50`: offline provider preflight / redaction gate 仍只能使用 fake provider request，
+   `network_access=False`，并只能通过 `ProfileNarrativeInput` / `MarketNarrative` /
+   `TradingPlanBuildResult` 进入 plan。
+2. `INN-51`: recorded multi-session continuity / snapshot hydration 仍只能输出 canonical
+   `CandleSeries`，session gap、duplicate timestamp、watermark 和 snapshot hydration failure
+   仍在 `[data]` / `[snapshot]` fail closed。
+3. `INN-52`: fake broker duplicate / out-of-order evidence 仍只能投影为
+   `ExecutionReport(source="broker")` 或 fail closed；duplicate lifecycle refs 不得重复应用，
+   terminal cancel / reject / expire 不得被 late fill 覆盖。
+4. `INN-53`: 第九批 focused regression matrix 最后运行并给出下一阶段 go / no-go。
+
+保持 `backlog` / blocked 的条件：
+
+- 任一第九批之后 issue 需要 external LLM provider、live / network market data、MCP realtime、
+  broker feed、TV paper broker、Tradovate、live broker、external API、vendor account、
+  broker account、token、secret、captcha、交易权限或真实订单作为 acceptance 条件。
+- 任一第九批之后 issue 试图绕过 `ProfileNarrativeInput` / `CandleSeries` /
+  `ExecutionReport` projection boundary。
+- 任一第九批之后 issue 需要新增 narrative / plan / data / snapshot / broker / position /
+  review contract 字段，或 native broker state、multi-fill ledger、replace / OCO / bracket
+  lifecycle、account sync / reconciliation，但没有先提交 CCR。
+
 ## 9. Issue 启动与恢复
 
 第四批 completion record：
@@ -776,6 +905,15 @@ readiness command。该完成态只允许继续推进 fake / recorded / local ev
 - `INN-47` 已完成 fake broker command lifecycle projection hardening；PR #44 merged as `main@fd07875de2df7ba9cf79c1190e34c6c8f443407a`。
 - `INN-48` 于 2026-05-03 13:51:31 CST / 2026-05-03T05:51:31Z 确认最新时间后启动；默认 readiness command 于 2026-05-03 13:54 CST / 2026-05-03T05:54Z 本地验证为 186 passed，保留 1 个既有 `asyncio_mode` warning。
 - 第八批不授权真实 external LLM、live / network market data、MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API / feed、token、secret、vendor account、broker account、captcha、交易权限或真实订单。
+
+第九批 readiness record：
+
+- `INN-49` 已规划第九批 offline candidate work orders；当前 open CCR：无。
+- `INN-50` 已完成 offline LLM provider preflight / redaction gate；PR #51 merged as `main@95c1611167c1bbb372bf9e4c14edf02f6c40ffda`。
+- `INN-51` 已完成 recorded session continuity / snapshot hydration gate；PR #52 merged as `main@20bd29dc71c0b26b257ccbadf468e190cb544c9a`。
+- `INN-52` 已完成 fake broker idempotency / out-of-order command guard；PR #53 merged as `main@88fe8edbc463c4e24596275b93acf1a526d28ca6`。
+- `INN-53` 于 2026-05-03 15:04:46 CST / 2026-05-03T07:04:46Z 确认最新时间后启动；默认 readiness command 于 2026-05-03 15:13 CST / 2026-05-03T07:13Z 本地验证为 204 passed，保留 1 个既有 `asyncio_mode` warning。
+- 第九批不授权真实 external LLM、live / network market data、MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API / feed、token、secret、vendor account、broker account、captcha、交易权限或真实订单。
 
 第五批启动 gate（历史记录）：
 
@@ -843,4 +981,8 @@ contract；应提交 CCR 或在 issue 评论中说明 blocker。
 - `INN-46` 不得接 live / network market data、vendor API、外部数据库或下载型 backfill；只能使用本地 recorded vendor payload。
 - `INN-47` 不得接真实 broker、TV paper broker、Tradovate、external API、account sync、native broker id contract、replace / OCO / bracket lifecycle 或真实订单；只能使用 fake adapter-local command evidence。
 - `INN-48` 不得把第八批 fake / recorded / local gates 写成真实外部依赖已接入，也不得为了通过 matrix 修改 production flow 语义或 contract。
+- `INN-50` 不得调用 external LLM、provider SDK、MCP 或知识库；只能使用 fake provider request 验证 offline preflight / redaction。
+- `INN-51` 不得接 live / network market data、MCP realtime、broker feed、vendor API、外部数据库或下载型 backfill；只能使用本地 recorded multi-session payload。
+- `INN-52` 不得接真实 broker、TV paper broker、Tradovate、external API、native broker id contract、multi-fill ledger、replace / OCO / bracket lifecycle、account sync / reconciliation 或真实订单；只能使用 fake adapter-local duplicate / out-of-order evidence。
+- `INN-53` 不得把第九批 fake / recorded / local gates 写成真实外部依赖已接入，也不得为了通过 matrix 修改 production flow 语义或 contract。
 - 不在 wrap-up、感谢或普通回复中使用 agent mention，避免触发无意义循环。
