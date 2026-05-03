@@ -1,0 +1,27 @@
+{
+  "external_source": "tradingview_recorded_export",
+  "source_schema": "tradingview_ohlcv_v1",
+  "symbol": "MNQ",
+  "interval": "1",
+  "timezone": "UTC",
+  "bars": [
+    {
+      "time": "2026-05-02T03:58:00+00:00",
+      "open": "18403.00",
+      "high": "18406.00",
+      "low": "18391.25",
+      "close": "18395.00",
+      "Volume": "100",
+      "closed": true
+    },
+    {
+      "time": "2026-05-02T03:59:00+00:00",
+      "open": "18395.00",
+      "high": "18401.25",
+      "low": "18390.75",
+      "close": "18398.25",
+      "Volume": "100",
+      "closed": true
+    }
+  ]
+}

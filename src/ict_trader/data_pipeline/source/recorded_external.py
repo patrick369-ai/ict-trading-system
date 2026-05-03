@@ -758,6 +758,7 @@ def _validate_timestamps(
     dataset: _RecordedExternalDatasetManifest,
     candles: tuple[Candle, ...],
 ) -> None:
+    expected_step = timedelta(seconds=dataset.timeframe.seconds())
     previous_ts: datetime | None = None
     seen_ts: set[datetime] = set()
     for candle in candles:
@@ -769,6 +770,12 @@ def _validate_timestamps(
         if previous_ts is not None and candle.ts_utc <= previous_ts:
             raise RecordedExternalDataError(
                 f"dataset {dataset.dataset_id!r} bars must be strictly increasing by ts_utc"
+            )
+        if previous_ts is not None and candle.ts_utc - previous_ts != expected_step:
+            raise RecordedExternalDataError(
+                f"dataset {dataset.dataset_id!r} session continuity gap mismatch between "
+                f"{previous_ts.isoformat()} and {candle.ts_utc.isoformat()}; expected "
+                f"{dataset.timeframe.value} candle step"
             )
         seen_ts.add(candle.ts_utc)
         previous_ts = candle.ts_utc

@@ -64,6 +64,32 @@
           "source_schema": "tradingview_ohlcv_v1"
         }
       ]
+    },
+    {
+      "dataset_id": "m1-mnq-1m-multi-session-continuity-gate",
+      "external_source": "tradingview_recorded_export",
+      "source_schema": "tradingview_ohlcv_v1",
+      "symbol": "MNQ",
+      "timeframe": "1m",
+      "timestamp_timezone": "UTC",
+      "session": {
+        "name": "NY_PM_ROLLOVER",
+        "timezone": "America/New_York"
+      },
+      "as_of": "2026-05-02T04:08:00+00:00",
+      "data_watermark": "2026-05-02T04:03:00+00:00",
+      "files": [
+        {
+          "path": "recorded_external_mnq_1m_multi_session_part1.json",
+          "format": "json",
+          "source_schema": "tradingview_ohlcv_v1"
+        },
+        {
+          "path": "recorded_external_mnq_1m_multi_session_part2.json",
+          "format": "json",
+          "source_schema": "tradingview_ohlcv_v1"
+        }
+      ]
     }
   ]
 }
