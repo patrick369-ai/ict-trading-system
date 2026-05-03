@@ -1,0 +1,304 @@
+"""Runner-focused tests for the M1 bar-driven replay entrypoint."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Callable
+
+from ict_trader.core import SetupModel
+from ict_trader.data_pipeline.models import Candle
+from ict_trader.execution_engine.models import ExecutionReportStatus
+from ict_trader.market_state.models import MarketStateSnapshot
+from ict_trader.order_engine.models import OrderIntent, OrderIntentStatus
+from ict_trader.planning.flow import UnicornTradingFlowResult, run_unicorn_trading_flow
+from ict_trader.planning.models import TradingPlan
+from ict_trader.replay import (
+    M1BarDrivenCandleResult,
+    M1BarDrivenReplayMetadata,
+    M1BarDrivenRunner,
+    ReplayStage,
+    ReplayStageStatus,
+)
+from ict_trader.replay.runner import TradingFlowRunner
+from ict_trader.risk_engine.models import RiskDecisionStatus
+from ict_trader.setup_engine.models import SetupDecisionStatus
+from ict_trader.trade_manager.models import PositionStatus
+from tests.fixtures.m1_ote_replay import M1OTEReplayFixture, m1_ote_bullish_replay_fixture
+from tests.fixtures.m1_unicorn_replay import (
+    M1UnicornReplayFixture,
+    m1_unicorn_bullish_replay_fixture,
+)
+
+ReplayFixture = M1UnicornReplayFixture | M1OTEReplayFixture
+PlanFactory = Callable[[MarketStateSnapshot], TradingPlan | None]
+
+
+def test_forming_bar_skips_without_calling_snapshot_or_plan_provider() -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+    forming_bar = fixture.candle_series.candles[-1].model_copy(
+        update={"is_closed": False},
+    )
+
+    def snapshot_provider(
+        candle: Candle,
+        closed_candles: tuple[Candle, ...],
+    ) -> MarketStateSnapshot | None:
+        raise AssertionError("snapshot provider must not be called for forming bars")
+
+    def plan_provider(snapshot: MarketStateSnapshot) -> TradingPlan | None:
+        raise AssertionError("plan provider must not be called for forming bars")
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=snapshot_provider,
+        plan_provider=plan_provider,
+        replay_metadata=_metadata(fixture),
+    )
+
+    result = runner.process_candle(forming_bar)
+
+    assert result.processed_candle == forming_bar
+    assert result.failure_stage == ReplayStage.DATA
+    assert result.skip_reason == "[data] Candle.is_closed is False"
+    assert result.snapshot is None
+    assert result.order_intent is None
+    assert result.execution_report is None
+    assert result.audit_summary.stage("snapshot").status == ReplayStageStatus.MISSING
+
+
+def test_invalid_stream_history_skips_as_data_failure() -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+    final_candle = fixture.candle_series.candles[-1]
+
+    def snapshot_provider(
+        candle: Candle,
+        closed_candles: tuple[Candle, ...],
+    ) -> MarketStateSnapshot | None:
+        raise AssertionError("snapshot provider must not be called for invalid stream history")
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=snapshot_provider,
+        plan_provider=lambda snapshot: fixture.build_trading_plan(snapshot),
+        replay_metadata=_metadata(fixture),
+    )
+
+    result = runner.process_candle(final_candle, history=(final_candle,))
+
+    assert result.failure_stage == ReplayStage.DATA
+    assert result.skip_reason == "[data] history candles must be older than processed Candle"
+    assert result.snapshot is None
+    assert result.execution_report is None
+
+
+def test_unicorn_closed_bar_reaches_paper_sim_position_review_and_audit_summary() -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+    result = _run_fixture(fixture, SetupModel.UNICORN)
+
+    assert result.failure_stage is None
+    assert result.skip_reason is None
+    assert result.setup_decision is not None
+    assert result.setup_decision.status == SetupDecisionStatus.CONFIRMED
+    assert result.trade_candidate is not None
+    assert result.risk_decision is not None
+    assert result.risk_decision.status == RiskDecisionStatus.APPROVED
+    assert result.order_intent is not None
+    assert result.order_intent.status == OrderIntentStatus.READY
+    assert result.execution_report is not None
+    assert result.execution_report.status == ExecutionReportStatus.FILLED
+    assert result.execution_report.filled_at is not None
+    assert result.position_state is not None
+    assert result.position_state.status == PositionStatus.OPEN
+    assert result.trade_review is not None
+    assert result.trade_review.order_intent_id == result.order_intent.id
+
+    for stage in (
+        "data",
+        "snapshot",
+        "plan",
+        "setup",
+        "risk",
+        "order",
+        "execution",
+        "position",
+        "review",
+    ):
+        assert result.audit_summary.stage(stage).status == ReplayStageStatus.PASS
+
+
+def test_ote_closed_bar_uses_same_runner_entrypoint() -> None:
+    fixture = m1_ote_bullish_replay_fixture()
+    result = _run_fixture(fixture, SetupModel.OTE)
+
+    assert result.setup_model == SetupModel.OTE
+    assert result.failure_stage is None
+    assert result.setup_decision is not None
+    assert result.setup_decision.setup_model == SetupModel.OTE
+    assert result.execution_report is not None
+    assert result.execution_report.status == ExecutionReportStatus.FILLED
+    assert result.position_state is not None
+    assert result.position_state.status == PositionStatus.OPEN
+
+
+def test_no_plan_fails_closed_before_setup_order_or_execution() -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+    result = _run_fixture(fixture, SetupModel.UNICORN, plan_factory=lambda snapshot: None)
+
+    assert result.failure_stage == ReplayStage.PLAN
+    assert result.skip_reason == "[plan] TradingPlan is required"
+    assert result.setup_decision is None
+    assert result.trade_candidate is None
+    assert result.risk_decision is None
+    assert result.order_intent is None
+    assert result.execution_report is None
+    assert result.position_state is None
+    assert result.trade_review is None
+    assert result.audit_summary.stage("snapshot").status == ReplayStageStatus.PASS
+    assert result.audit_summary.stage("plan").status == ReplayStageStatus.MISSING
+
+
+def test_no_setup_fails_closed_without_execution_or_position() -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+
+    def plan_factory(snapshot: MarketStateSnapshot) -> TradingPlan:
+        return fixture.build_trading_plan(snapshot, allowed_setups=[SetupModel.OTE])
+
+    result = _run_fixture(fixture, SetupModel.UNICORN, plan_factory=plan_factory)
+
+    assert result.failure_stage == ReplayStage.SETUP
+    assert result.skip_reason is not None
+    assert result.skip_reason.startswith("[setup]")
+    assert result.setup_decision is not None
+    assert result.setup_decision.status == SetupDecisionStatus.NOT_APPLICABLE
+    assert result.trade_candidate is None
+    assert result.risk_decision is None
+    assert result.order_intent is None
+    assert result.execution_report is None
+    assert result.position_state is None
+    assert result.trade_review is None
+
+
+def test_risk_reject_produces_rejected_execution_invalidated_position_and_review() -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+
+    def plan_factory(snapshot: MarketStateSnapshot) -> TradingPlan:
+        return fixture.build_trading_plan(snapshot, allow_new_positions=False)
+
+    result = _run_fixture(fixture, SetupModel.UNICORN, plan_factory=plan_factory)
+
+    assert result.failure_stage == ReplayStage.RISK
+    assert result.skip_reason is not None
+    assert result.skip_reason.startswith("[risk]")
+    assert result.trade_candidate is not None
+    assert result.risk_decision is not None
+    assert result.risk_decision.status == RiskDecisionStatus.REJECTED
+    assert result.order_intent is not None
+    assert result.order_intent.status == OrderIntentStatus.REJECTED
+    assert result.execution_report is not None
+    assert result.execution_report.status == ExecutionReportStatus.REJECTED
+    assert result.execution_report.filled_at is None
+    assert result.position_state is not None
+    assert result.position_state.status == PositionStatus.INVALIDATED
+    assert result.position_state.opened_at is None
+    assert result.trade_review is not None
+    assert result.trade_review.risk_notes
+
+
+def test_order_reject_produces_rejected_execution_without_open_position() -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+
+    def order_rejecting_flow(
+        snapshot: MarketStateSnapshot,
+        plan: TradingPlan | None,
+        *,
+        account_equity: Decimal | None,
+        open_positions: int,
+        current_daily_loss_pct: Decimal,
+        current_session: str | None,
+        decided_at: datetime | None,
+    ) -> UnicornTradingFlowResult:
+        result = run_unicorn_trading_flow(
+            snapshot,
+            plan,
+            account_equity=account_equity,
+            open_positions=open_positions,
+            current_daily_loss_pct=current_daily_loss_pct,
+            current_session=current_session,
+            decided_at=decided_at,
+        )
+        assert result.order_intent is not None
+        rejected_order = _with_order_status(result.order_intent, OrderIntentStatus.REJECTED)
+        return UnicornTradingFlowResult(
+            setup_decision=result.setup_decision,
+            trade_candidate=result.trade_candidate,
+            risk_decision=result.risk_decision,
+            order_intent=rejected_order,
+            rejection_reasons=["forced order rejection"],
+        )
+
+    result = _run_fixture(
+        fixture,
+        SetupModel.UNICORN,
+        flow_runner=order_rejecting_flow,
+    )
+
+    assert result.failure_stage == ReplayStage.ORDER
+    assert result.skip_reason == "[order] OrderIntent.status is rejected"
+    assert result.risk_decision is not None
+    assert result.risk_decision.status == RiskDecisionStatus.APPROVED
+    assert result.order_intent is not None
+    assert result.order_intent.status == OrderIntentStatus.REJECTED
+    assert result.execution_report is not None
+    assert result.execution_report.status == ExecutionReportStatus.REJECTED
+    assert result.execution_report.filled_at is None
+    assert result.position_state is not None
+    assert result.position_state.status == PositionStatus.INVALIDATED
+    assert result.position_state.opened_at is None
+
+
+def _run_fixture(
+    fixture: ReplayFixture,
+    setup_model: SetupModel,
+    *,
+    plan_factory: PlanFactory | None = None,
+    flow_runner: TradingFlowRunner | None = None,
+) -> M1BarDrivenCandleResult:
+    snapshot = fixture.build_snapshot()
+    final_candle = fixture.candle_series.candles[-1]
+
+    def snapshot_provider(
+        candle: Candle,
+        closed_candles: tuple[Candle, ...],
+    ) -> MarketStateSnapshot:
+        assert candle == final_candle
+        assert closed_candles[-1] == final_candle
+        return snapshot
+
+    def default_plan_factory(current_snapshot: MarketStateSnapshot) -> TradingPlan:
+        return fixture.build_trading_plan(current_snapshot)
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=snapshot_provider,
+        plan_provider=plan_factory or default_plan_factory,
+        replay_metadata=_metadata(fixture),
+        setup_model=setup_model,
+        flow_runner=flow_runner,
+    )
+    return runner.process_candle(
+        final_candle,
+        history=fixture.candle_series.candles[:-1],
+    )
+
+
+def _metadata(fixture: ReplayFixture) -> M1BarDrivenReplayMetadata:
+    return M1BarDrivenReplayMetadata(
+        replay_source_id=fixture.replay_source_id,
+        replay_scenario_id=fixture.replay_scenario_id,
+        replay_source_path=str(fixture.replay_source_path),
+        candle_series_id=fixture.candle_series.id,
+    )
+
+
+def _with_order_status(order_intent: OrderIntent, status: OrderIntentStatus) -> OrderIntent:
+    payload = order_intent.model_dump()
+    payload["status"] = status
+    return OrderIntent(**payload)
