@@ -10,8 +10,9 @@ import pytest
 
 import ict_trader.replay.runner as runner_module
 from ict_trader.core import SetupModel
-from ict_trader.data_pipeline.models import Candle
+from ict_trader.data_pipeline.models import Candle, CandleSeries, Timeframe
 from ict_trader.execution_engine.models import ExecutionReportStatus
+from ict_trader.market_state import build_market_state_snapshot
 from ict_trader.market_state.models import MarketStateSnapshot
 from ict_trader.order_engine.models import OrderIntent, OrderIntentStatus
 from ict_trader.planning.flow import UnicornTradingFlowResult, run_unicorn_trading_flow
@@ -27,6 +28,11 @@ from ict_trader.replay.runner import TradingFlowRunner
 from ict_trader.risk_engine.models import RiskDecisionStatus
 from ict_trader.setup_engine.models import SetupDecisionStatus
 from ict_trader.trade_manager.models import PositionStatus
+from tests.fixtures.m1_htf_replay import (
+    OFFLINE_HTF_AGGREGATION_AS_OF,
+    build_offline_htf_m1_candle_series,
+    build_offline_htf_recent_candles,
+)
 from tests.fixtures.m1_ote_replay import M1OTEReplayFixture, m1_ote_bullish_replay_fixture
 from tests.fixtures.m1_replay_data import (
     load_m1_local_historical_bar_stream,
@@ -40,6 +46,7 @@ from tests.fixtures.m1_unicorn_replay import (
 
 ReplayFixture = M1UnicornReplayFixture | M1OTEReplayFixture
 PlanFactory = Callable[[MarketStateSnapshot], TradingPlan | None]
+MTF_REQUIRED_TIMEFRAMES = (Timeframe.M1, Timeframe.M5, Timeframe.M15, Timeframe.H1)
 
 
 def test_forming_bar_skips_without_calling_snapshot_or_plan_provider() -> None:
@@ -197,6 +204,153 @@ def test_local_historical_bar_stream_drives_runner_to_review_audit() -> None:
         "position": "pass",
         "review": "pass",
     }
+
+
+def test_multitimeframe_snapshot_and_plan_provider_wiring_reaches_flow_contracts() -> None:
+    series, snapshot, fixture = _multitimeframe_snapshot()
+    final_candle = series.candles[-1]
+    plan = fixture.build_trading_plan(snapshot)
+
+    def snapshot_provider(
+        candle: Candle,
+        closed_candles: tuple[Candle, ...],
+    ) -> MarketStateSnapshot:
+        assert closed_candles[-1] == candle
+        assert set(snapshot.recent_candles) == set(MTF_REQUIRED_TIMEFRAMES)
+        return snapshot
+
+    def plan_provider(current_snapshot: MarketStateSnapshot) -> TradingPlan:
+        assert current_snapshot == snapshot
+        assert set(current_snapshot.timeframe_states) == set(MTF_REQUIRED_TIMEFRAMES)
+        return plan
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=snapshot_provider,
+        plan_provider=plan_provider,
+        replay_metadata=_metadata(fixture),
+        required_snapshot_timeframes=MTF_REQUIRED_TIMEFRAMES,
+    )
+
+    result = runner.process_candle(final_candle, history=series.candles[:-1])
+
+    assert result.snapshot == snapshot
+    assert result.plan == plan
+    assert result.audit_summary.stage("snapshot").status == ReplayStageStatus.PASS
+    assert result.audit_summary.stage("plan").status == ReplayStageStatus.PASS
+    assert result.setup_decision is not None
+    assert result.setup_decision.status == SetupDecisionStatus.CONFIRMED
+    assert result.risk_decision is not None
+    assert result.risk_decision.status == RiskDecisionStatus.APPROVED
+    assert result.order_intent is not None
+    assert result.order_intent.status == OrderIntentStatus.READY
+    assert result.execution_report is not None
+    assert result.execution_report.status == ExecutionReportStatus.EXPIRED
+    assert result.failure_stage == ReplayStage.EXECUTION
+    assert result.skip_reason == "[execution] ExecutionReport.status is expired"
+
+
+def test_multitimeframe_missing_htf_context_fails_before_plan_provider() -> None:
+    series, snapshot, fixture = _multitimeframe_snapshot()
+    recent_candles = dict(snapshot.recent_candles)
+    del recent_candles[Timeframe.H1]
+    missing_h1_snapshot = snapshot.model_copy(update={"recent_candles": recent_candles})
+
+    def plan_provider(current_snapshot: MarketStateSnapshot) -> TradingPlan:
+        raise AssertionError("plan provider must not be called for incomplete HTF snapshot")
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=lambda candle, closed_candles: missing_h1_snapshot,
+        plan_provider=plan_provider,
+        replay_metadata=_metadata(fixture),
+        required_snapshot_timeframes=MTF_REQUIRED_TIMEFRAMES,
+    )
+
+    result = runner.process_candle(series.candles[-1], history=series.candles[:-1])
+
+    assert result.failure_stage == ReplayStage.SNAPSHOT
+    assert (
+        result.skip_reason
+        == "[snapshot] MarketStateSnapshot.recent_candles missing required timeframe 1h"
+    )
+    assert result.plan is None
+    assert result.setup_decision is None
+    assert result.order_intent is None
+
+
+def test_multitimeframe_stale_htf_context_fails_before_plan_provider() -> None:
+    series, snapshot, fixture = _multitimeframe_snapshot()
+    stale_m5 = snapshot.recent_candles[Timeframe.M5][:-1]
+    recent_candles = dict(snapshot.recent_candles)
+    recent_candles[Timeframe.M5] = stale_m5
+    timeframe_states = dict(snapshot.timeframe_states)
+    timeframe_states[Timeframe.M5] = timeframe_states[Timeframe.M5].model_copy(
+        update={"last_closed_candle_at": stale_m5[-1].ts_utc}
+    )
+    stale_snapshot = snapshot.model_copy(
+        update={
+            "recent_candles": recent_candles,
+            "timeframe_states": timeframe_states,
+        }
+    )
+
+    def plan_provider(current_snapshot: MarketStateSnapshot) -> TradingPlan:
+        raise AssertionError("plan provider must not be called for stale HTF snapshot")
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=lambda candle, closed_candles: stale_snapshot,
+        plan_provider=plan_provider,
+        replay_metadata=_metadata(fixture),
+        required_snapshot_timeframes=MTF_REQUIRED_TIMEFRAMES,
+    )
+
+    result = runner.process_candle(series.candles[-1], history=series.candles[:-1])
+
+    assert result.failure_stage == ReplayStage.SNAPSHOT
+    assert result.skip_reason is not None
+    assert result.skip_reason.startswith(
+        "[snapshot] MarketStateSnapshot.recent_candles[5m] is stale"
+    )
+    assert result.plan is None
+    assert result.setup_decision is None
+    assert result.order_intent is None
+
+
+def test_no_trade_plan_fails_at_plan_before_setup_order_or_execution() -> None:
+    series, snapshot, fixture = _multitimeframe_snapshot()
+    no_trade_plan = fixture.build_trading_plan(
+        snapshot,
+        no_trade_conditions=["HTF narrative no-trade"],
+    )
+
+    def flow_runner(
+        snapshot: MarketStateSnapshot,
+        plan: TradingPlan | None,
+        *,
+        account_equity: Decimal | None,
+        open_positions: int,
+        current_daily_loss_pct: Decimal,
+        current_session: str | None,
+        decided_at: datetime | None,
+    ) -> UnicornTradingFlowResult:
+        raise AssertionError("trading flow must not be called for no-trade plan")
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=lambda candle, closed_candles: snapshot,
+        plan_provider=lambda current_snapshot: no_trade_plan,
+        replay_metadata=_metadata(fixture),
+        required_snapshot_timeframes=MTF_REQUIRED_TIMEFRAMES,
+        flow_runner=flow_runner,
+    )
+
+    result = runner.process_candle(series.candles[-1], history=series.candles[:-1])
+
+    assert result.failure_stage == ReplayStage.PLAN
+    assert result.skip_reason == "[plan] TradingPlan.no_trade_conditions must be empty"
+    assert result.setup_decision is None
+    assert result.trade_candidate is None
+    assert result.risk_decision is None
+    assert result.order_intent is None
+    assert result.execution_report is None
 
 
 def test_snapshot_contract_failure_stage_is_not_inferred_from_summary_presence() -> None:
@@ -470,6 +624,21 @@ def _metadata(fixture: ReplayFixture) -> M1BarDrivenReplayMetadata:
         replay_source_path=str(fixture.replay_source_path),
         candle_series_id=fixture.candle_series.id,
     )
+
+
+def _multitimeframe_snapshot() -> tuple[CandleSeries, MarketStateSnapshot, M1UnicornReplayFixture]:
+    series = build_offline_htf_m1_candle_series()
+    recent_candles = build_offline_htf_recent_candles(series)
+    fixture = m1_unicorn_bullish_replay_fixture()
+    snapshot = build_market_state_snapshot(
+        symbol=series.symbol,
+        as_of=OFFLINE_HTF_AGGREGATION_AS_OF,
+        base_timeframe=Timeframe.M1,
+        data_watermark=series.candles[-1].ts_utc,
+        events=fixture.detector_events,
+        recent_candles=recent_candles,
+    )
+    return series, snapshot, fixture
 
 
 def _with_order_status(order_intent: OrderIntent, status: OrderIntentStatus) -> OrderIntent:

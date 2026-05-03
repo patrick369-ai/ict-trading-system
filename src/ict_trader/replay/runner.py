@@ -12,11 +12,13 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..core import SetupModel
-from ..data_pipeline.models import Candle
+from ..data_pipeline.aggregator import bucket_start
+from ..data_pipeline.models import Candle, Timeframe
 from ..entry_engine.models import TradeCandidate
 from ..execution_engine import DeterministicPaperSimExecutor, ExecutionReport
 from ..execution_engine.models import ExecutionReportStatus
 from ..market_state.models import MarketStateSnapshot
+from ..market_structure.models import EntityRef, EventFamily, EventStatus, MarketStructureEvent
 from ..order_engine.models import OrderIntent, OrderIntentStatus
 from ..planning.flow import (
     OTETradingFlowResult,
@@ -140,6 +142,7 @@ class M1BarDrivenRunner:
     plan_provider: PlanProvider
     replay_metadata: M1BarDrivenReplayMetadata
     setup_model: SetupModel = SetupModel.UNICORN
+    required_snapshot_timeframes: tuple[Timeframe, ...] = (Timeframe.M1,)
     flow_runner: TradingFlowRunner | None = None
     paper_executor: DeterministicPaperSimExecutor = field(
         default_factory=DeterministicPaperSimExecutor
@@ -203,7 +206,11 @@ class M1BarDrivenRunner:
                 skip_reason=_skip_reason(ReplayStage.SNAPSHOT, "snapshot provider returned None"),
             )
 
-        snapshot_error = _snapshot_contract_error(snapshot, candle)
+        snapshot_error = _snapshot_contract_error(
+            snapshot,
+            candle,
+            required_timeframes=self.required_snapshot_timeframes,
+        )
         if snapshot_error is not None:
             return self._build_result(
                 candle=candle,
@@ -497,13 +504,22 @@ class M1BarDrivenRunner:
         )
 
 
-def _snapshot_contract_error(snapshot: MarketStateSnapshot, candle: Candle) -> str | None:
+def _snapshot_contract_error(
+    snapshot: MarketStateSnapshot,
+    candle: Candle,
+    *,
+    required_timeframes: tuple[Timeframe, ...],
+) -> str | None:
     if snapshot.symbol != candle.symbol:
         return "MarketStateSnapshot.symbol must match processed Candle.symbol"
     if snapshot.base_timeframe != candle.timeframe:
         return "MarketStateSnapshot.base_timeframe must match processed Candle.timeframe"
     if snapshot.build_warnings:
         return "MarketStateSnapshot.build_warnings must be empty"
+    for timeframe in _unique_timeframes(required_timeframes):
+        timeframe_error = _required_timeframe_error(snapshot, candle, timeframe)
+        if timeframe_error is not None:
+            return timeframe_error
     return None
 
 
@@ -527,7 +543,144 @@ def _history_contract_error(history: tuple[Candle, ...], candle: Candle) -> str 
 def _plan_contract_error(plan: TradingPlan, snapshot: MarketStateSnapshot) -> str | None:
     if plan.symbol != snapshot.symbol:
         return "TradingPlan.symbol must match MarketStateSnapshot.symbol"
+    if not plan.allowed_directions:
+        return "TradingPlan.allowed_directions is required"
+    if plan.no_trade_conditions:
+        return "TradingPlan.no_trade_conditions must be empty"
+    dol_error = _plan_draw_on_liquidity_error(plan, snapshot)
+    if dol_error is not None:
+        return dol_error
     return None
+
+
+def _required_timeframe_error(
+    snapshot: MarketStateSnapshot,
+    candle: Candle,
+    timeframe: Timeframe,
+) -> str | None:
+    candles = snapshot.recent_candles.get(timeframe)
+    if not candles:
+        return f"MarketStateSnapshot.recent_candles missing required timeframe {timeframe.value}"
+
+    state = snapshot.timeframe_states.get(timeframe)
+    if state is None:
+        return f"MarketStateSnapshot.timeframe_states missing required timeframe {timeframe.value}"
+    if state.timeframe != timeframe:
+        return f"TimeframeState.timeframe must be {timeframe.value}"
+
+    previous_ts: datetime | None = None
+    seen_ts: set[datetime] = set()
+    for recent in candles:
+        if recent.symbol != snapshot.symbol:
+            return (
+                f"MarketStateSnapshot.recent_candles[{timeframe.value}].symbol "
+                "must match snapshot.symbol"
+            )
+        if recent.timeframe != timeframe:
+            return (
+                f"MarketStateSnapshot.recent_candles[{timeframe.value}] "
+                f"must contain {timeframe.value} candles"
+            )
+        if not recent.is_closed:
+            return f"MarketStateSnapshot.recent_candles[{timeframe.value}] contains open Candle"
+        if recent.ts_utc in seen_ts:
+            return (
+                f"MarketStateSnapshot.recent_candles[{timeframe.value}] "
+                f"has duplicate timestamp {recent.ts_utc.isoformat()}"
+            )
+        if previous_ts is not None and recent.ts_utc < previous_ts:
+            return f"MarketStateSnapshot.recent_candles[{timeframe.value}] must be sorted"
+        if _candle_close_at(recent) > snapshot.as_of:
+            return (
+                f"MarketStateSnapshot.recent_candles[{timeframe.value}] leaks future "
+                f"bucket ending {_candle_close_at(recent).isoformat()}"
+            )
+        seen_ts.add(recent.ts_utc)
+        previous_ts = recent.ts_utc
+
+    latest = max(candles, key=lambda recent: recent.ts_utc)
+    if state.last_closed_candle_at != latest.ts_utc:
+        return (
+            "TimeframeState.last_closed_candle_at must align latest "
+            f"recent_candles[{timeframe.value}]"
+        )
+
+    latest_closed_at = _candle_close_at(latest)
+    current_bucket_start = bucket_start(_candle_close_at(candle), timeframe)
+    if latest_closed_at < current_bucket_start:
+        return (
+            f"MarketStateSnapshot.recent_candles[{timeframe.value}] is stale: "
+            f"latest bucket ended {latest_closed_at.isoformat()} before "
+            f"current {timeframe.value} bucket {current_bucket_start.isoformat()}"
+        )
+    return None
+
+
+def _plan_draw_on_liquidity_error(
+    plan: TradingPlan,
+    snapshot: MarketStateSnapshot,
+) -> str | None:
+    target = plan.draw_on_liquidity
+    if target is None:
+        return "TradingPlan.draw_on_liquidity is required"
+
+    event: MarketStructureEvent | None
+    if isinstance(target, EntityRef):
+        event = snapshot.resolve_ref(target)
+        if event is None:
+            return "TradingPlan.draw_on_liquidity EntityRef cannot be resolved in snapshot"
+    else:
+        event = _resolve_plan_decimal_target(snapshot, target)
+        if event is None:
+            return (
+                "TradingPlan.draw_on_liquidity Decimal cannot be traced to "
+                "snapshot liquidity/key_level"
+            )
+
+    if event.status != EventStatus.CONFIRMED:
+        return "TradingPlan.draw_on_liquidity must reference confirmed liquidity/key_level"
+    if event.family not in {EventFamily.LIQUIDITY, EventFamily.KEY_LEVEL}:
+        return "TradingPlan.draw_on_liquidity must reference liquidity/key_level"
+    if event.direction is not None and event.direction not in plan.allowed_directions:
+        return "TradingPlan.draw_on_liquidity direction conflicts with allowed_directions"
+    return None
+
+
+def _resolve_plan_decimal_target(
+    snapshot: MarketStateSnapshot,
+    target: Decimal,
+) -> MarketStructureEvent | None:
+    matches = [
+        event
+        for event in [*snapshot.active_events, *snapshot.recent_events]
+        if event.family in {EventFamily.LIQUIDITY, EventFamily.KEY_LEVEL}
+        and _event_has_price(event, target)
+    ]
+    if not matches:
+        return None
+    return max(matches, key=lambda event: event.confirmed_at or event.formed_at)
+
+
+def _event_has_price(event: MarketStructureEvent, target: Decimal) -> bool:
+    if event.price_level == target:
+        return True
+    zone = event.price_zone
+    return zone is not None and target in {zone.top, zone.bottom, zone.ce}
+
+
+def _candle_close_at(candle: Candle) -> datetime:
+    return candle.ts_utc + timedelta(seconds=candle.timeframe.seconds())
+
+
+def _unique_timeframes(timeframes: Iterable[Timeframe]) -> tuple[Timeframe, ...]:
+    out: list[Timeframe] = []
+    seen: set[Timeframe] = set()
+    for timeframe in timeframes:
+        if timeframe in seen:
+            continue
+        out.append(timeframe)
+        seen.add(timeframe)
+    return tuple(out)
 
 
 def _flow_failure(flow_result: FlowResult) -> tuple[ReplayStage | None, str | None]:
