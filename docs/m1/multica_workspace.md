@@ -150,15 +150,17 @@ Project purpose:
 - 第七批 issues 均归入 M1 project `0c135ed8-8d2c-459e-a572-a1a4d95344f5`；当前 post-merge readiness baseline 为 `171 passed`，保留既有 `asyncio_mode` warning。
 - 第七批仍只允许 fake / recorded / local evidence；真实 external LLM、live / network market data、TV paper broker、Tradovate、live broker、external API / feed、token、secret、broker account、captcha、交易权限和真实订单仍未授权。
 
-第八批规划状态：
+第八批完成状态：
 
-- `INN-44` 已由 `ict-architecture-lead` 于 2026-05-03 12:58:11 CST 确认最新时间后启动，负责收口第七批完成态并规划第八批 offline candidate work orders。
-- `INN-44` 不创建或启动实现类 issue；建议的 `INN-45` offline LLM orchestration harness、`INN-46` recorded vendor data normalization、`INN-47` fake broker command lifecycle projection、`INN-48` eighth-batch regression readiness 仅为规划建议。
-- `INN-44` 已由 `Main Session Codex` review / merge as PR #40, `main@b4db3047a255f658c6b99fdcb8d1584245b02f2f`，并切为 `done`。
-- `INN-45` / `INN-46` / `INN-47` / `INN-48` 已由 `Main Session Codex` 于 2026-05-03 13:17:58 CST 创建。
-- `INN-45` 与 `INN-46` 已于 2026-05-03 13:20:05 CST 切到 `todo` 并启动。两者并行写域已收窄：`INN-45` 只碰 LLM / planning harness；`INN-46` 只碰 recorded data pipeline / replay fixture。共享 runbook / acceptance matrix 留给 `INN-48`。
-- `INN-47` / `INN-48` 保持 `backlog`：`INN-47` 等 `ict-trading-flow` 完成 `INN-45` 后再由主会话激活；`INN-48` 最后收口第八批 regression / runbook。
-- 当前不需要新增 CCR；若第八批后续需要新增 narrative / plan、data / snapshot、execution / position / review contract 字段或状态语义，必须先提交 CCR。
+- `INN-44` 已由 `ict-architecture-lead` 于 2026-05-03 12:58:11 CST 确认最新时间后启动，负责收口第七批完成态并规划第八批 offline candidate work orders；PR #40 merged as `main@b4db3047a255f658c6b99fdcb8d1584245b02f2f`。
+- `INN-45` / `INN-46` / `INN-47` / `INN-48` 已由 `Main Session Codex` 于 2026-05-03 13:17:58 CST 创建，并按写域和 agent 空闲情况依次激活。
+- `INN-45` offline LLM orchestration harness：status `done`，assignee `ict-trading-flow`，PR #42 merged as `main@a5ee5098761948025687d893807fdc2e7c7f0907`。
+- `INN-46` recorded vendor data normalization：status `done`，assignee `ict-qa-replay`，PR #43 merged as `main@61ac636de77f65db1c642f8ebca954d1bae1ec1c`。
+- `INN-47` fake broker command lifecycle projection：status `done`，assignee `ict-trading-flow`，PR #44 merged as `main@fd07875de2df7ba9cf79c1190e34c6c8f443407a`。
+- `INN-48` eighth-batch focused regression readiness：status `done`，assignee `ict-qa-replay`，PR #46 merged as `main@35fb613bb59170797069bed12c205836e2720773`。
+- 主会话 eighth-batch midpoint stage archive PR #45 已合入 `main@d632ea9a568883b6e1c6b78c54db17bfcb352f49`。
+- 第八批 post-merge readiness baseline：`python -m pytest tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance -q` -> `186 passed, 1 warning`；保留 warning 是既有 `asyncio_mode` warning。
+- 当前不需要新增 CCR；若第八批之后需要新增 narrative / plan、data / snapshot、execution / position / review contract 字段或状态语义，必须先提交 CCR。
 
 Gate 规则：
 
@@ -168,7 +170,7 @@ Gate 规则：
 - `INN-32` 治理任务已完成 broker projection CCR 裁决；`INN-33` 已读取 `INN-30` / `INN-31` 交付物和 `INN-32` / `CCR-0003` 结论并完成验收。
 - 已完成的 `INN-35` / `INN-36` / `INN-37` / `INN-38` 不再重新激活。
 - 已完成的 `INN-39` / `INN-40` / `INN-41` / `INN-42` / `INN-43` 不再重新激活。
-- `INN-44` 是治理 / planning issue，不是实现授权；第八批候选 issue 只有用户批准并由 `Main Session Codex` 完成编排确认后，才允许创建或从 `backlog` 切到 `todo`。当前已确认激活的只有 `INN-45` 和 `INN-46`。
+- `INN-44` 是治理 / planning issue，不是实现授权；第八批执行 issue 已由 `Main Session Codex` 单独创建、激活、review、merge 并切为 `done`。下一批仍必须单独确认 issue、owner、branch、write scope、forbidden scope 和 activation guard。
 - 不通过 issue comment 中的 agent mention 启动下一批，除非用户明确要求并由 `Main Session Codex` 执行。
 
 ## 6.1 Activity Attribution

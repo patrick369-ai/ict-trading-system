@@ -196,7 +196,11 @@ Runtime：
 - 主会话 pre-eighth-batch stage archive PR #39 已合入 `main@7a91f78b687b32982bb701f78d39a020c8559ae5`。
 - 第七批最终 readiness：`python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance -q` -> 171 passed，保留 1 个既有 `asyncio_mode` warning。
 - `INN-44` 已完成第七批完成态收口与第八批 offline candidate work order 规划，并由 `Main Session Codex` 合入 PR #40, `main@b4db3047a255f658c6b99fdcb8d1584245b02f2f`。
-- `INN-45` / `INN-46` / `INN-47` / `INN-48` 已由 `Main Session Codex` 于 2026-05-03 13:17:58 CST 创建；`INN-45` / `INN-46` 已于 13:20:05 CST 激活，`INN-47` / `INN-48` 保持 backlog。
+- `INN-45` 已完成 offline LLM prompt / response orchestration harness，并由 `Main Session Codex` 合入 PR #42, `main@a5ee5098761948025687d893807fdc2e7c7f0907`。
+- `INN-46` 已完成 recorded vendor payload normalization 与 manifest guard，并由 `Main Session Codex` 合入 PR #43, `main@61ac636de77f65db1c642f8ebca954d1bae1ec1c`。
+- `INN-47` 已完成 fake broker command lifecycle projection，并由 `Main Session Codex` 合入 PR #44, `main@fd07875de2df7ba9cf79c1190e34c6c8f443407a`。
+- `INN-48` 已完成第八批 focused regression matrix 与 offline activation runbook，并由 `Main Session Codex` 合入 PR #46, `main@35fb613bb59170797069bed12c205836e2720773`。
+- 第八批最终 readiness：`python -m pytest tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance -q` -> 186 passed，保留 1 个既有 `asyncio_mode` warning。
 - `INN-16` 继续作为 Lead 工作台账历史记录；后续以具体 Lead issue 和 session break 同步恢复上下文。
 
 ## 9. 你的职责
@@ -317,18 +321,18 @@ docs/m1/architecture_lead_memory.md
 
 第七批完成态仍不授权真实 external LLM、TV paper broker、Tradovate、live broker、external API、live feed、broker feed、外部数据库、token、secret 和真实订单。后续任何真实外部依赖仍需单独 issue、明确 branch、用户批准、`Main Session Codex` activation，并遵守 `CCR-0003`；若需要改变 broker projection、market data 或 narrative contract，必须先走 CCR。
 
-第八批候选规划由 `INN-44` 收口：
+第八批完成态由 `INN-44` 规划，并由 `Main Session Codex` 编排执行：
 
-1. 建议 `INN-45`：offline LLM prompt / response orchestration harness，只使用 fake / recorded local payload，不调用 provider。
-2. 建议 `INN-46`：recorded vendor payload normalization / manifest hardening，只使用版本化本地 payload，不接 live / network feed。
-3. 建议 `INN-47`：fake broker command / lifecycle projection hardening，只使用 fake adapter-local evidence，不接 broker UI、broker API、account 或真实订单。
-4. 建议 `INN-48`：第八批 focused regression matrix 与 offline activation runbook，最后收口本地证据和下一阶段 go / no-go。
+1. `INN-45`：offline LLM prompt / response orchestration harness，只使用 fake / recorded local payload，不调用 provider；PR #42 merged。
+2. `INN-46`：recorded vendor payload normalization / manifest hardening，只使用版本化本地 payload，不接 live / network feed；PR #43 merged。
+3. `INN-47`：fake broker command / lifecycle projection hardening，只使用 fake adapter-local evidence，不接 broker UI、broker API、account 或真实订单；PR #44 merged。
+4. `INN-48`：第八批 focused regression matrix 与 offline activation runbook，最后收口本地证据和下一阶段 go / no-go；PR #46 merged。
 
-`INN-44` 不创建或启动上述实现类 issue。第八批当前不需要新增 CCR；若后续需要新增 narrative / plan、data / snapshot、execution / position / review contract 字段或状态语义，必须先提交 CCR。
+`INN-44` 不创建或启动上述实现类 issue；实际创建、激活、review、merge 均由 `Main Session Codex` 执行。第八批未新增 CCR；若后续需要新增 narrative / plan、data / snapshot、execution / position / review contract 字段或状态语义，必须先提交 CCR。
 
-主会话第八批激活事实：
+主会话第八批完成事实：
 
-- `INN-45` -> `ict-trading-flow`，status `todo`，branch `m1-inn-45-offline-llm-orchestration-harness`，本轮写域只限 LLM / planning harness、focused unit tests 和专属 fixtures。
-- `INN-46` -> `ict-qa-replay`，status `todo`，branch `m1-inn-46-recorded-vendor-data-normalization`，本轮写域只限 recorded data pipeline / replay fixture、focused unit tests 和必要 snapshot hydration boundary。
-- `INN-47` -> `ict-trading-flow`，status `backlog`，等 `INN-45` 完成后再激活。
-- `INN-48` -> `ict-qa-replay`，status `backlog`，等 `INN-45` / `INN-46` / `INN-47` 完成并合并后最后激活。
+- `INN-45` -> `ict-trading-flow`，status `done`，branch `m1-inn-45-offline-llm-orchestration-harness`。
+- `INN-46` -> `ict-qa-replay`，status `done`，branch `m1-inn-46-recorded-vendor-data-normalization`。
+- `INN-47` -> `ict-trading-flow`，status `done`，branch `m1-inn-47-fake-broker-command-lifecycle`。
+- `INN-48` -> `ict-qa-replay`，status `done`，branch `m1-inn-48-eighth-batch-regression-readiness`。
