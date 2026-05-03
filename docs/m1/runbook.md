@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v10 through `INN-38`; sixth-batch focused regression readiness recorded
+Status: Draft v11 through `INN-43`; seventh-batch offline planning recorded
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -98,6 +98,35 @@ No-go:
   captcha、交易权限和真实订单仍需单独 user approval、issue、branch 和 guard。
 - 不允许把第六批 fake / recorded gate 写成真实外部依赖已接入。
 - 不允许用 production flow 语义变更绕过 failing regression。
+
+### 2.1.1 Seventh-Batch Planned Offline Gates
+
+`INN-39` 规划的第七批仍不是外部真实服务授权。所有 issue 均保持 `backlog`，只有用户批准并由
+`Main Session Codex` 完成 activation 后才允许切到 `todo`。
+
+Planned gates:
+
+| Gate | Issue | Planned local command | Required offline evidence |
+| --- | --- | --- | --- |
+| LLM multi-response fixture / rejection taxonomy | `INN-40` | `python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py` | multiple fake / recorded responses -> `ProfileNarrativeInput` -> `TradingPlanBuildResult`; stable rejection taxonomy; no provider call |
+| recorded market data matrix | `INN-41` | `python -m pytest tests/unit/data_pipeline/test_recorded_external_source.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py` | multi-symbol / multi-timeframe recorded payload -> canonical `CandleSeries`; session / watermark / manifest failures keep `[data]` fail-closed |
+| fake broker lifecycle guards | `INN-42` | `python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py` | fake adapter-local lifecycle evidence -> `ExecutionReport(source="broker")`; non-fill statuses do not open position; `raw_ref` / leak guards |
+| seventh-batch regression readiness | `INN-43` | `python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance` | focused matrix covering `INN-40` / `INN-41` / `INN-42` plus sixth-batch M1 lifecycle / execution / observability coverage |
+
+Activation order:
+
+1. `INN-40` first if `ict-trading-flow` is available.
+2. `INN-41` can prepare in parallel with `INN-40`.
+3. `INN-42` should wait for `INN-40` completion or `ict-trading-flow` availability.
+4. `INN-43` runs last after `INN-40` / `INN-41` / `INN-42` are reviewed / merged.
+
+No-go remains:
+
+- real external LLM provider calls
+- live / network market data, MCP realtime, broker feed
+- TV paper broker, Tradovate, live broker, external broker / market data API or feed
+- token, secret, broker account, captcha, trading permission handling
+- real orders
 
 ### 2.2 Individual Gate Commands
 
@@ -487,6 +516,23 @@ guard。
 - 任一下一阶段 issue 试图绕过 `ProfileNarrativeInput` / `CandleSeries` / `ExecutionReport` projection boundary。
 - 任一下一阶段 issue 需要新增 contract 字段但没有先提交 CCR。
 
+### 8.5 Seventh-batch planning guard
+
+`INN-39` 已规划第七批，只允许继续推进 fake / recorded / local evidence 的离线 readiness。
+
+第七批 backlog:
+
+1. `INN-40`: fake / recorded LLM multi-response fixture 和 rejection taxonomy，仍只能通过 `ProfileNarrativeInput` / `MarketNarrative` / `TradingPlanBuildResult`。
+2. `INN-41`: recorded market data matrix，仍只能 normalize 为 canonical `CandleSeries` 后进入 snapshot。
+3. `INN-42`: fake broker lifecycle guards，仍只能投影为 `ExecutionReport(source="broker")` 后进入 position / review。
+4. `INN-43`: 第七批 focused regression matrix，最后运行并给出下一阶段 go / no-go。
+
+保持 `backlog` / blocked 的条件：
+
+- 任一第七批 issue 需要 external LLM provider、live / network market data、MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API、broker account、token、secret 或真实订单作为 acceptance 条件。
+- 任一第七批 issue 试图绕过 `ProfileNarrativeInput` / `CandleSeries` / `ExecutionReport` projection boundary。
+- 任一第七批 issue 需要新增 contract 字段、native broker state、multi-fill ledger、replace / OCO / bracket lifecycle 或 account sync，但没有先提交 CCR。
+
 ## 9. Issue 启动与恢复
 
 第四批 completion record：
@@ -512,6 +558,15 @@ guard。
 - `INN-36` 已完成 recorded external market data -> `CandleSeries` gate，不接 live / network feed；PR #27 merged。
 - `INN-37` 已完成 fake broker evidence -> `ExecutionReport(source="broker")` gate，不接 TV paper broker / Tradovate / live broker；PR #28 merged。
 - `INN-38` 最后收口第六批 focused regression matrix、activation runbook 和下一阶段 go / no-go；默认命令是 `python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance`，本地验证为 146 passed，保留 1 个既有 `asyncio_mode` warning。
+
+第七批 planning record：
+
+- `INN-39` 已确认时间 `2026-05-03 11:39:56 CST / 2026-05-03T03:39:56Z`，核对 PR #26 through #31 merged，当前 `origin/main@ad65688d8619c8044498a42e59f4748b986190bd`。
+- `INN-40` 已创建为 backlog：fake / recorded LLM multi-response fixture 与 rejection taxonomy，branch `m1-inn-40-llm-multi-response-taxonomy`。
+- `INN-41` 已创建为 backlog：recorded market data multi-symbol / timeframe / session manifest gate，branch `m1-inn-41-recorded-market-data-matrix`。
+- `INN-42` 已创建为 backlog：fake broker non-fill lifecycle 与 `raw_ref` leak guard，branch `m1-inn-42-fake-broker-lifecycle-guards`。
+- `INN-43` 已创建为 backlog：第七批 focused regression matrix 与 offline activation runbook，branch `m1-inn-43-seventh-batch-regression-readiness`。
+- 所有第七批 issue 均归入 M1 project，保持 `backlog`，未触发执行 Agent。
 
 第五批启动 gate（历史记录）：
 
