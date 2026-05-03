@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
@@ -14,6 +15,11 @@ from typing import Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..core import SetupModel
+from ..data_pipeline import (
+    LocalHistoricalCandleDataset,
+    LocalHistoricalCandleSource,
+    LocalHistoricalDataError,
+)
 from ..data_pipeline.models import Candle, CandleSeries
 from ..entry_engine.models import TradeCandidate
 from ..execution_engine.models import ExecutionReport
@@ -40,6 +46,27 @@ class EntrySetup(StrEnum):
         return SetupModel.OTE
 
 
+class EntrySetupReplaySource(StrEnum):
+    """Replay candle sources supported by the local smoke command."""
+
+    FIXTURE = "fixture"
+    LOCAL_HISTORICAL = "local_historical"
+
+
+class EntrySetupSnapshotSource(StrEnum):
+    """Snapshot provider sources supported by the local smoke command."""
+
+    FIXTURE = "fixture"
+    NONE = "none"
+
+
+class EntrySetupPlanSource(StrEnum):
+    """TradingPlan provider sources supported by the local smoke command."""
+
+    FIXTURE = "fixture"
+    NONE = "none"
+
+
 class EntrySetupSmokeSummary(BaseModel):
     """Machine-readable summary for CLI and QA gates."""
 
@@ -47,8 +74,21 @@ class EntrySetupSmokeSummary(BaseModel):
 
     setup: EntrySetup
     scenario_id: str
+    replay_source_kind: EntrySetupReplaySource = EntrySetupReplaySource.FIXTURE
+    replay_provider: str = "repo_fixture"
     replay_source_id: str
     replay_source_path: str
+    manifest_path: str | None = None
+    data_slice_id: str | None = None
+    data_slice_paths: tuple[str, ...] = Field(default_factory=tuple)
+    snapshot_source: EntrySetupSnapshotSource = EntrySetupSnapshotSource.FIXTURE
+    snapshot_provider: str | None = None
+    snapshot_source_id: str | None = None
+    snapshot_source_path: str | None = None
+    plan_source: EntrySetupPlanSource = EntrySetupPlanSource.FIXTURE
+    plan_provider: str | None = None
+    plan_source_id: str | None = None
+    plan_source_path: str | None = None
     symbol: str | None = None
     as_of: datetime | None = None
     failure_stage: str | None = None
@@ -76,13 +116,69 @@ class _EntrySetupReplayFixture(Protocol):
     def build_trading_plan(self, snapshot: MarketStateSnapshot) -> TradingPlan: ...
 
 
-def run_entry_setup_smoke(setup: EntrySetup | str) -> EntrySetupSmokeSummary:
+@dataclass(frozen=True)
+class _EntrySetupSmokeContext:
+    setup: EntrySetup
+    scenario_id: str
+    replay_source_kind: EntrySetupReplaySource
+    replay_provider: str
+    replay_source_id: str
+    replay_source_path: Path
+    manifest_path: Path | None
+    data_slice_id: str | None
+    data_slice_paths: tuple[Path, ...]
+    snapshot_source: EntrySetupSnapshotSource
+    snapshot_provider: str | None
+    snapshot_source_id: str | None
+    snapshot_source_path: Path | None
+    plan_source: EntrySetupPlanSource
+    plan_provider: str | None
+    plan_source_id: str | None
+    plan_source_path: Path | None
+    candle_series: CandleSeries
+    candles: tuple[Candle, ...]
+    fixture: _EntrySetupReplayFixture | None = None
+
+
+def run_entry_setup_smoke(
+    setup: EntrySetup | str,
+    *,
+    replay_source: EntrySetupReplaySource | str = EntrySetupReplaySource.FIXTURE,
+    manifest_path: Path | str | None = None,
+    dataset_id: str | None = None,
+    snapshot_source: EntrySetupSnapshotSource | str | None = None,
+    plan_source: EntrySetupPlanSource | str | None = None,
+) -> EntrySetupSmokeSummary:
     """Run one repo-local fixture through the public M1 bar-driven runner."""
 
     setup_choice = EntrySetup(setup)
-    fixture = _load_fixture(setup_choice)
-    result = _run_fixture(fixture, setup_choice)
-    return _build_summary(fixture, setup_choice, result)
+    replay_source_choice = EntrySetupReplaySource(replay_source)
+    snapshot_source_choice = _resolve_snapshot_source(replay_source_choice, snapshot_source)
+    plan_source_choice = _resolve_plan_source(replay_source_choice, plan_source)
+    try:
+        context = _load_context(
+            setup_choice,
+            replay_source=replay_source_choice,
+            manifest_path=manifest_path,
+            dataset_id=dataset_id,
+            snapshot_source=snapshot_source_choice,
+            plan_source=plan_source_choice,
+        )
+    except LocalHistoricalDataError as exc:
+        if replay_source_choice != EntrySetupReplaySource.LOCAL_HISTORICAL:
+            raise
+        return _build_data_failure_summary(
+            setup_choice,
+            replay_source=replay_source_choice,
+            manifest_path=manifest_path,
+            dataset_id=dataset_id,
+            snapshot_source=snapshot_source_choice,
+            plan_source=plan_source_choice,
+            skip_reason=str(exc),
+        )
+
+    result = _run_context(context)
+    return _build_summary(context, result)
 
 
 def _load_fixture(setup: EntrySetup) -> _EntrySetupReplayFixture:
@@ -99,12 +195,161 @@ def _load_fixture(setup: EntrySetup) -> _EntrySetupReplayFixture:
     return m1_ote_bullish_replay_fixture()
 
 
-def _run_fixture(
-    fixture: _EntrySetupReplayFixture,
+def _load_context(
     setup: EntrySetup,
-) -> M1BarDrivenCandleResult:
-    snapshot = fixture.build_snapshot()
-    final_candle = fixture.candle_series.candles[-1]
+    *,
+    replay_source: EntrySetupReplaySource,
+    manifest_path: Path | str | None,
+    dataset_id: str | None,
+    snapshot_source: EntrySetupSnapshotSource,
+    plan_source: EntrySetupPlanSource,
+) -> _EntrySetupSmokeContext:
+    if replay_source == EntrySetupReplaySource.FIXTURE:
+        fixture = _load_fixture(setup)
+        return _fixture_context(
+            setup,
+            fixture=fixture,
+            snapshot_source=snapshot_source,
+            plan_source=plan_source,
+        )
+    return _local_historical_context(
+        setup,
+        manifest_path=manifest_path,
+        dataset_id=dataset_id,
+        snapshot_source=snapshot_source,
+        plan_source=plan_source,
+    )
+
+
+def _fixture_context(
+    setup: EntrySetup,
+    *,
+    fixture: _EntrySetupReplayFixture,
+    snapshot_source: EntrySetupSnapshotSource,
+    plan_source: EntrySetupPlanSource,
+) -> _EntrySetupSmokeContext:
+    provider_name = _fixture_provider_name(setup)
+    return _EntrySetupSmokeContext(
+        setup=setup,
+        scenario_id=fixture.replay_scenario_id,
+        replay_source_kind=EntrySetupReplaySource.FIXTURE,
+        replay_provider=provider_name,
+        replay_source_id=fixture.replay_source_id,
+        replay_source_path=fixture.replay_source_path,
+        manifest_path=None,
+        data_slice_id=fixture.replay_scenario_id,
+        data_slice_paths=(fixture.replay_source_path,),
+        snapshot_source=snapshot_source,
+        snapshot_provider=_snapshot_provider_name(setup)
+        if snapshot_source == EntrySetupSnapshotSource.FIXTURE
+        else None,
+        snapshot_source_id=fixture.replay_scenario_id
+        if snapshot_source == EntrySetupSnapshotSource.FIXTURE
+        else None,
+        snapshot_source_path=fixture.replay_source_path
+        if snapshot_source == EntrySetupSnapshotSource.FIXTURE
+        else None,
+        plan_source=plan_source,
+        plan_provider=_plan_provider_name(setup)
+        if plan_source == EntrySetupPlanSource.FIXTURE
+        else None,
+        plan_source_id=fixture.replay_scenario_id
+        if plan_source == EntrySetupPlanSource.FIXTURE
+        else None,
+        plan_source_path=fixture.replay_source_path
+        if plan_source == EntrySetupPlanSource.FIXTURE
+        else None,
+        candle_series=fixture.candle_series,
+        candles=tuple(fixture.candle_series.candles),
+        fixture=fixture,
+    )
+
+
+def _local_historical_context(
+    setup: EntrySetup,
+    *,
+    manifest_path: Path | str | None,
+    dataset_id: str | None,
+    snapshot_source: EntrySetupSnapshotSource,
+    plan_source: EntrySetupPlanSource,
+) -> _EntrySetupSmokeContext:
+    manifest = Path(manifest_path) if manifest_path is not None else _default_manifest_path()
+    requested_dataset_id = dataset_id or _default_realdata_dataset_id()
+    source = LocalHistoricalCandleSource(manifest)
+    dataset = source.load_dataset(requested_dataset_id)
+    stream = source.load_bar_stream(requested_dataset_id)
+    candles = tuple(stream.iter_candles())
+    fixture = (
+        _load_fixture_for_dataset(setup, dataset)
+        if (
+            snapshot_source == EntrySetupSnapshotSource.FIXTURE
+            or plan_source == EntrySetupPlanSource.FIXTURE
+        )
+        else None
+    )
+    return _EntrySetupSmokeContext(
+        setup=setup,
+        scenario_id=dataset.dataset_id,
+        replay_source_kind=EntrySetupReplaySource.LOCAL_HISTORICAL,
+        replay_provider="ict_trader.data_pipeline.LocalHistoricalCandleSource.load_bar_stream",
+        replay_source_id=stream.source_id,
+        replay_source_path=dataset.source_path,
+        manifest_path=dataset.source_path,
+        data_slice_id=dataset.dataset_id,
+        data_slice_paths=_local_historical_data_paths(dataset.source_path, dataset.dataset_id),
+        snapshot_source=snapshot_source,
+        snapshot_provider=_snapshot_provider_name(setup)
+        if snapshot_source == EntrySetupSnapshotSource.FIXTURE
+        else None,
+        snapshot_source_id=fixture.replay_scenario_id
+        if fixture is not None and snapshot_source == EntrySetupSnapshotSource.FIXTURE
+        else None,
+        snapshot_source_path=fixture.replay_source_path
+        if fixture is not None and snapshot_source == EntrySetupSnapshotSource.FIXTURE
+        else None,
+        plan_source=plan_source,
+        plan_provider=_plan_provider_name(setup)
+        if plan_source == EntrySetupPlanSource.FIXTURE
+        else None,
+        plan_source_id=fixture.replay_scenario_id
+        if fixture is not None and plan_source == EntrySetupPlanSource.FIXTURE
+        else None,
+        plan_source_path=fixture.replay_source_path
+        if fixture is not None and plan_source == EntrySetupPlanSource.FIXTURE
+        else None,
+        candle_series=stream.series,
+        candles=candles,
+        fixture=fixture,
+    )
+
+
+def _load_fixture_for_dataset(
+    setup: EntrySetup,
+    dataset: LocalHistoricalCandleDataset,
+) -> _EntrySetupReplayFixture:
+    try:
+        from tests.fixtures.m1_ote_replay import m1_ote_bullish_replay_fixture
+        from tests.fixtures.m1_unicorn_replay import m1_unicorn_bullish_replay_fixture
+    except ModuleNotFoundError as exc:
+        raise RuntimeError(
+            "entry setup smoke requires repo-local tests.fixtures replay data"
+        ) from exc
+
+    if setup == EntrySetup.UNICORN:
+        return m1_unicorn_bullish_replay_fixture(dataset)
+    return m1_ote_bullish_replay_fixture(dataset)
+
+
+def _run_context(context: _EntrySetupSmokeContext) -> M1BarDrivenCandleResult:
+    snapshot = (
+        context.fixture.build_snapshot()
+        if (
+            context.fixture is not None
+            and context.snapshot_source == EntrySetupSnapshotSource.FIXTURE
+        )
+        else None
+    )
+    final_candle = context.candles[-1]
 
     def snapshot_provider(
         candle: Candle,
@@ -114,41 +359,55 @@ def _run_fixture(
             return None
         return snapshot
 
-    def plan_provider(current_snapshot: MarketStateSnapshot) -> TradingPlan:
-        return fixture.build_trading_plan(current_snapshot)
+    def plan_provider(current_snapshot: MarketStateSnapshot) -> TradingPlan | None:
+        if context.fixture is None or context.plan_source == EntrySetupPlanSource.NONE:
+            return None
+        return context.fixture.build_trading_plan(current_snapshot)
 
     runner = M1BarDrivenRunner(
         snapshot_provider=snapshot_provider,
         plan_provider=plan_provider,
-        replay_metadata=_metadata(fixture),
-        setup_model=setup.setup_model,
+        replay_metadata=_metadata(context),
+        setup_model=context.setup.setup_model,
     )
-    run_result = runner.run(fixture.candle_series.candles)
+    run_result = runner.run(context.candles)
     result = run_result.last_result
     if result is None:
         raise RuntimeError("entry setup smoke fixture did not produce replay results")
     return result
 
 
-def _metadata(fixture: _EntrySetupReplayFixture) -> M1BarDrivenReplayMetadata:
+def _metadata(context: _EntrySetupSmokeContext) -> M1BarDrivenReplayMetadata:
     return M1BarDrivenReplayMetadata(
-        replay_source_id=fixture.replay_source_id,
-        replay_scenario_id=fixture.replay_scenario_id,
-        replay_source_path=str(fixture.replay_source_path),
-        candle_series_id=fixture.candle_series.id,
+        replay_source_id=context.replay_source_id,
+        replay_scenario_id=context.scenario_id,
+        replay_source_path=str(context.replay_source_path),
+        candle_series_id=context.candle_series.id,
     )
 
 
 def _build_summary(
-    fixture: _EntrySetupReplayFixture,
-    setup: EntrySetup,
+    context: _EntrySetupSmokeContext,
     result: M1BarDrivenCandleResult,
 ) -> EntrySetupSmokeSummary:
     return EntrySetupSmokeSummary(
-        setup=setup,
-        scenario_id=fixture.replay_scenario_id,
-        replay_source_id=fixture.replay_source_id,
-        replay_source_path=str(fixture.replay_source_path),
+        setup=context.setup,
+        scenario_id=context.scenario_id,
+        replay_source_kind=context.replay_source_kind,
+        replay_provider=context.replay_provider,
+        replay_source_id=context.replay_source_id,
+        replay_source_path=str(context.replay_source_path),
+        manifest_path=_path_str(context.manifest_path),
+        data_slice_id=context.data_slice_id,
+        data_slice_paths=tuple(str(path) for path in context.data_slice_paths),
+        snapshot_source=context.snapshot_source,
+        snapshot_provider=context.snapshot_provider,
+        snapshot_source_id=context.snapshot_source_id,
+        snapshot_source_path=_path_str(context.snapshot_source_path),
+        plan_source=context.plan_source,
+        plan_provider=context.plan_provider,
+        plan_source_id=context.plan_source_id,
+        plan_source_path=_path_str(context.plan_source_path),
         symbol=result.snapshot.symbol if result.snapshot is not None else result.processed_candle.symbol,
         as_of=result.snapshot.as_of if result.snapshot is not None else None,
         failure_stage=_stage(result.failure_stage),
@@ -161,11 +420,163 @@ def _build_summary(
         position_status=_status(result.position_state),
         review_id=_object_id(result.trade_review),
         audit_stage_statuses=result.audit_summary.stage_statuses(),
-        audit_stage_subject_statuses={
-            stage.stage.value: stage.subject_status for stage in result.audit_summary.stages
-        },
+        audit_stage_subject_statuses=_subject_statuses(context, result),
         flow_rejection_reasons=list(result.flow_rejection_reasons),
     )
+
+
+def _build_data_failure_summary(
+    setup: EntrySetup,
+    *,
+    replay_source: EntrySetupReplaySource,
+    manifest_path: Path | str | None,
+    dataset_id: str | None,
+    snapshot_source: EntrySetupSnapshotSource,
+    plan_source: EntrySetupPlanSource,
+    skip_reason: str,
+) -> EntrySetupSmokeSummary:
+    manifest = Path(manifest_path) if manifest_path is not None else _default_manifest_path()
+    data_slice_id = dataset_id or _default_realdata_dataset_id()
+    return EntrySetupSmokeSummary(
+        setup=setup,
+        scenario_id=data_slice_id,
+        replay_source_kind=replay_source,
+        replay_provider="ict_trader.data_pipeline.LocalHistoricalCandleSource.load_bar_stream",
+        replay_source_id="local_historical:unloaded",
+        replay_source_path=str(manifest),
+        manifest_path=str(manifest),
+        data_slice_id=data_slice_id,
+        snapshot_source=snapshot_source,
+        snapshot_provider=_snapshot_provider_name(setup)
+        if snapshot_source == EntrySetupSnapshotSource.FIXTURE
+        else None,
+        plan_source=plan_source,
+        plan_provider=_plan_provider_name(setup)
+        if plan_source == EntrySetupPlanSource.FIXTURE
+        else None,
+        failure_stage=ReplayStage.DATA.value,
+        skip_reason=skip_reason,
+        audit_stage_statuses={
+            "data": "fail",
+            "snapshot": "missing",
+            "plan": "missing",
+            "setup": "missing",
+            "risk": "missing",
+            "order": "missing",
+            "execution": "not_applicable",
+            "position": "not_applicable",
+            "review": "not_applicable",
+        },
+        audit_stage_subject_statuses={
+            "data": "unloaded",
+            "snapshot": None,
+            "plan": None,
+            "setup": None,
+            "risk": None,
+            "order": None,
+            "execution": "not_run",
+            "position": "not_run",
+            "review": "not_run",
+        },
+    )
+
+
+def _resolve_snapshot_source(
+    replay_source: EntrySetupReplaySource,
+    value: EntrySetupSnapshotSource | str | None,
+) -> EntrySetupSnapshotSource:
+    if value is not None:
+        return EntrySetupSnapshotSource(value)
+    if replay_source == EntrySetupReplaySource.FIXTURE:
+        return EntrySetupSnapshotSource.FIXTURE
+    return EntrySetupSnapshotSource.NONE
+
+
+def _resolve_plan_source(
+    replay_source: EntrySetupReplaySource,
+    value: EntrySetupPlanSource | str | None,
+) -> EntrySetupPlanSource:
+    if value is not None:
+        return EntrySetupPlanSource(value)
+    if replay_source == EntrySetupReplaySource.FIXTURE:
+        return EntrySetupPlanSource.FIXTURE
+    return EntrySetupPlanSource.NONE
+
+
+def _default_manifest_path() -> Path:
+    try:
+        from tests.fixtures.m1_replay_data import M1_LOCAL_HISTORICAL_MANIFEST_PATH
+    except ModuleNotFoundError as exc:
+        raise RuntimeError(
+            "local historical replay source requires repo-local tests.fixtures replay data"
+        ) from exc
+    return M1_LOCAL_HISTORICAL_MANIFEST_PATH
+
+
+def _default_realdata_dataset_id() -> str:
+    try:
+        from tests.fixtures.m1_replay_data import M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID
+    except ModuleNotFoundError as exc:
+        raise RuntimeError(
+            "local historical replay source requires repo-local tests.fixtures replay data"
+        ) from exc
+    return M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID
+
+
+def _local_historical_data_paths(manifest_path: Path, dataset_id: str) -> tuple[Path, ...]:
+    try:
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ()
+    datasets = payload.get("datasets")
+    if not isinstance(datasets, list):
+        return ()
+    for dataset in datasets:
+        if not isinstance(dataset, dict) or dataset.get("dataset_id") != dataset_id:
+            continue
+        files = dataset.get("files")
+        if not isinstance(files, list):
+            return ()
+        paths: list[Path] = []
+        for file_entry in files:
+            if not isinstance(file_entry, dict):
+                continue
+            raw_path = file_entry.get("path")
+            if not isinstance(raw_path, str):
+                continue
+            paths.append(manifest_path.parent / raw_path)
+        return tuple(paths)
+    return ()
+
+
+def _fixture_provider_name(setup: EntrySetup) -> str:
+    if setup == EntrySetup.UNICORN:
+        return "tests.fixtures.m1_unicorn_replay.m1_unicorn_bullish_replay_fixture"
+    return "tests.fixtures.m1_ote_replay.m1_ote_bullish_replay_fixture"
+
+
+def _snapshot_provider_name(setup: EntrySetup) -> str:
+    return f"{_fixture_provider_name(setup)}.build_snapshot"
+
+
+def _plan_provider_name(setup: EntrySetup) -> str:
+    return f"{_fixture_provider_name(setup)}.build_trading_plan"
+
+
+def _path_str(path: Path | None) -> str | None:
+    if path is None:
+        return None
+    return str(path)
+
+
+def _subject_statuses(
+    context: _EntrySetupSmokeContext,
+    result: M1BarDrivenCandleResult,
+) -> dict[str, str | None]:
+    statuses = {stage.stage.value: stage.subject_status for stage in result.audit_summary.stages}
+    if context.replay_source_kind == EntrySetupReplaySource.LOCAL_HISTORICAL:
+        statuses[ReplayStage.DATA.value] = EntrySetupReplaySource.LOCAL_HISTORICAL.value
+    return statuses
 
 
 def _stage(stage: ReplayStage | None) -> str | None:
@@ -204,6 +615,35 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
         help="Entry setup fixture to run.",
     )
     parser.add_argument(
+        "--replay-source",
+        choices=[source.value for source in EntrySetupReplaySource],
+        default=EntrySetupReplaySource.FIXTURE.value,
+        help="Closed-bar candle source to drive M1BarDrivenRunner.",
+    )
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        default=None,
+        help="Local historical manifest path when --replay-source=local_historical.",
+    )
+    parser.add_argument(
+        "--dataset-id",
+        default=None,
+        help="Local historical dataset_id when --replay-source=local_historical.",
+    )
+    parser.add_argument(
+        "--snapshot-source",
+        choices=[source.value for source in EntrySetupSnapshotSource],
+        default=None,
+        help="Snapshot provider source; defaults to fixture for fixture replay and none for local historical replay.",
+    )
+    parser.add_argument(
+        "--plan-source",
+        choices=[source.value for source in EntrySetupPlanSource],
+        default=None,
+        help="TradingPlan provider source; defaults to fixture for fixture replay and none for local historical replay.",
+    )
+    parser.add_argument(
         "--compact",
         action="store_true",
         help="Emit one-line JSON instead of pretty-printed JSON.",
@@ -213,7 +653,14 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(sys.argv[1:] if argv is None else argv)
-    summary = run_entry_setup_smoke(args.setup)
+    summary = run_entry_setup_smoke(
+        args.setup,
+        replay_source=args.replay_source,
+        manifest_path=args.manifest,
+        dataset_id=args.dataset_id,
+        snapshot_source=args.snapshot_source,
+        plan_source=args.plan_source,
+    )
     json.dump(
         summary.model_dump(mode="json"),
         sys.stdout,
@@ -230,6 +677,9 @@ if __name__ == "__main__":
 
 __all__ = [
     "EntrySetup",
+    "EntrySetupPlanSource",
+    "EntrySetupReplaySource",
+    "EntrySetupSnapshotSource",
     "EntrySetupSmokeSummary",
     "main",
     "run_entry_setup_smoke",

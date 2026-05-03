@@ -10,7 +10,17 @@ from pathlib import Path
 
 import pytest
 
-from ict_trader.replay.entry_setup_smoke import EntrySetup, run_entry_setup_smoke
+from ict_trader.replay.entry_setup_smoke import (
+    EntrySetup,
+    EntrySetupPlanSource,
+    EntrySetupReplaySource,
+    EntrySetupSnapshotSource,
+    run_entry_setup_smoke,
+)
+from tests.fixtures.m1_replay_data import (
+    M1_LOCAL_HISTORICAL_MANIFEST_PATH,
+    M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 EXPECTED_STAGES = {
@@ -76,6 +86,113 @@ def test_entry_setup_smoke_cli_outputs_machine_readable_json(setup: EntrySetup) 
     assert payload["position_status"] == "open"
     assert payload["review_id"]
     assert set(payload["audit_stage_statuses"]) == EXPECTED_STAGES
+
+
+def test_entry_setup_smoke_realdata_replay_fails_closed_without_snapshot_plan() -> None:
+    summary = run_entry_setup_smoke(
+        EntrySetup.UNICORN,
+        replay_source=EntrySetupReplaySource.LOCAL_HISTORICAL,
+    )
+
+    assert summary.replay_source_kind == EntrySetupReplaySource.LOCAL_HISTORICAL
+    assert (
+        summary.replay_provider
+        == "ict_trader.data_pipeline.LocalHistoricalCandleSource.load_bar_stream"
+    )
+    assert summary.replay_source_id == "m1-local-historical-candles-v1"
+    assert summary.replay_source_path == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
+    assert summary.manifest_path == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
+    assert summary.data_slice_id == M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID
+    assert summary.data_slice_paths == (
+        str(
+            M1_LOCAL_HISTORICAL_MANIFEST_PATH.parent
+            / "local_historical_nq_06_26_1m_realdata_slice.csv"
+        ),
+    )
+    assert summary.snapshot_source == EntrySetupSnapshotSource.NONE
+    assert summary.snapshot_provider is None
+    assert summary.plan_source == EntrySetupPlanSource.NONE
+    assert summary.plan_provider is None
+    assert summary.symbol == "NQ 06-26"
+    assert summary.as_of is None
+    assert summary.failure_stage == "snapshot"
+    assert summary.skip_reason == "[snapshot] snapshot provider returned None"
+    assert summary.setup_decision_status is None
+    assert summary.candidate_id is None
+    assert summary.audit_stage_statuses["data"] == "pass"
+    assert summary.audit_stage_subject_statuses["data"] == "local_historical"
+    assert summary.audit_stage_statuses["snapshot"] == "missing"
+    assert summary.audit_stage_statuses["plan"] == "missing"
+
+
+def test_entry_setup_smoke_realdata_fixture_snapshot_fails_closed_without_plan() -> None:
+    summary = run_entry_setup_smoke(
+        EntrySetup.UNICORN,
+        replay_source=EntrySetupReplaySource.LOCAL_HISTORICAL,
+        snapshot_source=EntrySetupSnapshotSource.FIXTURE,
+        plan_source=EntrySetupPlanSource.NONE,
+    )
+
+    assert summary.replay_source_kind == EntrySetupReplaySource.LOCAL_HISTORICAL
+    assert summary.snapshot_source == EntrySetupSnapshotSource.FIXTURE
+    assert summary.snapshot_provider is not None
+    assert summary.snapshot_source_id == M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID
+    assert summary.snapshot_source_path == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
+    assert summary.plan_source == EntrySetupPlanSource.NONE
+    assert summary.plan_provider is None
+    assert summary.symbol == "NQ 06-26"
+    assert summary.failure_stage == "plan"
+    assert summary.skip_reason == "[plan] TradingPlan is required"
+    assert summary.audit_stage_statuses["snapshot"] == "pass"
+    assert summary.audit_stage_statuses["plan"] == "missing"
+
+
+def test_entry_setup_smoke_realdata_bad_dataset_fails_closed_at_data() -> None:
+    summary = run_entry_setup_smoke(
+        EntrySetup.UNICORN,
+        replay_source=EntrySetupReplaySource.LOCAL_HISTORICAL,
+        dataset_id="missing-realdata-slice",
+    )
+
+    assert summary.failure_stage == "data"
+    assert summary.skip_reason is not None
+    assert summary.skip_reason.startswith("[data]")
+    assert "missing-realdata-slice" in summary.skip_reason
+    assert summary.replay_source_id == "local_historical:unloaded"
+    assert summary.data_slice_id == "missing-realdata-slice"
+    assert summary.audit_stage_statuses["data"] == "fail"
+    assert summary.audit_stage_statuses["snapshot"] == "missing"
+
+
+def test_entry_setup_smoke_cli_local_historical_outputs_fail_closed_json() -> None:
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ict_trader.replay.entry_setup_smoke",
+            "--setup",
+            "unicorn",
+            "--replay-source",
+            "local_historical",
+            "--compact",
+        ],
+        cwd=REPO_ROOT,
+        env=_pythonpath_env(),
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    payload = json.loads(completed.stdout)
+
+    assert completed.returncode == 1
+    assert completed.stderr == ""
+    assert payload["replay_source_kind"] == "local_historical"
+    assert payload["data_slice_id"] == M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID
+    assert payload["snapshot_source"] == "none"
+    assert payload["plan_source"] == "none"
+    assert payload["failure_stage"] == "snapshot"
+    assert payload["skip_reason"] == "[snapshot] snapshot provider returned None"
 
 
 def _pythonpath_env() -> dict[str, str]:
