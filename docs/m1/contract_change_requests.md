@@ -1,8 +1,8 @@
 # M1 Contract Change Requests
 
-Date: 2026-05-02
+Date: 2026-05-03
 
-Status: Draft v4; seventh-batch planning reviewed, no open CCR
+Status: Draft v5; eighth-batch offline planning reviewed, no open CCR
 
 本文集中记录 M1 contract 的变更请求。任何影响 `docs/m1/contracts.md` 的字段、状态、边界、对象关系或跨 context 数据流的修改，都必须先进入本文件。
 
@@ -72,7 +72,7 @@ Accepted / Rejected / Deferred，附理由。
 | `CCR-0002` | Define ExecutionReport and paper-sim fill boundary | Accepted | `INN-26`, `INN-27`, `INN-28` | 主架构师于 2026-05-01 裁决接受最小 `ExecutionReport` contract；`INN-27` 已按该 contract 完成 paper-sim execution，`INN-28` 已完成 observability gate。 |
 | `CCR-0003` | Broker adapter projection into ExecutionReport | Accepted | `INN-32`, future broker adapter issue | 接受最小 broker projection contract：现有 `ExecutionReport.source="broker"` 足够；不新增字段；raw broker payload 只能留在 adapter-local evidence，通过 `raw_ref` 引用。 |
 
-当前 open CCR：无。`INN-32` 已接受 `CCR-0003`；`INN-39` 规划的 `INN-40` / `INN-41` / `INN-42` / `INN-43` 均可在现有 contract 内作为 fake / recorded / local evidence gate 推进。若第七批实现中需要新增 narrative / plan 字段、data / snapshot 字段、`unknown` broker status、native broker id、multi-fill ledger、replace / OCO / bracket lifecycle、account sync 或 reconciliation 字段，必须先提交新的 CCR。
+当前 open CCR：无。`INN-32` 已接受 `CCR-0003`；`INN-39` 规划的 `INN-40` / `INN-41` / `INN-42` / `INN-43` 已在现有 contract 内作为 fake / recorded / local evidence gate 完成。`INN-44` 规划的第八批候选 `INN-45` / `INN-46` / `INN-47` / `INN-48` 当前不需要新增 CCR，前提是继续复用现有 `ProfileNarrativeInput`、`MarketNarrative`、`TradingPlan`、`CandleSeries`、`MarketStateSnapshot`、`ExecutionReport`、`PositionState` 和 `TradeReview` contract。若第八批实现中需要新增 narrative / plan 字段、data / snapshot 字段、`unknown` broker status、native broker id、multi-fill ledger、replace / OCO / bracket lifecycle、account sync 或 reconciliation 字段，必须先提交新的 CCR。
 
 ## 5. CCR-0002: Define ExecutionReport and paper-sim fill boundary
 
