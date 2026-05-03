@@ -24,6 +24,14 @@ from .offline_orchestration import (
     OfflineLLMNarrativePlanResult,
     orchestrate_offline_llm_narrative_plan,
 )
+from .provider_preflight import (
+    OFFLINE_LLM_PROVIDER_PREFLIGHT_SCHEMA_VERSION,
+    OFFLINE_LLM_REDACTION_SENTINEL,
+    OfflineLLMProviderPreflight,
+    OfflineLLMProviderPreflightLike,
+    OfflineLLMProviderPreflightResult,
+    preflight_offline_llm_provider_fixture,
+)
 from .recorded_response import (
     RECORDED_LLM_NARRATIVE_PROMPT_SCHEMA_VERSION,
     RECORDED_LLM_NARRATIVE_SCHEMA_VERSION,
@@ -46,6 +54,11 @@ __all__ = [
     "LLMConfig",
     "LLMProviderConfig",
     "LLMResponse",
+    "OFFLINE_LLM_PROVIDER_PREFLIGHT_SCHEMA_VERSION",
+    "OFFLINE_LLM_REDACTION_SENTINEL",
+    "OfflineLLMProviderPreflight",
+    "OfflineLLMProviderPreflightLike",
+    "OfflineLLMProviderPreflightResult",
     "OfflineLLMNarrativePlanAttempt",
     "OfflineLLMNarrativePlanResult",
     "RECORDED_LLM_NARRATIVE_PROMPT_SCHEMA_VERSION",
@@ -60,5 +73,6 @@ __all__ = [
     "RecordedLLMResponseSource",
     "build_trading_plan_from_recorded_llm_response",
     "orchestrate_offline_llm_narrative_plan",
+    "preflight_offline_llm_provider_fixture",
     "validate_recorded_llm_narrative_response",
 ]
