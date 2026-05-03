@@ -163,6 +163,10 @@ Runtime：
 - `INN-42`: `[M1][EXECUTION] 扩展 fake broker non-fill lifecycle 与 raw_ref leak guard`
 - `INN-43`: `[M1][QA] 建立第七批 focused regression matrix 与 offline activation runbook`
 - `INN-44`: `[M1][LEAD] 收口第七批并规划第八批离线 work orders`
+- `INN-45`: `[M1][NARRATIVE] 建立 offline LLM prompt / response orchestration harness`
+- `INN-46`: `[M1][DATA] 强化 recorded vendor payload normalization 与 manifest guard`
+- `INN-47`: `[M1][EXECUTION] 强化 fake broker command lifecycle projection`
+- `INN-48`: `[M1][QA] 建立第八批 focused regression matrix 与 offline activation runbook`
 
 当前状态：
 
@@ -191,7 +195,8 @@ Runtime：
 - 第七批 completion handoff 已合入 `main@9f99a5038788339f9966040cd73718fa92debb1e`。
 - 主会话 pre-eighth-batch stage archive PR #39 已合入 `main@7a91f78b687b32982bb701f78d39a020c8559ae5`。
 - 第七批最终 readiness：`python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance -q` -> 171 passed，保留 1 个既有 `asyncio_mode` warning。
-- `INN-44` 当前负责第七批完成态收口与第八批 offline candidate work order 规划；该治理任务不创建或启动实现类 issue。
+- `INN-44` 已完成第七批完成态收口与第八批 offline candidate work order 规划，并由 `Main Session Codex` 合入 PR #40, `main@b4db3047a255f658c6b99fdcb8d1584245b02f2f`。
+- `INN-45` / `INN-46` / `INN-47` / `INN-48` 已由 `Main Session Codex` 于 2026-05-03 13:17:58 CST 创建；`INN-45` / `INN-46` 已于 13:20:05 CST 激活，`INN-47` / `INN-48` 保持 backlog。
 - `INN-16` 继续作为 Lead 工作台账历史记录；后续以具体 Lead issue 和 session break 同步恢复上下文。
 
 ## 9. 你的职责
@@ -320,3 +325,10 @@ docs/m1/architecture_lead_memory.md
 4. 建议 `INN-48`：第八批 focused regression matrix 与 offline activation runbook，最后收口本地证据和下一阶段 go / no-go。
 
 `INN-44` 不创建或启动上述实现类 issue。第八批当前不需要新增 CCR；若后续需要新增 narrative / plan、data / snapshot、execution / position / review contract 字段或状态语义，必须先提交 CCR。
+
+主会话第八批激活事实：
+
+- `INN-45` -> `ict-trading-flow`，status `todo`，branch `m1-inn-45-offline-llm-orchestration-harness`，本轮写域只限 LLM / planning harness、focused unit tests 和专属 fixtures。
+- `INN-46` -> `ict-qa-replay`，status `todo`，branch `m1-inn-46-recorded-vendor-data-normalization`，本轮写域只限 recorded data pipeline / replay fixture、focused unit tests 和必要 snapshot hydration boundary。
+- `INN-47` -> `ict-trading-flow`，status `backlog`，等 `INN-45` 完成后再激活。
+- `INN-48` -> `ict-qa-replay`，status `backlog`，等 `INN-45` / `INN-46` / `INN-47` 完成并合并后最后激活。
