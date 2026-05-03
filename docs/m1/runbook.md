@@ -1,8 +1,8 @@
 # M1 Replay Runbook
 
-Date: 2026-05-03
+Date: 2026-05-04
 
-Status: Draft v19 through `INN-67`; eleventh-batch HTF bar-driven regression readiness added
+Status: Draft v20 through `INN-72`; entry setup smoke acceptance added
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -45,6 +45,29 @@ broker、external API、external LLM、credentials、accounts、trading permissi
 Latest `INN-67` local verification on 2026-05-04 00:30 CST /
 2026-05-03T16:30Z: this command passed with `95 passed, 1 warning`。保留的 warning 是既有
 `PytestConfigWarning: Unknown config option: asyncio_mode`，不影响 M1 readiness 判定。
+
+第十二批 `INN-72` entry setup smoke acceptance focused commands:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --compact
+python -m pytest tests/acceptance/test_m1_entry_setup_smoke_gate.py
+python -m pytest tests/unit/replay/test_entry_setup_smoke.py tests/acceptance/test_m1_entry_setup_smoke_gate.py
+```
+
+如果当前 Python environment 已经通过 editable install 暴露 `ict_trader` package，可以省略
+`PYTHONPATH=src` 并直接运行：
+
+```bash
+python -m ict_trader.replay.entry_setup_smoke --setup unicorn --compact
+python -m ict_trader.replay.entry_setup_smoke --setup ote --compact
+```
+
+该 smoke command 只使用 repo-local offline fixture、`M1BarDrivenRunner`、public
+`MarketStateSnapshot` / `TradingPlan` providers、deterministic paper-sim execution 和
+`TradeReview` skeleton。它输出一个 machine-readable JSON summary；`failure_stage` 和
+`skip_reason` 是 fail-closed localization 的权威字段，不能用 audit summary pass 状态伪造成
+happy path。
 
 第九批 historical readiness 的默认本地回归命令：
 
@@ -224,6 +247,18 @@ vendor accounts, broker accounts, trading permissions or real orders.
 of `INN-64` / `INN-66`; it does not authorize setup, detector, risk, order, execution, position,
 review or runner semantics changes, and it does not authorize live feed, broker, external API,
 external LLM, credentials, accounts, trading permissions or real orders.
+
+第十二批 entry setup smoke focused gates:
+
+| Gate | Issue | Local command | Required offline evidence |
+| --- | --- | --- | --- |
+| Unicorn / OTE smoke CLI implementation | `INN-70` | `PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --compact` and `PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --compact` | repo-local Unicorn / OTE fixture -> `M1BarDrivenRunner` -> public snapshot / plan providers -> setup / risk / order -> deterministic paper-sim -> position -> `TradeReview`; summary includes `failure_stage`, `skip_reason` and audit stage statuses |
+| entry setup smoke acceptance | `INN-72` | `python -m pytest tests/acceptance/test_m1_entry_setup_smoke_gate.py` | both CLI invocations emit a single machine-readable JSON object with required fields, all audit stages present, `execution_status="filled"`, `position_status="open"` and non-empty `review_id` |
+
+`INN-72` is a QA / replay acceptance gate only. It must not modify detector, snapshot, setup, risk,
+order, execution, position, review or runner production semantics. It also does not authorize live
+feed, Databento, broker, external API, external LLM, credentials, accounts, trading permissions or
+real orders.
 
 ### 2.1 Sixth-Batch Go / No-Go
 
@@ -659,6 +694,47 @@ Replay acceptance 的断言消息必须带阶段前缀，便于定位责任边�
 因此 INN-61 之后的 bar-driven regression 必须同时断言 runner localization fields 和
 summary trace surface，避免把“对象被捕获”误读为“该阶段业务通过”。
 
+### 3.3 Entry Setup Smoke Summary
+
+`ict_trader.replay.entry_setup_smoke` 的 CLI stdout 必须是单个 JSON object，方便 QA、
+runbook 和自动化 gate 读取。字段含义：
+
+| Field | Meaning |
+| --- | --- |
+| `setup` | CLI 请求的 setup，当前只允许 `unicorn` 或 `ote`。 |
+| `scenario_id` | repo-local replay fixture scenario id，用于定位具体 fixture。 |
+| `failure_stage` | runner 判定的 fail-closed 阶段；happy path 必须是 `null`。 |
+| `skip_reason` | 带 `[data]` / `[snapshot]` / `[plan]` / `[setup]` / `[risk]` / `[order]` / `[execution]` / `[position]` / `[review]` 前缀的失败原因；happy path 必须是 `null`。 |
+| `setup_decision_status` | `SetupDecision.status`，happy path 为 `confirmed`。 |
+| `candidate_id` | `TradeCandidate.id`，happy path 必须存在。 |
+| `risk_status` | `RiskDecision.status`，happy path 为 `approved`。 |
+| `order_status` | `OrderIntent.status`，happy path 为 `ready`。 |
+| `execution_status` | deterministic paper-sim `ExecutionReport.status`，happy path 为 `filled`。 |
+| `position_status` | 当前 lifecycle 的 `PositionState.status`，happy path 为 `open`。 |
+| `review_id` | `TradeReview.id`，happy path 必须存在。 |
+| `audit_stage_statuses` | `ReplayAuditSummary.stage_statuses()`，必须包含 data / snapshot / plan / setup / risk / order / execution / position / review。 |
+| `audit_stage_subject_statuses` | 每个 audit stage 捕获的业务对象状态，排障时用于区分 summary presence 和真实业务状态。 |
+
+常见 `failure_stage` 排查方式：
+
+- `data`: 先看本地 fixture、closed candle、strict ordering、symbol / timeframe 和 source path。
+- `snapshot`: 先看 `build_snapshot()`、`recent_candles`、`timeframe_states`、snapshot-visible refs 和 `build_warnings`。
+- `plan`: 先看 `build_trading_plan()`、allowed directions、allowed setup、DOL ref、no-trade conditions 和 session。
+- `setup`: 先看 Unicorn / OTE `SetupDecision` fail-closed conditions 与 evidence refs；OTE 仍需要现有 `STRUCTURE:mss|bos` evidence。
+- `risk`: 先看 `RiskBudget`、account equity、open positions、daily loss 和 rejection reasons。
+- `order`: 先看 `RiskDecision.approved` 是否真实存在，不能跳过 risk 生成 order。
+- `execution`: 先看 deterministic paper-sim price path、entry touch、non-fill / expired status 和 executor errors。
+- `position`: 先看 `ExecutionReport.filled`、position lifecycle guard 和 duplicate lifecycle refs。
+- `review`: 先看 `TradeReview` skeleton 的 plan / setup / candidate / risk / order / execution / position traceability。
+
+No-go:
+
+- 不用 audit summary pass 状态掩盖 non-null `failure_stage`。
+- 不把 `position_status="open"` 伪写成 closed；closed lifecycle 需要单独 fixture / contract 支撑。
+- 不读取 detector private model、legacy `pda_engine` 私有结构或 raw adapter payload 来补 summary。
+- 不接 live feed、Databento、broker、external API / LLM、credentials、account、trading
+  permission 或 real orders。
+
 ## 4. Deterministic Replay Data Source
 
 `INN-25` 的本地行情来源是：
@@ -1064,6 +1140,31 @@ context、live data、broker 或 external LLM 授权。
 - 任一后续 issue 试图把 synthetic HTF fixture、small local real-data slice 或 recorded payload
   relabel 成 live capability。
 - 任一后续 issue 需要新增 core contract 字段，但没有先提交 CCR。
+
+### 8.9 Twelfth-batch entry setup smoke guard
+
+第十二批 `INN-70` / `INN-71` / `INN-72` 只收口 Unicorn / OTE entry setup 的本地离线
+smoke command 和 QA acceptance。它不是 live readiness、broker readiness 或 full backtest
+readiness。
+
+完成态应满足：
+
+1. `INN-70`: `python -m ict_trader.replay.entry_setup_smoke --setup unicorn` 和
+   `python -m ict_trader.replay.entry_setup_smoke --setup ote` 入口存在；在 source checkout 中可用
+   `PYTHONPATH=src` 运行。
+2. `INN-71`: 已确认 smoke boundary 只消费 `M1BarDrivenRunner`、public fixture、
+   `MarketStateSnapshot` / `TradingPlan` provider 和 snapshot-visible refs；不需要 CCR。
+3. `INN-72`: acceptance gate 验证 CLI stdout 是 machine-readable summary，字段完整，Unicorn
+   / OTE happy path 均 `failure_stage=null`、`execution_status="filled"`、`review_id` 非空。
+
+保持 no-go 的条件：
+
+- 需要 live feed、Databento、broker、external API、external LLM、credentials、account、
+  trading permission 或真实订单。
+- 为了让 smoke pass 而修改 detector、snapshot、setup、risk、order、execution、position、
+  review 或 runner semantics。
+- 需要新增 `CandleSeries`、`MarketStateSnapshot`、`TradingPlan`、`ExecutionReport`、
+  `PositionState`、`TradeReview` 或 runner summary contract 字段，但没有先提交 CCR。
 
 ## 9. Issue 启动与恢复
 

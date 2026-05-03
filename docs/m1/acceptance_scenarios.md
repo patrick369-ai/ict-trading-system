@@ -1,8 +1,8 @@
 # M1 Acceptance Scenarios
 
-Date: 2026-05-03
+Date: 2026-05-04
 
-Status: Draft v19 through `INN-67`; eleventh-batch HTF bar-driven regression readiness added
+Status: Draft v20 through `INN-72`; entry setup smoke acceptance added
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -1825,3 +1825,104 @@ Forbidden:
 - 不修改 detector、snapshot、setup、risk、order、execution、position、review 或 runner production
   semantics 来让 readiness command 通过。
 - 不新增 cross-context contract 字段；字段不足必须提交 Contract Change Request。
+
+### M1-RP-032 Unicorn / OTE Entry Setup Smoke Acceptance Gate
+
+Related issue: `INN-72`
+
+Purpose:
+
+在 `INN-70` smoke CLI implementation 和 `INN-71` snapshot / fixture boundary Go 之后，验证
+Unicorn 与 OTE 两条本地离线 entry setup smoke command 能输出 machine-readable summary，
+并真实跑到 deterministic paper-sim execution、`PositionState` 和 `TradeReview`。
+
+Focused commands:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --compact
+python -m pytest tests/acceptance/test_m1_entry_setup_smoke_gate.py
+python -m pytest tests/unit/replay/test_entry_setup_smoke.py tests/acceptance/test_m1_entry_setup_smoke_gate.py
+```
+
+如果当前 environment 已经 editable install 本 repo，也可以直接运行：
+
+```bash
+python -m ict_trader.replay.entry_setup_smoke --setup unicorn --compact
+python -m ict_trader.replay.entry_setup_smoke --setup ote --compact
+```
+
+Target flow:
+
+```text
+repo-local closed M1 fixture
+  -> M1BarDrivenRunner
+  -> public MarketStateSnapshot provider
+  -> public TradingPlan provider
+  -> SetupDecision / TradeCandidate
+  -> RiskDecision
+  -> OrderIntent
+  -> deterministic paper-sim ExecutionReport
+  -> PositionState
+  -> TradeReview
+  -> EntrySetupSmokeSummary JSON
+```
+
+Required summary fields:
+
+- `setup`
+- `scenario_id`
+- `failure_stage`
+- `skip_reason`
+- `setup_decision_status`
+- `candidate_id`
+- `risk_status`
+- `order_status`
+- `execution_status`
+- `position_status`
+- `review_id`
+- `audit_stage_statuses`
+
+Required happy-path evidence:
+
+- Unicorn and OTE each emit exactly one JSON object on stdout.
+- `failure_stage` and `skip_reason` are `null`.
+- `setup_decision_status="confirmed"` and `candidate_id` is present.
+- `risk_status="approved"` and `order_status="ready"`.
+- `execution_status="filled"` from deterministic paper-sim, not a broker or live adapter.
+- `position_status="open"` under the current lifecycle contract.
+- `review_id` is present, proving the chain reached `TradeReview`.
+- `audit_stage_statuses` contains data / snapshot / plan / setup / risk / order / execution /
+  position / review, and all statuses are `pass`.
+
+Fixture / boundary requirements:
+
+- Unicorn smoke must continue to consume snapshot-visible refs from public
+  `MarketStateSnapshot` / `TradingPlan` providers and public replay fixtures.
+- OTE smoke must continue to consume contract-facing PDA / LIQUIDITY / KEY_LEVEL evidence plus
+  the existing `STRUCTURE:mss|bos` requirement. This is current contract semantics, not a CCR.
+- No detector private model, legacy `pda_engine` private state, live feed, broker feed or raw
+  adapter payload may be read to make the summary pass.
+
+Failure stages:
+
+- `data`: fixture candle source, closedness, order, symbol / timeframe or local path failed.
+- `snapshot`: `MarketStateSnapshot` hydration, refs, recent candles, timeframe states or build
+  warnings failed.
+- `plan`: `TradingPlan` direction, allow-list, DOL, no-trade condition or session input failed.
+- `setup`: Unicorn / OTE `SetupDecision` failed before candidate / risk.
+- `risk`: `RiskDecision` rejected or missing.
+- `order`: `OrderIntent` missing / not ready after approved risk.
+- `execution`: deterministic paper-sim non-fill / expired / errored.
+- `position`: position lifecycle failed to consume filled execution.
+- `review`: `TradeReview` skeleton traceability failed.
+
+Forbidden:
+
+- 不接 live feed、Databento、broker、external API、external LLM、credentials、account、
+  trading permission 或真实订单。
+- 不修改 detector、snapshot、setup、risk、order、execution、position、review 或 runner semantics
+  来让 smoke pass。
+- 不伪造 success：若 fixture 导致 execution expired 或 fail-closed，必须保留真实
+  `failure_stage` / `skip_reason`。
+- 不新增 cross-context contract 字段；字段不足先提交 Contract Change Request。
