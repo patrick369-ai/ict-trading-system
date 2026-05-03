@@ -110,7 +110,7 @@ Seventh-batch gates:
 | --- | --- | --- | --- |
 | LLM multi-response fixture / rejection taxonomy | `INN-40` | `python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py` | multiple fake / recorded responses -> `ProfileNarrativeInput` -> `TradingPlanBuildResult`; stable rejection taxonomy; no provider call |
 | recorded market data matrix | `INN-41` | `python -m pytest tests/unit/data_pipeline/test_recorded_external_source.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py` | multi-symbol / multi-timeframe recorded payload -> canonical `CandleSeries`; session / watermark / manifest failures keep `[data]` fail-closed |
-| fake broker lifecycle guards | `INN-42` | `python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py` | fake adapter-local lifecycle evidence -> `ExecutionReport(source="broker")`; non-fill statuses do not open position; `raw_ref` / leak guards |
+| fake broker lifecycle guards | `INN-42` | `python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py` | fake adapter-local lifecycle evidence -> `ExecutionReport(source="broker")`; non-fill statuses do not open position; single-report partial quantity guard; `raw_ref.context="broker_adapter"` / leak guards |
 | seventh-batch regression readiness | `INN-43` | `python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance` | focused matrix covering `INN-40` / `INN-41` / `INN-42` plus sixth-batch M1 lifecycle / execution / observability coverage |
 
 `INN-40` local taxonomy codes are stable `[plan]` triage prefixes:
@@ -467,6 +467,8 @@ Future broker adapter activation gate:
 - M1 core 只接收 `ExecutionReport(source="broker")`；不得让 Trading Flow、`PositionState` 或 `TradeReview` 依赖 `adapters/broker.models.Order`、`OrderResponse`、native broker status 或 raw payload。
 - `source="broker"` report 必须携带 `raw_ref`，指向 adapter-local sanitized evidence。
 - `PositionState.open` / `partial` 只能由 `filled` / `partially_filled` `ExecutionReport` 驱动。
+- single-report `partially_filled` 必须满足 `0 < filled_quantity < OrderIntent.quantity`；
+  等于或超过 full quantity 的 partial evidence 必须 fail closed，不得打开 position。
 
 Projection failure triage:
 
@@ -531,7 +533,7 @@ guard。
 - `python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py` 本地通过。
 - 新 issue 明确 target broker stage、owner、write scope、forbidden scope，并禁止 token、secret、真实账户和真实订单。
 - 下一阶段仍需先使用 fake / local adapter evidence，验证 `OrderIntent + RiskDecision -> ExecutionReport(source="broker")` projection。
-- tests 必须覆盖 status mapping、`raw_ref` 必填、raw payload leak guard，以及只有 `filled` / `partially_filled` report 才能打开 / partial `PositionState`。
+- tests 必须覆盖 status mapping、`raw_ref.context="broker_adapter"` 必填、raw payload leak guard、single-report partial quantity guard，以及只有 `filled` / `partially_filled` report 才能打开 / partial `PositionState`。
 
 保持 `backlog` / blocked 的条件：
 
