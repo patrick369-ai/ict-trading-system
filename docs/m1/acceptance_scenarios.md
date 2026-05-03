@@ -921,7 +921,7 @@ Go / no-go after this gate:
   external API / feed, token / secret handling, broker account permissions and real orders remain outside
   the current readiness gate and require separate user approval, issue, branch and guard.
 
-### M1-RP-016 Planned LLM Multi-Response Fixture Gate
+### M1-RP-016 LLM Multi-Response Fixture Gate
 
 Related issue: `INN-40`
 
@@ -931,11 +931,34 @@ Purpose:
 envelope、多条 recorded response fixture 和 rejection taxonomy 可以保持 deterministic `[plan]`
 fail-closed 行为。
 
-Planned command:
+Command:
 
 ```bash
 python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py
 ```
+
+Provider-agnostic local envelope fields:
+
+- `RecordedLLMNarrativePrompt`: `schema_version`、`prompt_id`、`snapshot_id`、`created_at`、
+  `response_schema_version`、`purpose`、`allowed_setups`、`allowed_sessions`。不包含可执行
+  prompt text。
+- `RecordedLLMNarrativeResponse`: `schema_version`、`source`、`response_id`、可选
+  `prompt_id` / `prompt_schema_version`、`snapshot_id`、`captured_at` 和结构化 `profile`。
+- 如果提供 prompt envelope，response 必须匹配 prompt id、prompt schema、response schema
+  和 snapshot id；response / prompt / profile 时间不得早于 `MarketStateSnapshot.data_watermark`。
+
+Rejection taxonomy:
+
+| Code | Covers |
+| --- | --- |
+| `recorded_llm.schema_invalid` | missing / unsupported envelope schema、extra free-form fields、invalid typed payload |
+| `recorded_llm.envelope_mismatch` | prompt / response / snapshot id 或 schema mismatch |
+| `recorded_llm.stale_envelope` | prompt、response 或 profile 时间早于 snapshot watermark |
+| `recorded_llm.profile_required` / `recorded_llm.profile_unknown` / `recorded_llm.profile_invalid` | required profile fields、`unknown` profile、structured profile validation |
+| `recorded_llm.direction_invalid` / `recorded_llm.direction_conflict` | missing / neutral direction 或 profile / session direction conflict |
+| `recorded_llm.dol_invalid` / `recorded_llm.dol_unresolved` | unparseable DOL 或无法在 snapshot 中解析 / 执行 |
+| `recorded_llm.setup_allowlist` | `allowed_setups` 不满足 required setup |
+| `recorded_llm.session_invalid` / `recorded_llm.regime_invalid` / `recorded_llm.plan_invalid` | builder fail-closed 的 session、regime 或其他 plan boundary failure |
 
 Required scenarios:
 
