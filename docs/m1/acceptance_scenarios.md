@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v10 through `INN-38`; sixth-batch boundary gates and focused regression readiness recorded
+Status: Draft v11 through `INN-43`; seventh-batch offline gates planned
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -920,3 +920,126 @@ Go / no-go after this gate:
 - No-go: real external LLM calls, live / network market data, TV paper broker, Tradovate, live broker,
   external API / feed, token / secret handling, broker account permissions and real orders remain outside
   the current readiness gate and require separate user approval, issue, branch and guard.
+
+### M1-RP-016 Planned LLM Multi-Response Fixture Gate
+
+Related issue: `INN-40`
+
+Purpose:
+
+在 `INN-35` 的 fake / recorded response boundary 基础上，验证 provider-agnostic prompt / response
+envelope、多条 recorded response fixture 和 rejection taxonomy 可以保持 deterministic `[plan]`
+fail-closed 行为。
+
+Planned command:
+
+```bash
+python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py
+```
+
+Required scenarios:
+
+- accepted recorded response 只能通过 `ProfileNarrativeInput` / `MarketNarrative` /
+  `TradingPlanBuildResult` 进入 `TradingPlan`。
+- schema missing、direction conflict、unknown profile、unresolvable DOL、unsupported setup、
+  stale / mismatched envelope 必须被归入稳定 rejection taxonomy。
+- rejected plan 不得产生 `SetupDecision`、`TradeCandidate`、`RiskDecision` 或 `OrderIntent`。
+- prompt text、free-form model text 和 raw provider metadata 不得成为 executable trading input。
+
+Forbidden:
+
+- 不调用 external LLM provider、MCP、知识库或 provider SDK。
+- 不要求 API key、token、secret、prompt cache、provider retry 或 fallback。
+- 不新增 narrative / plan contract 字段；字段不足先提交 CCR。
+
+### M1-RP-017 Planned Recorded Market Data Matrix Gate
+
+Related issue: `INN-41`
+
+Purpose:
+
+在 `INN-36` recorded external import boundary 基础上，验证 multi-symbol、multi-timeframe、
+session rollover 和 source manifest compatibility 都能在本地 recorded payload 中保持 `[data]`
+fail-closed。
+
+Planned command:
+
+```bash
+python -m pytest tests/unit/data_pipeline/test_recorded_external_source.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py
+```
+
+Required scenarios:
+
+- recorded manifest matrix 可生成 canonical `CandleSeries` per symbol / timeframe。
+- symbol / timeframe mismatch、unsupported schema、non-UTC timestamp、non-monotonic bars、
+  open bar、session rollover mismatch 和 watermark mismatch 必须 fail closed。
+- 至少一个 matrix dataset 能继续驱动 Unicorn 或 OTE replay gate through `MarketStateSnapshot`。
+- source-specific raw bars 不得绕过 `CandleSeries` / `MarketStateSnapshot` 进入 setup、risk、order、
+  execution、position 或 review。
+
+Forbidden:
+
+- 不接 live TradingView、MCP realtime、broker feed、外部数据库、网络下载或 pagination backfill。
+- 不新增 realtime streaming、Parquet production storage 或全量 backtest engine。
+- 不新增 `CandleSeries` / `MarketStateSnapshot` contract 字段；字段不足先提交 CCR。
+
+### M1-RP-018 Planned Fake Broker Lifecycle Guard
+
+Related issue: `INN-42`
+
+Purpose:
+
+在 `INN-37` fake broker projection gate 基础上，验证 fake adapter-local lifecycle evidence 的
+non-fill statuses、single-report partial fill、`raw_ref` traceability 和 raw payload leak guard。
+
+Planned command:
+
+```bash
+python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py
+```
+
+Required scenarios:
+
+- `accepted` / `rejected` / `cancelled` / `expired` report 不携带 fill fields，不得打开
+  `PositionState`。
+- `rejected` report 必须有 `rejection_reasons`。
+- `filled` / single-report `partially_filled` report 的 fill fields 符合 `ExecutionReport`
+  validation，并通过 `execution_report` ref 进入 position / review traceability。
+- 每个 `ExecutionReport(source="broker")` 必须携带 sanitized adapter evidence `raw_ref`。
+- raw payload、native broker id、DOM text 和 adapter dict 不出现在 M1 core contract-facing objects。
+
+Forbidden:
+
+- 不接 TV paper broker、Tradovate、live broker、external API、broker account、token、secret 或真实订单。
+- 不新增 `unknown` status、native broker id、multi-fill ledger、replace / OCO / bracket lifecycle、
+  account sync 或 reconciliation 字段；需要时先提交 CCR。
+
+### M1-RP-019 Planned Seventh-Batch Focused Regression Readiness Gate
+
+Related issue: `INN-43`
+
+Purpose:
+
+在 `INN-40` / `INN-41` / `INN-42` 均完成后，提供一个本地、确定性、无外部依赖的第七批
+focused regression matrix，并给出下一阶段 go / no-go。
+
+Planned command:
+
+```bash
+python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance
+```
+
+Required coverage:
+
+- `[data]`: recorded market data matrix、manifest compatibility、session / watermark fail-closed。
+- `[plan]`: LLM multi-response fixture、provider-agnostic envelope、rejection taxonomy。
+- `[execution]`: fake broker non-fill lifecycle、single-report partial fill、`raw_ref` and leak guard。
+- Existing `[snapshot]` / `[setup]` / `[risk]` / `[order]` / `[position]` / `[review]` /
+  observability gates from sixth-batch readiness remain covered.
+
+Go / no-go:
+
+- Go: only to another fake / recorded / local evidence issue if this command passes and no CCR is open.
+- No-go: real external LLM calls、live / network data、TV paper broker、Tradovate、live broker、
+  external API / feed、token / secret handling、broker account permissions and real orders still require
+  separate user approval, issue, branch and guard.

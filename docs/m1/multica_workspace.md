@@ -80,6 +80,11 @@ Project purpose:
 | `INN-36` | `65bcd5a5-3ef2-4da1-b6dd-638be7a6554a` | `[M1][DATA] 建立 recorded external market data import boundary` | `ict-qa-replay` + `ict-market-structure` review |
 | `INN-37` | `9b912870-81a1-4252-abae-9c9368ed8026` | `[M1][EXECUTION] 建立 fake broker adapter evidence projection gate` | `ict-trading-flow` |
 | `INN-38` | `bf73bb40-c46e-4130-a931-7093f89d7cdc` | `[M1][QA] 建立第六批 focused regression matrix 与 activation runbook` | `ict-qa-replay` |
+| `INN-39` | `2901cdc1-c2a9-49b7-aae5-66afd53bdb84` | `[M1][LEAD] 收口第六批并规划下一批 work orders` | Architecture Lead / `ict-architecture-lead` |
+| `INN-40` | `c9aa560c-c4c3-42f6-9fa0-43d995b8d246` | `[M1][NARRATIVE] 扩展 fake/recorded LLM multi-response fixture 与 rejection taxonomy` | `ict-trading-flow` |
+| `INN-41` | `11778bca-f26d-4e3d-96ab-dcb7ce707aed` | `[M1][DATA] 扩展 recorded market data multi-symbol/timeframe/session manifest gate` | `ict-qa-replay` |
+| `INN-42` | `6e3a12be-fca5-4e61-ac10-c964ead9eaf3` | `[M1][EXECUTION] 扩展 fake broker non-fill lifecycle 与 raw_ref leak guard` | `ict-trading-flow` |
+| `INN-43` | `2210d8d5-fea4-4e53-a274-e3aeb3be5919` | `[M1][QA] 建立第七批 focused regression matrix 与 offline activation runbook` | `ict-qa-replay` |
 
 ## 6. Assignment Gate
 
@@ -127,6 +132,16 @@ Project purpose:
 - `INN-38` sixth-batch focused regression matrix / activation runbook：status `done` after `ict-qa-replay` delivery and `Main Session Codex` review；default readiness command 146 passed，保留既有 `asyncio_mode` warning。
 - 第六批 issues 均归入 M1 project `0c135ed8-8d2c-459e-a572-a1a4d95344f5`；真实 external LLM、live / network market data、TV paper broker、Tradovate、live broker、external API / feed、token、secret、broker account、captcha、交易权限和真实订单仍未授权。
 
+第七批规划状态：
+
+- `INN-39` 已由 `ict-architecture-lead` 启动，确认时间 `2026-05-03 11:39:56 CST / 2026-05-03T03:39:56Z`，核对 PR #26 through #31 merged，当前 `origin/main@ad65688d8619c8044498a42e59f4748b986190bd`。
+- `INN-40` fake / recorded LLM multi-response fixture 与 rejection taxonomy：status `backlog`，assignee `ict-trading-flow`，branch `m1-inn-40-llm-multi-response-taxonomy`。
+- `INN-41` recorded market data multi-symbol / timeframe / session manifest gate：status `backlog`，assignee `ict-qa-replay`，branch `m1-inn-41-recorded-market-data-matrix`。
+- `INN-42` fake broker non-fill lifecycle 与 `raw_ref` leak guard：status `backlog`，assignee `ict-trading-flow`，branch `m1-inn-42-fake-broker-lifecycle-guards`。
+- `INN-43` seventh-batch focused regression matrix / offline activation runbook：status `backlog`，assignee `ict-qa-replay`，branch `m1-inn-43-seventh-batch-regression-readiness`。
+- 第七批 issues 均归入 M1 project `0c135ed8-8d2c-459e-a572-a1a4d95344f5`，保持 `backlog`，未触发执行 Agent。
+- 第七批仍只允许 fake / recorded / local evidence；真实 external LLM、live / network market data、TV paper broker、Tradovate、live broker、external API / feed、token、secret、broker account、captcha、交易权限和真实订单仍未授权。
+
 Gate 规则：
 
 - 分配给 Agent 但 status 仍为 backlog 的 issue 不作为启动信号。
@@ -134,8 +149,8 @@ Gate 规则：
 - 切到 todo 前应再次确认 branch name、write scope、forbidden scope 和是否存在 open CCR。
 - `INN-32` 治理任务已完成 broker projection CCR 裁决；`INN-33` 已读取 `INN-30` / `INN-31` 交付物和 `INN-32` / `CCR-0003` 结论并完成验收。
 - 已完成的 `INN-35` / `INN-36` / `INN-37` / `INN-38` 不再重新激活。
-- 下一批 issue 只有用户批准并由 `Main Session Codex` 完成编排确认后，才允许从 `backlog` 切到 `todo`。
-- 不通过 issue comment 中的 agent mention 启动第六批，除非用户明确要求并由 `Main Session Codex` 执行。
+- 第七批 issue 只有用户批准并由 `Main Session Codex` 完成编排确认后，才允许从 `backlog` 切到 `todo`。
+- 不通过 issue comment 中的 agent mention 启动第七批，除非用户明确要求并由 `Main Session Codex` 执行。
 
 ## 6.1 Activity Attribution
 
@@ -180,6 +195,11 @@ m1-inn-35-fake-llm-narrative-boundary
 m1-inn-36-recorded-market-data-import-boundary
 m1-inn-37-fake-broker-projection-gate
 m1-inn-38-sixth-batch-regression-readiness
+m1-inn-39-next-batch-planning
+m1-inn-40-llm-multi-response-taxonomy
+m1-inn-41-recorded-market-data-matrix
+m1-inn-42-fake-broker-lifecycle-guards
+m1-inn-43-seventh-batch-regression-readiness
 ```
 
 如果 Git ref namespace 明确支持目录型分支，可使用 `m1/inn-15-contracts` 形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。
