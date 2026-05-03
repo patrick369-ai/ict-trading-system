@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v13 through `INN-43`; seventh-batch offline readiness verified
+Status: Draft v14 through `INN-48`; eighth-batch offline readiness verified
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -1111,3 +1111,226 @@ Go / no-go:
 - No-go: real external LLM calls、live / network data、TV paper broker、Tradovate、live broker、
   external API / feed、token / secret handling、broker account permissions and real orders still require
   separate user approval, issue, branch and guard.
+
+### M1-RP-020 Offline LLM Orchestration Harness Gate
+
+Related issue: `INN-45`
+
+Purpose:
+
+在 `INN-40` fake / recorded LLM multi-response fixture 基础上，验证 offline prompt / response
+orchestration harness 可以确定性消费本地 envelope，并继续把 accepted / rejected path 限定在
+既有 planning boundary 内。该 gate 只证明本地 orchestration harness，不授权 external LLM
+provider、MCP、知识库、provider SDK、token、secret、prompt cache、retry 或 fallback。
+
+Command:
+
+```bash
+python -m pytest tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py
+```
+
+Target flow:
+
+```text
+RecordedLLMNarrativePrompt + RecordedLLMNarrativeResponse[]
+  -> offline orchestration harness
+  -> ProfileNarrativeInput / MarketNarrative / TradingPlanBuildResult
+  -> accepted TradingPlan or stable recorded_llm.* rejection taxonomy
+```
+
+Required scenarios:
+
+- local prompt / response envelopes are processed in deterministic response order.
+- accepted response enters M1 only through `ProfileNarrativeInput` / `MarketNarrative` /
+  `TradingPlanBuildResult`.
+- rejected response aggregates stable `recorded_llm.*` taxonomy and does not produce
+  `SetupDecision`, `TradeCandidate`, `RiskDecision`, `OrderIntent` or `ExecutionReport`.
+- prompt text、free-form model text、raw provider metadata、provider credential 和 prompt cache
+  不得成为 executable trading input。
+
+Failure stages:
+
+- `[plan]`: prompt / response envelope、orchestration order、schema、taxonomy、profile、
+  direction、DOL、setup allow-list、session / regime or builder rejection.
+- `[setup]`: only after an accepted `TradingPlan` enters the existing Unicorn / OTE setup flow.
+
+Forbidden:
+
+- 不调用 Anthropic、Gemini、OpenAI、MCP、知识库或任何 external LLM API。
+- 不要求 API key、token、secret、prompt cache、provider retry、provider fallback 或网络。
+- 不新增 `ProfileNarrativeInput`、`MarketNarrative` 或 `TradingPlan` contract 字段；字段不足先提交 CCR。
+
+### M1-RP-021 Recorded Vendor Data Normalization Gate
+
+Related issue: `INN-46`
+
+Purpose:
+
+在 `INN-41` recorded market data matrix 基础上，验证 recorded vendor payload alias、columnar
+format、nested metadata 和 manifest containment guard 仍能确定性 normalize 为 canonical
+`CandleSeries`。该 gate 只证明本地 recorded vendor normalization，不授权 live feed、MCP
+realtime、broker feed、vendor API、外部数据库、network download、credentials 或 vendor account。
+
+Command:
+
+```bash
+python -m pytest tests/unit/data_pipeline/test_recorded_external_source.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py
+```
+
+Fixture source:
+
+```text
+tests/fixtures/replay_data/recorded_vendor_manifest.json
+  -> tests/fixtures/replay_data/recorded_vendor_columnar_mnq_1m.json
+```
+
+Target flow:
+
+```text
+RecordedExternalCandleSource
+  -> recorded vendor payload parser / normalizer
+  -> canonical CandleSeries
+  -> MarketStateSnapshot hydration / replay gate
+```
+
+Required scenarios:
+
+- columnar vendor payload and `data` / `rows` aliases normalize to canonical candles.
+- nested metadata, timeframe aliases and field aliases are resolved explicitly.
+- resolved manifest path containment rejects absolute path、`..` escape and symlink escape.
+- unsupported schema、mismatched metadata、non-UTC timestamp、non-monotonic bars、open bar、
+  malformed OHLC、watermark mismatch and missing required fields fail closed with `[data]`.
+- normalized vendor dataset can drive existing snapshot / replay data gate without live / network dependency.
+
+Failure stages:
+
+- `[data]`: manifest schema、vendor payload parsing、alias normalization、resolved path
+  containment、timezone、watermark、closedness、symbol / timeframe mismatch and `CandleSeries` source tags.
+- `[snapshot]`: canonical `CandleSeries` is valid but snapshot hydration、recent candles or
+  snapshot-visible refs fail.
+
+Forbidden:
+
+- 不接 live TradingView、MCP realtime、broker feed、vendor API、外部数据库、network download、
+  pagination backfill 或 credentials。
+- 不绕过 `CandleSeries` 或 `MarketStateSnapshot` 把 vendor raw bars 喂给 setup / risk / order。
+- 不新增 `CandleSeries`、manifest、session metadata 或 `MarketStateSnapshot` contract 字段；
+  字段不足先提交 CCR。
+
+### M1-RP-022 Fake Broker Command Lifecycle Projection Gate
+
+Related issue: `INN-47`
+
+Purpose:
+
+在 `INN-42` fake broker lifecycle guard 基础上，验证 fake adapter-local command request /
+accepted / rejected lifecycle evidence 可以投影为 `ExecutionReport(source="broker")` 或 fail
+closed，并继续保持 `OrderIntent`、`PositionState`、`TradeReview` 不接触 broker raw payload
+或 native broker details。
+
+Command:
+
+```bash
+python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py
+```
+
+Target flow:
+
+```text
+approved RiskDecision + OrderIntent.ready/submitted
+  -> fake adapter-local command evidence
+  -> ExecutionReport(source="broker", raw_ref=adapter-local sanitized evidence)
+  -> PositionState / TradeReview traceability
+```
+
+Required scenarios:
+
+- fake command requested evidence fail-closes to rejected broker `ExecutionReport`.
+- fake command accepted evidence maps to accepted report and must not open `PositionState`.
+- fake command rejected evidence maps to rejected report and must keep sanitized rejection reason.
+- evidence status / kind mismatch fails closed.
+- rejected risk、draft order 或 cancelled intent 不得产生 filled report。
+- raw payload、native order id、account id、DOM text、adapter dict 和 adapter state 不出现在
+  contract-facing objects outside sanitized `raw_ref`.
+
+Failure stages:
+
+- `[order]`: `RiskDecision` or `OrderIntent` does not satisfy projection preconditions.
+- `[execution]`: fake command evidence、status mapping、`ExecutionReport` validation、
+  `raw_ref` or leak guard fails.
+- `[position]`: command accepted / rejected / non-fill report opens a position.
+- `[review]`: review traceability cannot resolve order / execution / position chain.
+
+Forbidden:
+
+- 不接 TV paper broker、Tradovate、live broker、external broker API、broker account、token、
+  secret、broker permission 或真实订单。
+- 不新增 native broker id、unknown native status、multi-fill ledger、replace / OCO / bracket
+  lifecycle、account sync 或 reconciliation 字段；字段不足先提交 CCR。
+
+### M1-RP-023 Eighth-Batch Focused Regression Readiness Gate
+
+Related issue: `INN-48`
+
+Purpose:
+
+在 `INN-45` / `INN-46` / `INN-47` 均完成并 merge 后，提供一个本地、确定性、无外部依赖的
+第八批 focused regression matrix，并给出下一阶段 go / no-go。该 gate 只收口 QA / replay /
+regression readiness，不扩展 production flow 语义或 M1 contract。
+
+Command:
+
+```bash
+python -m pytest tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance
+```
+
+Required coverage:
+
+- `[data]`: `INN-46` recorded vendor payload normalization、columnar / alias payload、nested
+  metadata、manifest containment、watermark、closed bar 和 recorded external matrix fail-closed。
+- `[snapshot]`: recorded / vendor / local `CandleSeries` hydration、`MarketStructureEvent.raw_ref`、
+  `MarketStateSnapshot` build warnings 和 snapshot-visible ref resolution。
+- `[plan]`: `INN-45` offline LLM orchestration harness、`INN-40` envelope / taxonomy、
+  `TradingPlanBuildResult.accepted` / `rejected` and rejected-plan no-flow guard。
+- `[setup]` / `[risk]` / `[order]`: Unicorn / OTE `SetupDecision`、`TradeCandidate`、
+  `RiskDecision`、`OrderIntent` 的既有 fail-closed 语义。
+- `[execution]`: `INN-47` fake broker command lifecycle projection、`INN-42` non-fill /
+  partial lifecycle、`raw_ref.context="broker_adapter"` 和 raw payload / native id / DOM leak guard。
+- `[position]` / `[review]`: filled / partially filled broker report 才能 open / partial；
+  non-fill、command accepted、command rejected broker report 不得打开 position，但必须保留
+  `execution_report` traceability。
+- observability: `ReplayAuditSummary` stage summaries and trace ids remain stable.
+
+Latest local verification:
+
+```text
+2026-05-03 13:54 CST / 2026-05-03T05:54Z activation session:
+python -m pytest tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance -q
+186 passed, 1 warning
+```
+
+The accepted warning is the existing
+`PytestConfigWarning: Unknown config option: asyncio_mode` local environment warning.
+
+Acceptance assertions:
+
+- The command must not require external LLM provider availability、live TradingView、MCP realtime、
+  broker feed、external database、broker account、vendor account、token、secret、captcha、
+  broker permission or real order access.
+- `INN-45` output enters M1 only through structured planning validation; prompt text or
+  free-form model text cannot become executable trading input.
+- `INN-46` output enters M1 only as canonical `CandleSeries`; vendor raw bars cannot bypass
+  `[data]` quality checks or `MarketStateSnapshot`.
+- `INN-47` output enters M1 only as `ExecutionReport(source="broker")`; adapter-local broker models,
+  native status、native IDs、account IDs、DOM text and raw payload stay behind sanitized `raw_ref`.
+- Any contract field gap blocks on CCR; tests must not be made green by changing production
+  trading semantics.
+
+Go / no-go:
+
+- Go: only to another fake / recorded / local evidence issue if this command passes and no CCR is open.
+  The new issue must have separate user approval, issue, branch, owner, write scope, forbidden scope
+  and activation guard.
+- No-go: real external LLM calls、live / network data、TV paper broker、Tradovate、live broker、
+  external API / feed、token / secret handling、vendor account、broker account permissions and
+  real orders still require separate user approval, issue, branch and guard.
