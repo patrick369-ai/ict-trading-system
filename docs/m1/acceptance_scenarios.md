@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v11 through `INN-43`; seventh-batch offline gates planned
+Status: Draft v12 through `INN-41`; `INN-42` / `INN-43` remain planned offline gates
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -755,6 +755,7 @@ Fixture source:
 tests/fixtures/replay_data/recorded_external_manifest.json
   -> tests/fixtures/replay_data/recorded_external_unicorn.json
   -> tests/fixtures/replay_data/recorded_external_ote.csv
+  -> tests/fixtures/replay_data/recorded_external_es_5m_rollover.json
 ```
 
 Hydration path:
@@ -793,6 +794,10 @@ closed candle timestamp and no later than `as_of`.
 Required scenarios:
 
 - recorded JSON / CSV payload hydrates `CandleSeries` and drives Unicorn / OTE replay gates.
+- `INN-41` matrix extension covers at least two symbols and two timeframes while each
+  dataset hydrates as an isolated canonical `CandleSeries`.
+- `INN-41` session rollover fixture crosses the local `America/New_York` session date
+  boundary while keeping UTC timestamps, closed bars and watermark boundaries deterministic.
 - invalid source, malformed bar, timezone mismatch, non-monotonic timestamp, open bar, or
   watermark mismatch fail closed.
 - all data quality errors use `[data]` attribution before detector / snapshot consumption.
@@ -975,7 +980,7 @@ Forbidden:
 - 不要求 API key、token、secret、prompt cache、provider retry 或 fallback。
 - 不新增 narrative / plan contract 字段；字段不足先提交 CCR。
 
-### M1-RP-017 Planned Recorded Market Data Matrix Gate
+### M1-RP-017 Recorded Market Data Matrix Gate
 
 Related issue: `INN-41`
 
@@ -985,18 +990,32 @@ Purpose:
 session rollover 和 source manifest compatibility 都能在本地 recorded payload 中保持 `[data]`
 fail-closed。
 
-Planned command:
+Command:
 
 ```bash
 python -m pytest tests/unit/data_pipeline/test_recorded_external_source.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py
 ```
 
+Fixture source:
+
+```text
+tests/fixtures/replay_data/recorded_external_manifest.json
+  -> m1-unicorn-bullish-detector-snapshot-gate: MNQ 1m JSON
+  -> m1-ote-bullish-lifecycle-replay-gate: MNQ 1m CSV
+  -> m1-es-5m-session-rollover-matrix: ES 5m JSON crossing NY local midnight
+```
+
 Required scenarios:
 
 - recorded manifest matrix 可生成 canonical `CandleSeries` per symbol / timeframe。
-- symbol / timeframe mismatch、unsupported schema、non-UTC timestamp、non-monotonic bars、
-  open bar、session rollover mismatch 和 watermark mismatch 必须 fail closed。
-- 至少一个 matrix dataset 能继续驱动 Unicorn 或 OTE replay gate through `MarketStateSnapshot`。
+- multi-symbol / multi-timeframe datasets 保持独立 `source_id`、`CandleSeries.symbol`、
+  `CandleSeries.timeframe`、`Candle.raw` 和 source tag。
+- symbol / timeframe mismatch、unsupported schema、mismatched source metadata、non-UTC
+  timestamp、non-monotonic bars、open bar、session metadata / rollover mismatch 和 watermark
+  mismatch 必须 fail closed，并带 `[data]` 前缀。
+- ES 5m rollover fixture 必须在 session timezone 内跨 local session date boundary，但
+  `ts_utc` 仍保持 timezone-aware UTC 且严格递增。
+- Unicorn 和 OTE recorded datasets 继续通过 `MarketStateSnapshot` 驱动现有 replay gate。
 - source-specific raw bars 不得绕过 `CandleSeries` / `MarketStateSnapshot` 进入 setup、risk、order、
   execution、position 或 review。
 

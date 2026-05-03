@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v11 through `INN-43`; seventh-batch offline planning recorded
+Status: Draft v12 through `INN-41`; `INN-42` / `INN-43` remain planned offline gates
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -397,6 +397,13 @@ RecordedExternalCandleSource
   -> build_market_state_snapshot(...)
 ```
 
+`INN-41` 在同一个 manifest 中扩展 offline matrix：
+
+- `m1-unicorn-bullish-detector-snapshot-gate`: `MNQ` / `1m` / JSON。
+- `m1-ote-bullish-lifecycle-replay-gate`: `MNQ` / `1m` / CSV。
+- `m1-es-5m-session-rollover-matrix`: `ES` / `5m` / JSON；UTC timestamps 对应
+  `America/New_York` local session date rollover，`data_watermark` 等于最新 closed candle。
+
 必填 metadata：
 
 - `source_id`
@@ -417,11 +424,14 @@ RecordedExternalCandleSource
 
 - recorded bar timestamp 必须是 timezone-aware UTC，不允许静默转换非 UTC 时间。
 - source metadata / row-level `timezone` 若存在，必须匹配 `timestamp_timezone="UTC"`。
+- source metadata / row-level `symbol`、`timeframe` 和 `source_schema` 若存在，必须匹配
+  dataset metadata。
 - recorded bar timestamp 必须严格递增，不允许乱序或重复。
 - `high >= open/low/close` 且 `low <= open/high/close`。
-- row-level `symbol` / `timeframe` 若存在，必须匹配 dataset metadata。
 - recorded bar 必须是 closed bar；open / moving bar 必须 fail closed。
 - `data_watermark` 不得早于最新 candle timestamp，也不得晚于 `as_of`。
+- unsupported manifest schema、invalid session timezone、session rollover metadata mismatch、
+  symbol / timeframe mismatch 和 watermark mismatch 都必须 fail closed。
 - 所有 recorded external data quality error 必须 fail closed，并由
   `RecordedExternalDataError` 输出 `[data]` 前缀。
 

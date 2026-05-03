@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pytest
 
@@ -19,6 +20,7 @@ from ict_trader.data_pipeline import (
     RecordedExternalCandleDataset,
     RecordedExternalCandleSource,
     RecordedExternalDataError,
+    Timeframe,
 )
 from ict_trader.entry_engine import TradeCandidate
 from ict_trader.market_state import MarketStateSnapshot, iter_snapshot_visible_refs
@@ -45,6 +47,8 @@ from tests.fixtures.m1_ote_replay import m1_ote_bullish_replay_fixture
 from tests.fixtures.m1_replay_data import M1_RECORDED_EXTERNAL_MARKET_DATA_MANIFEST_PATH
 from tests.fixtures.m1_unicorn_replay import SCENARIO_ID as UNICORN_SCENARIO_ID
 from tests.fixtures.m1_unicorn_replay import m1_unicorn_bullish_replay_fixture
+
+ROLLOVER_MATRIX_DATASET_ID = "m1-es-5m-session-rollover-matrix"
 
 
 def test_recorded_external_json_and_csv_sources_drive_unicorn_and_ote_replay_gates() -> None:
@@ -87,9 +91,69 @@ def test_recorded_external_json_and_csv_sources_drive_unicorn_and_ote_replay_gat
     )
 
 
+def test_recorded_external_manifest_matrix_hydrates_rollover_boundaries() -> None:
+    source = RecordedExternalCandleSource(M1_RECORDED_EXTERNAL_MARKET_DATA_MANIFEST_PATH)
+    datasets = [source.load_dataset(dataset_id) for dataset_id in source.dataset_ids]
+
+    if {UNICORN_SCENARIO_ID, OTE_SCENARIO_ID, ROLLOVER_MATRIX_DATASET_ID} - set(
+        source.dataset_ids
+    ):
+        _fail(
+            "data",
+            f"recorded manifest matrix is missing expected datasets: {source.dataset_ids}",
+        )
+
+    for dataset in datasets:
+        _assert_recorded_external_data_ready(dataset)
+        if dataset.series.symbol != dataset.series.candles[0].symbol:
+            _fail("data", f"dataset {dataset.dataset_id} did not preserve symbol")
+        if dataset.series.timeframe != dataset.series.candles[0].timeframe:
+            _fail("data", f"dataset {dataset.dataset_id} did not preserve timeframe")
+        if any(
+            candle.ts_utc.tzinfo is None or candle.ts_utc.utcoffset() != timedelta(0)
+            for candle in dataset.series.candles
+        ):
+            _fail("data", f"dataset {dataset.dataset_id} contains a non-UTC candle timestamp")
+
+    symbols = {dataset.series.symbol for dataset in datasets}
+    timeframes = {dataset.series.timeframe for dataset in datasets}
+    if len(symbols) < 2:
+        _fail("data", f"recorded manifest matrix must cover at least two symbols: {symbols}")
+    if len(timeframes) < 2 or Timeframe.M5 not in timeframes:
+        _fail("data", f"recorded manifest matrix must cover at least two timeframes: {timeframes}")
+
+    source_keys = {
+        (dataset.series.symbol, dataset.series.timeframe, dataset.series.source_id)
+        for dataset in datasets
+    }
+    if len(source_keys) != len(datasets):
+        _fail("data", "multi-symbol / multi-timeframe recorded datasets contaminated source ids")
+
+    rollover_dataset = source.load_dataset(ROLLOVER_MATRIX_DATASET_ID)
+    if rollover_dataset.series.symbol != "ES" or rollover_dataset.series.timeframe != Timeframe.M5:
+        _fail("data", "session rollover matrix dataset did not hydrate ES 5m CandleSeries")
+    if rollover_dataset.data_watermark != rollover_dataset.series.candles[-1].ts_utc:
+        _fail("data", "session rollover matrix data_watermark must equal the latest closed candle")
+
+    session_tz = ZoneInfo(rollover_dataset.session_timezone)
+    local_dates = [
+        candle.ts_utc.astimezone(session_tz).date()
+        for candle in rollover_dataset.series.candles
+    ]
+    if local_dates[0] == local_dates[-1]:
+        _fail("data", "session rollover matrix must cross the local session date boundary")
+
+
 @pytest.mark.parametrize(
     ("case_name", "row_specs", "payload_overrides", "dataset_overrides", "message_fragment"),
     [
+        (
+            "unsupported_schema",
+            [{"minute": 30}],
+            {},
+            {"source_schema": "vendor_ohlcv_v9"},
+            "source_schema",
+        ),
         (
             "invalid_source",
             [{"minute": 30}],
@@ -105,6 +169,20 @@ def test_recorded_external_json_and_csv_sources_drive_unicorn_and_ote_replay_gat
             "close",
         ),
         (
+            "symbol_mismatch",
+            [{"minute": 30, "symbol": "ES"}],
+            {},
+            {},
+            "symbol",
+        ),
+        (
+            "timeframe_mismatch",
+            [{"minute": 30, "interval": "5"}],
+            {},
+            {},
+            "timeframe",
+        ),
+        (
             "timezone_mismatch",
             [{"minute": 30}],
             {"timezone": "America/New_York"},
@@ -112,11 +190,32 @@ def test_recorded_external_json_and_csv_sources_drive_unicorn_and_ote_replay_gat
             "timezone",
         ),
         (
+            "non_utc_timestamp",
+            [{"minute": 30, "timestamp": "2026-05-01T09:30:00-04:00"}],
+            {},
+            {},
+            "timezone-aware UTC",
+        ),
+        (
             "non_monotonic_timestamp",
             [{"minute": 31}, {"minute": 30}],
             {},
             {},
             "strictly increasing",
+        ),
+        (
+            "open_bar",
+            [{"minute": 30, "closed": False}],
+            {},
+            {},
+            "closed",
+        ),
+        (
+            "session_rollover_metadata_mismatch",
+            [{"minute": 30}],
+            {},
+            {"session": {"name": "NY_PM_ROLLOVER", "timezone": "Invalid/Zone"}},
+            "unknown session timezone",
         ),
         (
             "watermark_mismatch",
@@ -173,15 +272,25 @@ def _assert_recorded_external_data_ready(dataset: RecordedExternalCandleDataset)
         _fail("data", f"unexpected recorded external source: {dataset.external_source}")
     if dataset.source_schema != "tradingview_ohlcv_v1":
         _fail("data", f"unexpected recorded external source schema: {dataset.source_schema}")
-    if dataset.session_name != "NY" or dataset.session_timezone != "America/New_York":
+    if not dataset.session_name.strip() or not dataset.session_timezone.strip():
         _fail("data", "session metadata did not hydrate from manifest")
+    try:
+        ZoneInfo(dataset.session_timezone)
+    except ZoneInfoNotFoundError:
+        _fail("data", f"invalid session timezone: {dataset.session_timezone}")
     if dataset.data_watermark < dataset.series.candles[-1].ts_utc:
         _fail("data", "data_watermark cannot be earlier than latest candle")
+    if dataset.data_watermark > dataset.as_of:
+        _fail("data", "data_watermark cannot be later than as_of")
 
     expected_source = (
         f"recorded_external:{dataset.external_source}:{dataset.source_id}:{dataset.dataset_id}"
     )
-    bad_sources = [candle.source for candle in dataset.series.candles if candle.source != expected_source]
+    bad_sources = [
+        candle.source
+        for candle in dataset.series.candles
+        if candle.source != expected_source
+    ]
     if bad_sources:
         _fail("data", f"recorded external candles have unexpected source tags: {bad_sources}")
     if any(not candle.is_closed for candle in dataset.series.candles):
@@ -271,20 +380,24 @@ def _assert_lifecycle_result(
 def _row(
     minute: int,
     *,
+    symbol: str = "MNQ",
+    interval: str = "1",
+    timestamp: str | None = None,
     high: str = "101",
     close: str = "100.5",
+    closed: bool = True,
     without: str | None = None,
 ) -> dict[str, str | bool]:
     row: dict[str, str | bool] = {
-        "Ticker": "MNQ",
-        "Interval": "1",
-        "Time": f"2026-05-01T13:{minute:02d}:00+00:00",
+        "Ticker": symbol,
+        "Interval": interval,
+        "Time": timestamp or f"2026-05-01T13:{minute:02d}:00+00:00",
         "Open": "100",
         "High": high,
         "Low": "99",
         "Close": close,
         "Volume": "10",
-        "Closed": True,
+        "Closed": closed,
         "Timezone": "UTC",
     }
     if without is not None:
