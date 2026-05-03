@@ -3024,7 +3024,7 @@ Issue status:
 | `INN-74` | `ict-qa-replay` | 用户 Windows Downloads 原始文件 read-only profile，repo 内只保留 sanitized real-data slice / manifest | `done`; full raw file not committed |
 | `INN-75` | `ict-market-structure` | 审查真实 M1 candles alone 是否可生成 detector-backed `MarketStateSnapshot` / `TradingPlan` | `done`; conditional go, current answer is no |
 | `INN-76` | `ict-trading-flow` | `entry_setup_smoke` 支持 `--replay-source local_historical` 并输出 provenance / fail-closed summary | `done`; merged as `main@4d3fdd8` |
-| `INN-77` | `ict-qa-replay` | real historical setup validation acceptance gate、runbook 和 scenario 收口 | active on `agent/ict-qa-replay/f110da03` |
+| `INN-77` | `ict-qa-replay` | real historical setup validation acceptance gate、runbook 和 scenario 收口 | `done`; agent branch `agent/ict-qa-replay/f110da03`, merged after Main Session review as `main@8225c34` |
 
 Focused acceptance:
 
