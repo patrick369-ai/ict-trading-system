@@ -72,9 +72,9 @@ Accepted / Rejected / Deferred，附理由。
 | `CCR-0002` | Define ExecutionReport and paper-sim fill boundary | Accepted | `INN-26`, `INN-27`, `INN-28` | 主架构师于 2026-05-01 裁决接受最小 `ExecutionReport` contract；`INN-27` 已按该 contract 完成 paper-sim execution，`INN-28` 已完成 observability gate。 |
 | `CCR-0003` | Broker adapter projection into ExecutionReport | Accepted | `INN-32`, future broker adapter issue | 接受最小 broker projection contract：现有 `ExecutionReport.source="broker"` 足够；不新增字段；raw broker payload 只能留在 adapter-local evidence，通过 `raw_ref` 引用。 |
 
-当前 open CCR：无。`INN-32` 已接受 `CCR-0003`；`INN-39` 规划的 `INN-40` / `INN-41` / `INN-42` / `INN-43` 已在现有 contract 内作为 fake / recorded / local evidence gate 完成。`INN-44` 规划的第八批 `INN-45` / `INN-46` / `INN-47` / `INN-48` 已完成并合入 main，仍未新增 CCR。`INN-49` 规划的下一批候选 `INN-50` / `INN-51` / `INN-52` / `INN-53` 当前不需要新增 CCR，前提是继续复用现有 `ProfileNarrativeInput`、`MarketNarrative`、`TradingPlan`、`TradingPlanBuildResult`、`CandleSeries`、`MarketStateSnapshot`、`ExecutionReport`、`PositionState` 和 `TradeReview` contract，且所有证据仍是 fake / recorded / local。
+当前 open CCR：无。`INN-32` 已接受 `CCR-0003`；`INN-39` 规划的 `INN-40` / `INN-41` / `INN-42` / `INN-43` 已在现有 contract 内作为 fake / recorded / local evidence gate 完成。`INN-44` 规划的第八批 `INN-45` / `INN-46` / `INN-47` / `INN-48` 已完成并合入 main，仍未新增 CCR。`INN-49` 规划的第九批 `INN-50` / `INN-51` / `INN-52` / `INN-53` 已由 `Main Session Codex` 创建，其中 `INN-50` / `INN-51` 已激活，当前不需要新增 CCR，前提是继续复用现有 `ProfileNarrativeInput`、`MarketNarrative`、`TradingPlan`、`TradingPlanBuildResult`、`CandleSeries`、`MarketStateSnapshot`、`ExecutionReport`、`PositionState` 和 `TradeReview` contract，且所有证据仍是 fake / recorded / local。
 
-下一批候选的 CCR 触发条件：
+第九批的 CCR 触发条件：
 
 - `INN-50`: 如果需要新增 contract-facing prompt metadata、provider status、provider diagnostics、narrative field、plan field 或 rejection status，先提交 CCR。
 - `INN-51`: 如果需要新增 `CandleSeries` 字段、manifest contract、session metadata 语义、snapshot candle window 字段或 detector-visible data contract，先提交 CCR。

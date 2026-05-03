@@ -91,6 +91,10 @@ Project purpose:
 | `INN-47` | `7be4be65-65db-4c04-8295-1ccbd05d6836` | `[M1][EXECUTION] 强化 fake broker command lifecycle projection` | `ict-trading-flow` |
 | `INN-48` | `88f9ead5-1165-427c-985d-224d0f1628eb` | `[M1][QA] 建立第八批 focused regression matrix 与 offline activation runbook` | `ict-qa-replay` |
 | `INN-49` | `dc14f426-f518-49c3-9f63-0304e09b31ce` | `[M1][LEAD] 收口第八批并规划下一批 offline work orders` | Architecture Lead / `ict-architecture-lead` |
+| `INN-50` | `1117c774-2085-4228-bd7d-eb020dbd0634` | `[M1][NARRATIVE] 建立 offline LLM provider preflight / redaction gate` | `ict-trading-flow` |
+| `INN-51` | `87f9f4fd-f853-4eab-bee2-310a3806af4e` | `[M1][DATA] 扩展 recorded session continuity 与 snapshot hydration gate` | `ict-qa-replay` |
+| `INN-52` | `19098b79-afa4-46ec-9187-3f57cb3192df` | `[M1][EXECUTION] 强化 fake broker idempotency / out-of-order command guard` | `ict-trading-flow` |
+| `INN-53` | `896f7bd0-0796-4085-9a9d-045a8b67bf5b` | `[M1][QA] 建立第九批 focused regression matrix 与 offline activation runbook` | `ict-qa-replay` |
 
 ## 6. Assignment Gate
 
@@ -164,11 +168,14 @@ Project purpose:
 - 第八批 post-merge readiness baseline：`python -m pytest tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance -q` -> `186 passed, 1 warning`；保留 warning 是既有 `asyncio_mode` warning。
 - 当前不需要新增 CCR；若第八批之后需要新增 narrative / plan、data / snapshot、execution / position / review contract 字段或状态语义，必须先提交 CCR。
 
-`INN-49` 当前规划状态：
+`INN-49` / 第九批创建与激活状态：
 
-- `INN-49` 由 `ict-architecture-lead` 于 2026-05-03 14:14:19 CST 确认最新时间后启动，只做第八批完成态收口和下一批 offline candidate work orders 规划。
-- `INN-49` 不创建、不分配、不 mention-trigger、不启动实现类 issue；下一批候选需由 `Main Session Codex` review / activation。
-- 下一批候选为 `INN-50` offline LLM provider preflight / redaction gate、`INN-51` recorded session continuity / snapshot hydration gate、`INN-52` fake broker idempotency / out-of-order command guard、`INN-53` ninth-batch regression readiness。上述候选 issue ID 尚未创建，均不得视为启动信号。
+- `INN-49` 由 `ict-architecture-lead` 于 2026-05-03 14:14:19 CST 确认最新时间后启动，只做第八批完成态收口和下一批 offline candidate work orders 规划；PR #48 merged as `main@1f4978643c3633f5bb1b975ec42977a45f64e1e3`，status `done`。
+- `INN-50` / `INN-51` / `INN-52` / `INN-53` 已由 `Main Session Codex` 于 2026-05-03 14:27:38 CST 创建。
+- `INN-50` offline LLM provider preflight / redaction gate：status `in_progress`，assignee `ict-trading-flow`，branch `m1-inn-50-offline-llm-provider-preflight`。
+- `INN-51` recorded session continuity / snapshot hydration gate：status `in_progress`，assignee `ict-qa-replay`，branch `m1-inn-51-recorded-session-continuity-gate`。
+- `INN-52` fake broker idempotency / out-of-order command guard：status `backlog`，assignee `ict-trading-flow`，branch `m1-inn-52-fake-broker-idempotency-guard`，wait for `INN-50` completion。
+- `INN-53` ninth-batch regression readiness：status `backlog`，assignee `ict-qa-replay`，branch `m1-inn-53-ninth-batch-regression-readiness`，final QA issue after `INN-50` / `INN-51` / `INN-52` merge。
 - 下一批仍保持 fake / recorded / local boundary；真实 external LLM、live / network data、broker / vendor account、token、secret、broker API 或真实订单仍未授权。
 
 Gate 规则：
@@ -180,7 +187,7 @@ Gate 规则：
 - 已完成的 `INN-35` / `INN-36` / `INN-37` / `INN-38` 不再重新激活。
 - 已完成的 `INN-39` / `INN-40` / `INN-41` / `INN-42` / `INN-43` 不再重新激活。
 - `INN-44` 是治理 / planning issue，不是实现授权；第八批执行 issue 已由 `Main Session Codex` 单独创建、激活、review、merge 并切为 `done`。下一批仍必须单独确认 issue、owner、branch、write scope、forbidden scope 和 activation guard。
-- `INN-49` 是治理 / planning issue，不是实现授权；候选 `INN-50` / `INN-51` / `INN-52` / `INN-53` 只有在主会话创建具体 issue、明确 branch / write scope / forbidden scope / activation guard 后才可进入 `todo`。
+- `INN-49` 是治理 / planning issue，不是实现授权；`INN-50` / `INN-51` 已由主会话创建并激活，`INN-52` / `INN-53` 已创建但保持 `backlog`，不得作为启动信号。
 - 不通过 issue comment 中的 agent mention 启动下一批，除非用户明确要求并由 `Main Session Codex` 执行。
 
 ## 6.1 Activity Attribution
