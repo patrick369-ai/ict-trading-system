@@ -113,6 +113,123 @@ def test_partially_filled_fake_broker_evidence_projects_to_partial_position() ->
     assert report.ref in position.lifecycle_events
 
 
+def test_fake_broker_command_request_fails_closed_before_acceptance() -> None:
+    order_intent, risk_decision = _ready_order_and_approved_risk(
+        order_status=OrderIntentStatus.SUBMITTED,
+    )
+    evidence = _evidence(
+        order_intent,
+        kind=FakeBrokerEvidenceKind.BROKER_SUBMISSION,
+        status=FakeBrokerEvidenceStatus.COMMAND_REQUESTED,
+    )
+
+    report = project_fake_broker_evidence_to_execution_report(
+        order_intent,
+        risk_decision,
+        evidence,
+    )
+    position = build_position_state_from_execution_report(
+        order_intent,
+        risk_decision,
+        report,
+    )
+
+    assert report.status == ExecutionReportStatus.REJECTED
+    assert "broker command request is not accepted execution evidence" in (
+        report.rejection_reasons
+    )
+    assert report.raw_ref == evidence.ref
+    assert report.raw_ref.kind == FakeBrokerEvidenceKind.BROKER_SUBMISSION
+    assert report.filled_quantity is None
+    assert position.status == PositionStatus.INVALIDATED
+    assert position.opened_at is None
+    assert report.ref in position.lifecycle_events
+
+
+def test_fake_broker_command_accepted_projects_to_accepted_without_opening_position() -> None:
+    order_intent, risk_decision = _ready_order_and_approved_risk(
+        order_status=OrderIntentStatus.SUBMITTED,
+    )
+    evidence = _evidence(
+        order_intent,
+        kind=FakeBrokerEvidenceKind.BROKER_SUBMISSION,
+        status=FakeBrokerEvidenceStatus.COMMAND_ACCEPTED,
+    )
+
+    report = project_fake_broker_evidence_to_execution_report(
+        order_intent,
+        risk_decision,
+        evidence,
+    )
+    position = build_position_state_from_execution_report(
+        order_intent,
+        risk_decision,
+        report,
+    )
+
+    assert report.status == ExecutionReportStatus.ACCEPTED
+    assert report.source == ExecutionSource.BROKER
+    assert report.raw_ref == evidence.ref
+    assert report.raw_ref.kind == FakeBrokerEvidenceKind.BROKER_SUBMISSION
+    assert report.filled_at is None
+    assert report.filled_quantity is None
+    assert position.status == PositionStatus.SUBMITTED
+    assert position.opened_at is None
+    assert position.avg_entry_price is None
+    assert report.ref in position.lifecycle_events
+
+
+def test_fake_broker_command_rejected_sanitizes_private_rejection_reasons() -> None:
+    order_intent, risk_decision = _ready_order_and_approved_risk()
+    evidence = _evidence(
+        order_intent,
+        kind=FakeBrokerEvidenceKind.BROKER_REJECTION,
+        status=FakeBrokerEvidenceStatus.COMMAND_REJECTED,
+        status_reasons=[
+            "adapter validation rejected unsupported order",
+            "native order TV-NATIVE-REASON-LEAK failed",
+            "account ACCT-REASON-LEAK rejected payload {'raw': 'RAW-REASON-LEAK'}",
+        ],
+        private_native_order_id="TV-NATIVE-REASON-LEAK",
+        private_account_id="ACCT-REASON-LEAK",
+        private_raw_payload={"raw": "RAW-REASON-LEAK"},
+        private_dom_text="DOM-REASON-LEAK",
+        private_adapter_state="STATE-REASON-LEAK",
+    )
+
+    report = project_fake_broker_evidence_to_execution_report(
+        order_intent,
+        risk_decision,
+        evidence,
+    )
+    position = build_position_state_from_execution_report(
+        order_intent,
+        risk_decision,
+        report,
+    )
+
+    assert report.status == ExecutionReportStatus.REJECTED
+    assert "adapter validation rejected unsupported order" in report.rejection_reasons
+    assert "broker adapter diagnostic withheld from contract projection" in (
+        report.rejection_reasons
+    )
+    assert report.raw_ref == evidence.ref
+    assert report.filled_quantity is None
+    assert position.status == PositionStatus.INVALIDATED
+    _assert_no_private_broker_leak(
+        order_intent,
+        report,
+        position,
+        leak_sentinels=[
+            "TV-NATIVE-REASON-LEAK",
+            "ACCT-REASON-LEAK",
+            "RAW-REASON-LEAK",
+            "DOM-REASON-LEAK",
+            "STATE-REASON-LEAK",
+        ],
+    )
+
+
 @pytest.mark.parametrize(
     ("evidence_status", "expected_report_status", "expected_position_status"),
     [
@@ -296,6 +413,36 @@ def test_broker_projection_requires_approved_risk_and_ready_or_submitted_order()
     assert submitted_report.status == ExecutionReportStatus.FILLED
 
 
+@pytest.mark.parametrize(
+    "order_status",
+    [
+        OrderIntentStatus.DRAFT,
+        OrderIntentStatus.CANCELLED,
+        OrderIntentStatus.REJECTED,
+    ],
+)
+def test_non_projectable_order_statuses_do_not_produce_filled_broker_report(
+    order_status: OrderIntentStatus,
+) -> None:
+    order_intent, risk_decision = _ready_order_and_approved_risk()
+    blocked_order = _with_order_status(order_intent, order_status)
+    evidence = _fill_evidence(blocked_order, quantity=blocked_order.quantity)
+
+    report = project_fake_broker_evidence_to_execution_report(
+        blocked_order,
+        risk_decision,
+        evidence,
+    )
+
+    assert report.status == ExecutionReportStatus.REJECTED
+    assert "only ready/submitted OrderIntent can enter broker projection" in (
+        report.rejection_reasons
+    )
+    assert report.filled_at is None
+    assert report.filled_quantity is None
+    assert report.avg_fill_price is None
+
+
 def test_inconsistent_fill_quantity_is_rejected_not_projected_as_fill() -> None:
     order_intent, risk_decision = _ready_order_and_approved_risk()
     evidence = _fill_evidence(order_intent, quantity=Decimal("0.5"))
@@ -311,6 +458,38 @@ def test_inconsistent_fill_quantity_is_rejected_not_projected_as_fill() -> None:
         report.rejection_reasons
     )
     assert report.filled_quantity is None
+
+
+def test_filled_status_with_non_fill_evidence_kind_fails_closed() -> None:
+    order_intent, risk_decision = _ready_order_and_approved_risk()
+    evidence = _fill_evidence(
+        order_intent,
+        kind=FakeBrokerEvidenceKind.BROKER_ORDER_EVENT,
+        quantity=order_intent.quantity,
+    )
+
+    report = project_fake_broker_evidence_to_execution_report(
+        order_intent,
+        risk_decision,
+        evidence,
+    )
+    position = build_position_state_from_execution_report(
+        order_intent,
+        risk_decision,
+        report,
+    )
+
+    assert report.status == ExecutionReportStatus.REJECTED
+    assert "filled broker evidence kind must be one of: broker_fill" in (
+        report.rejection_reasons
+    )
+    assert report.raw_ref == evidence.ref
+    assert report.filled_at is None
+    assert report.filled_quantity is None
+    assert report.avg_fill_price is None
+    assert position.status == PositionStatus.INVALIDATED
+    assert position.opened_at is None
+    assert report.ref in position.lifecycle_events
 
 
 @pytest.mark.parametrize("quantity", [Decimal("1"), Decimal("1.5")])
@@ -421,6 +600,7 @@ def _evidence(
     status: FakeBrokerEvidenceStatus = FakeBrokerEvidenceStatus.ORDER_CONFIRMED,
     status_reasons: list[str] | None = None,
     private_native_order_id: str | None = None,
+    private_account_id: str | None = None,
     private_raw_payload: dict[str, str] | None = None,
     private_dom_text: str | None = None,
     private_adapter_state: str | None = None,
@@ -434,6 +614,7 @@ def _evidence(
         observed_at=NOW + timedelta(minutes=1),
         status_reasons=list(status_reasons or []),
         private_native_order_id=private_native_order_id,
+        private_account_id=private_account_id,
         private_raw_payload=private_raw_payload,
         private_dom_text=private_dom_text,
         private_adapter_state=private_adapter_state,
@@ -443,6 +624,7 @@ def _evidence(
 def _fill_evidence(
     order_intent: OrderIntent,
     *,
+    kind: FakeBrokerEvidenceKind = FakeBrokerEvidenceKind.BROKER_FILL,
     status: FakeBrokerEvidenceStatus = FakeBrokerEvidenceStatus.FILLED,
     quantity: Decimal,
     private_native_order_id: str | None = None,
@@ -451,7 +633,7 @@ def _fill_evidence(
     private_adapter_state: str | None = None,
 ) -> FakeBrokerEvidence:
     return FakeBrokerEvidence(
-        kind=FakeBrokerEvidenceKind.BROKER_FILL,
+        kind=kind,
         order_intent_id=order_intent.id,
         symbol=order_intent.symbol,
         side=BrokerOrderSide(order_intent.side.value),
