@@ -1,0 +1,961 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ict-trading-system.local/schemas/m1/dashboard_state.schema.json",
+  "title": "M1DashboardState",
+  "description": "Read-model schema for the M1 Bloomberg-style console. This is a UI projection and not a core trading contract.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "generated_at",
+    "activity_actor",
+    "mode",
+    "source_boundary",
+    "account",
+    "market",
+    "plan",
+    "risk",
+    "performance",
+    "ict_attribution",
+    "execution_quality",
+    "positions",
+    "setup_matrix",
+    "orders",
+    "execution_reports",
+    "trade_blotter",
+    "m1_trace",
+    "system_status"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "m1-dashboard-state.v0"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "activity_actor": {
+      "type": "string",
+      "const": "ict-architecture-lead"
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "offline_replay",
+        "internal_paper_sim",
+        "fake_broker_projection"
+      ]
+    },
+    "source_boundary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "market_data",
+        "narrative",
+        "execution",
+        "live_dependencies_authorized"
+      ],
+      "properties": {
+        "market_data": {
+          "type": "string",
+          "enum": [
+            "local_fixture",
+            "recorded_external",
+            "local_historical"
+          ]
+        },
+        "narrative": {
+          "type": "string",
+          "enum": [
+            "manual_structured",
+            "fake_llm",
+            "recorded_llm"
+          ]
+        },
+        "execution": {
+          "type": "string",
+          "enum": [
+            "paper_sim",
+            "fake_broker_projection",
+            "none"
+          ]
+        },
+        "live_dependencies_authorized": {
+          "type": "boolean",
+          "const": false
+        }
+      }
+    },
+    "account": {
+      "$ref": "#/$defs/account"
+    },
+    "market": {
+      "$ref": "#/$defs/market"
+    },
+    "plan": {
+      "$ref": "#/$defs/plan"
+    },
+    "risk": {
+      "$ref": "#/$defs/risk"
+    },
+    "performance": {
+      "$ref": "#/$defs/performance"
+    },
+    "ict_attribution": {
+      "$ref": "#/$defs/ictAttribution"
+    },
+    "execution_quality": {
+      "$ref": "#/$defs/executionQuality"
+    },
+    "positions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/position"
+      }
+    },
+    "setup_matrix": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/setupRow"
+      }
+    },
+    "orders": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/orderIntent"
+      }
+    },
+    "execution_reports": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/executionReport"
+      }
+    },
+    "trade_blotter": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/tradeBlotterRow"
+      }
+    },
+    "m1_trace": {
+      "$ref": "#/$defs/m1Trace"
+    },
+    "system_status": {
+      "$ref": "#/$defs/systemStatus"
+    }
+  },
+  "$defs": {
+    "money": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "currency"
+      ],
+      "properties": {
+        "value": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "default": "USD"
+        }
+      }
+    },
+    "metric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "unit",
+        "severity",
+        "source"
+      ],
+      "properties": {
+        "value": {
+          "type": [
+            "number",
+            "string",
+            "boolean",
+            "null"
+          ]
+        },
+        "unit": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "normal",
+            "watch",
+            "warn",
+            "critical"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "description": "Projection source such as PositionState, TradeReview, ExecutionReport, or account projection."
+        }
+      }
+    },
+    "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "account_label",
+        "net_liquidation_value",
+        "day_pnl",
+        "buying_power",
+        "margin_used_pct",
+        "open_heat_r"
+      ],
+      "properties": {
+        "account_label": {
+          "type": "string"
+        },
+        "net_liquidation_value": {
+          "$ref": "#/$defs/money"
+        },
+        "day_pnl": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "realized",
+            "unrealized"
+          ],
+          "properties": {
+            "realized": {
+              "$ref": "#/$defs/money"
+            },
+            "unrealized": {
+              "$ref": "#/$defs/money"
+            }
+          }
+        },
+        "buying_power": {
+          "$ref": "#/$defs/money"
+        },
+        "margin_used_pct": {
+          "$ref": "#/$defs/metric"
+        },
+        "open_heat_r": {
+          "$ref": "#/$defs/metric"
+        }
+      }
+    },
+    "market": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "snapshot_id",
+        "symbol",
+        "as_of",
+        "base_timeframe",
+        "latest_price",
+        "timeframe_states",
+        "active_events",
+        "recent_events"
+      ],
+      "properties": {
+        "snapshot_id": {
+          "type": "string"
+        },
+        "symbol": {
+          "type": "string"
+        },
+        "as_of": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "base_timeframe": {
+          "type": "string"
+        },
+        "latest_price": {
+          "type": "number"
+        },
+        "timeframe_states": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "timeframe",
+              "orderflow_direction",
+              "last_shift",
+              "active_pda_count",
+              "active_liquidity_count"
+            ],
+            "properties": {
+              "timeframe": {
+                "type": "string"
+              },
+              "orderflow_direction": {
+                "type": "string",
+                "enum": [
+                  "bullish",
+                  "bearish",
+                  "neutral",
+                  "unknown"
+                ]
+              },
+              "last_shift": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "active_pda_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "active_liquidity_count": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "active_events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/marketEvent"
+          }
+        },
+        "recent_events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/marketEvent"
+          }
+        }
+      }
+    },
+    "marketEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "family",
+        "event_type",
+        "direction",
+        "status",
+        "price",
+        "timeframe"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "family": {
+          "type": "string",
+          "enum": [
+            "structure",
+            "pda",
+            "liquidity",
+            "key_level"
+          ]
+        },
+        "event_type": {
+          "type": "string"
+        },
+        "direction": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "bullish",
+            "bearish",
+            "neutral",
+            null
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "candidate",
+            "confirmed",
+            "invalidated",
+            "consumed"
+          ]
+        },
+        "price": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "timeframe": {
+          "type": "string"
+        }
+      }
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plan_id",
+        "weekly_profile",
+        "daily_profile",
+        "session_state",
+        "market_regime",
+        "directional_bias",
+        "draw_on_liquidity",
+        "allowed_setups",
+        "no_trade_conditions"
+      ],
+      "properties": {
+        "plan_id": {
+          "type": "string"
+        },
+        "weekly_profile": {
+          "type": "string"
+        },
+        "daily_profile": {
+          "type": "string"
+        },
+        "session_state": {
+          "type": "string"
+        },
+        "market_regime": {
+          "type": "string"
+        },
+        "directional_bias": {
+          "type": "string",
+          "enum": [
+            "bullish",
+            "bearish",
+            "neutral"
+          ]
+        },
+        "draw_on_liquidity": {
+          "type": "string"
+        },
+        "allowed_setups": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "no_trade_conditions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "risk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "daily_loss_limit_pct_used",
+        "trailing_drawdown_pct_used",
+        "current_drawdown_pct",
+        "max_drawdown_pct",
+        "per_trade_risk",
+        "open_heat_r"
+      ],
+      "properties": {
+        "daily_loss_limit_pct_used": {
+          "$ref": "#/$defs/metric"
+        },
+        "trailing_drawdown_pct_used": {
+          "$ref": "#/$defs/metric"
+        },
+        "current_drawdown_pct": {
+          "$ref": "#/$defs/metric"
+        },
+        "max_drawdown_pct": {
+          "$ref": "#/$defs/metric"
+        },
+        "per_trade_risk": {
+          "$ref": "#/$defs/metric"
+        },
+        "open_heat_r": {
+          "$ref": "#/$defs/metric"
+        }
+      }
+    },
+    "performance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "period_pnl",
+        "win_rate",
+        "profit_factor",
+        "expectancy_r",
+        "expectancy_value",
+        "average_win_r",
+        "average_loss_r",
+        "realized_rr",
+        "trade_count",
+        "equity_curve"
+      ],
+      "properties": {
+        "period_pnl": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/money"
+          }
+        },
+        "win_rate": {
+          "$ref": "#/$defs/metric"
+        },
+        "profit_factor": {
+          "$ref": "#/$defs/metric"
+        },
+        "expectancy_r": {
+          "$ref": "#/$defs/metric"
+        },
+        "expectancy_value": {
+          "$ref": "#/$defs/money"
+        },
+        "average_win_r": {
+          "$ref": "#/$defs/metric"
+        },
+        "average_loss_r": {
+          "$ref": "#/$defs/metric"
+        },
+        "realized_rr": {
+          "$ref": "#/$defs/metric"
+        },
+        "trade_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "equity_curve": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "ictAttribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "setup_buckets",
+        "killzone_buckets",
+        "htf_bias_hit_rate",
+        "stop_hit_rate"
+      ],
+      "properties": {
+        "setup_buckets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attributionBucket"
+          }
+        },
+        "killzone_buckets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attributionBucket"
+          }
+        },
+        "htf_bias_hit_rate": {
+          "$ref": "#/$defs/metric"
+        },
+        "stop_hit_rate": {
+          "$ref": "#/$defs/metric"
+        }
+      }
+    },
+    "attributionBucket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "trade_count",
+        "win_rate",
+        "profit_factor",
+        "expectancy_r",
+        "pnl"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "trade_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "win_rate": {
+          "type": "number"
+        },
+        "profit_factor": {
+          "type": "number"
+        },
+        "expectancy_r": {
+          "type": "number"
+        },
+        "pnl": {
+          "$ref": "#/$defs/money"
+        }
+      }
+    },
+    "executionQuality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "slippage_ticks",
+        "fees",
+        "mae_r",
+        "mfe_r",
+        "efficiency_ratio"
+      ],
+      "properties": {
+        "slippage_ticks": {
+          "$ref": "#/$defs/metric"
+        },
+        "fees": {
+          "$ref": "#/$defs/money"
+        },
+        "mae_r": {
+          "$ref": "#/$defs/metric"
+        },
+        "mfe_r": {
+          "$ref": "#/$defs/metric"
+        },
+        "efficiency_ratio": {
+          "$ref": "#/$defs/metric"
+        }
+      }
+    },
+    "position": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "position_state_id",
+        "symbol",
+        "direction",
+        "contracts",
+        "average_entry",
+        "last_price",
+        "stop",
+        "target",
+        "unrealized_pnl",
+        "current_r",
+        "setup_type",
+        "status"
+      ],
+      "properties": {
+        "position_state_id": {
+          "type": "string"
+        },
+        "symbol": {
+          "type": "string"
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "long",
+            "short",
+            "flat"
+          ]
+        },
+        "contracts": {
+          "type": "number"
+        },
+        "average_entry": {
+          "type": "number"
+        },
+        "last_price": {
+          "type": "number"
+        },
+        "stop": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "target": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "unrealized_pnl": {
+          "$ref": "#/$defs/money"
+        },
+        "current_r": {
+          "type": "number"
+        },
+        "setup_type": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      }
+    },
+    "setupRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "setup_type",
+        "killzone",
+        "decision_status",
+        "candidate_status",
+        "confluence_score",
+        "risk_status",
+        "evidence_refs"
+      ],
+      "properties": {
+        "setup_type": {
+          "type": "string"
+        },
+        "killzone": {
+          "type": "string"
+        },
+        "decision_status": {
+          "type": "string"
+        },
+        "candidate_status": {
+          "type": "string"
+        },
+        "confluence_score": {
+          "type": "number"
+        },
+        "risk_status": {
+          "type": "string"
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "orderIntent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order_intent_id",
+        "candidate_id",
+        "risk_decision_id",
+        "symbol",
+        "side",
+        "status",
+        "quantity",
+        "order_type"
+      ],
+      "properties": {
+        "order_intent_id": {
+          "type": "string"
+        },
+        "candidate_id": {
+          "type": "string"
+        },
+        "risk_decision_id": {
+          "type": "string"
+        },
+        "symbol": {
+          "type": "string"
+        },
+        "side": {
+          "type": "string",
+          "enum": [
+            "buy",
+            "sell"
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "order_type": {
+          "type": "string"
+        }
+      }
+    },
+    "executionReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "execution_report_id",
+        "order_intent_id",
+        "source",
+        "status",
+        "filled_quantity",
+        "average_fill_price"
+      ],
+      "properties": {
+        "execution_report_id": {
+          "type": "string"
+        },
+        "order_intent_id": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "paper_sim",
+            "broker"
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "filled_quantity": {
+          "type": "number"
+        },
+        "average_fill_price": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    },
+    "tradeBlotterRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "trade_review_id",
+        "time",
+        "symbol",
+        "setup_type",
+        "result",
+        "realized_r",
+        "realized_pnl",
+        "trace"
+      ],
+      "properties": {
+        "trade_review_id": {
+          "type": "string"
+        },
+        "time": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "symbol": {
+          "type": "string"
+        },
+        "setup_type": {
+          "type": "string"
+        },
+        "result": {
+          "type": "string"
+        },
+        "realized_r": {
+          "type": "number"
+        },
+        "realized_pnl": {
+          "$ref": "#/$defs/money"
+        },
+        "trace": {
+          "type": "string"
+        }
+      }
+    },
+    "m1Trace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "snapshot_id",
+        "plan_id",
+        "setup_decision_id",
+        "candidate_id",
+        "risk_decision_id",
+        "order_intent_id",
+        "execution_report_id",
+        "position_state_id",
+        "trade_review_id"
+      ],
+      "properties": {
+        "snapshot_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plan_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "setup_decision_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "candidate_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "risk_decision_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "order_intent_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "execution_report_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "position_state_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trade_review_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "systemStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "data_freshness_ms",
+        "latency_ms",
+        "build_warnings",
+        "connection_status",
+        "last_replay_stage"
+      ],
+      "properties": {
+        "data_freshness_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "latency_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "build_warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "connection_status": {
+          "type": "string"
+        },
+        "last_replay_stage": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

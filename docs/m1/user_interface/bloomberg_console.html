@@ -1,0 +1,1174 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ICT M1 Bloomberg Console</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --panel: #050505;
+      --panel-2: #0d0d0d;
+      --line: #2f2f2f;
+      --line-strong: #555555;
+      --text: #f1f1f1;
+      --muted: #9b9b9b;
+      --orange: #fa8000;
+      --amber: #ffb000;
+      --green: #00e676;
+      --red: #ff1744;
+      --cyan: #40c4ff;
+      --blue: #3182f6;
+      --white: #ffffff;
+    }
+
+    * {
+      box-sizing: border-box;
+      letter-spacing: 0;
+    }
+
+    html,
+    body {
+      min-height: 100%;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "SFMono-Regular", Consolas, "Roboto Mono", "Liberation Mono", monospace;
+      font-size: 12px;
+      line-height: 1.35;
+      font-variant-numeric: tabular-nums;
+    }
+
+    button,
+    input,
+    select {
+      font: inherit;
+    }
+
+    .terminal {
+      min-height: 100vh;
+      display: grid;
+      grid-template-rows: auto auto 1fr auto;
+      background:
+        linear-gradient(to right, rgba(255, 176, 0, 0.05) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 176, 0, 0.03) 1px, transparent 1px),
+        var(--bg);
+      background-size: 32px 32px;
+    }
+
+    .function-bar,
+    .status-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      background: var(--orange);
+      color: #120800;
+      border-bottom: 1px solid #000000;
+      padding: 3px 6px;
+      font-weight: 800;
+      white-space: nowrap;
+      overflow-x: auto;
+    }
+
+    .status-bar {
+      border-top: 1px solid #000000;
+      border-bottom: 0;
+      justify-content: space-between;
+    }
+
+    .fn-key {
+      border: 1px solid #120800;
+      background: #231100;
+      color: var(--amber);
+      padding: 1px 6px;
+      min-height: 20px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .fn-title {
+      color: #000000;
+      font-size: 14px;
+      font-weight: 900;
+    }
+
+    .bar-spacer {
+      flex: 1 1 auto;
+      min-width: 12px;
+    }
+
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(120px, 1fr));
+      gap: 3px;
+      padding: 4px;
+      background: #000000;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .kpi {
+      min-width: 0;
+      border: 1px solid var(--line-strong);
+      background: #030303;
+      padding: 5px 7px;
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 4px;
+      align-items: baseline;
+      min-height: 46px;
+    }
+
+    .kpi__label {
+      color: var(--amber);
+      text-transform: uppercase;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .kpi__value {
+      color: var(--white);
+      font-size: 16px;
+      font-weight: 800;
+      text-align: right;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .kpi__meta {
+      grid-column: 1 / -1;
+      color: var(--muted);
+      font-size: 11px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .console-grid {
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(360px, 1.25fr) minmax(320px, 1fr) minmax(360px, 1.05fr);
+      grid-template-rows: minmax(260px, 0.9fr) minmax(260px, 1fr);
+      gap: 4px;
+      padding: 4px;
+    }
+
+    .panel {
+      min-width: 0;
+      min-height: 0;
+      border: 1px solid var(--line);
+      background: var(--panel);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .panel__head {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      padding: 4px 6px;
+      background: #111111;
+      border-bottom: 1px solid var(--line);
+      color: var(--amber);
+      font-weight: 800;
+      text-transform: uppercase;
+    }
+
+    .panel__head span:last-child {
+      color: var(--muted);
+      font-weight: 500;
+      text-transform: none;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .panel__body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow: auto;
+      padding: 6px;
+    }
+
+    .market-panel {
+      grid-row: 1 / 3;
+    }
+
+    .chart-wrap {
+      border: 1px solid #222222;
+      background: #020202;
+      min-height: 250px;
+      height: 38vh;
+      max-height: 420px;
+      position: relative;
+    }
+
+    #priceCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .chart-legend {
+      position: absolute;
+      left: 6px;
+      top: 5px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      color: var(--muted);
+      pointer-events: none;
+    }
+
+    .legend-item {
+      background: rgba(0, 0, 0, 0.74);
+      border: 1px solid #262626;
+      padding: 1px 5px;
+    }
+
+    .subgrid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 4px;
+      margin-top: 4px;
+    }
+
+    .readout {
+      border: 1px solid #252525;
+      background: var(--panel-2);
+      padding: 5px;
+      min-width: 0;
+    }
+
+    .readout__label {
+      color: var(--muted);
+      text-transform: uppercase;
+      font-size: 11px;
+    }
+
+    .readout__value {
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 700;
+      overflow-wrap: anywhere;
+    }
+
+    .value-green {
+      color: var(--green);
+    }
+
+    .value-red {
+      color: var(--red);
+    }
+
+    .value-amber {
+      color: var(--amber);
+    }
+
+    .value-cyan {
+      color: var(--cyan);
+    }
+
+    .terminal-table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 620px;
+    }
+
+    .terminal-table.compact {
+      min-width: 460px;
+    }
+
+    .terminal-table th,
+    .terminal-table td {
+      border-bottom: 1px solid #1f1f1f;
+      padding: 4px 5px;
+      text-align: left;
+      vertical-align: middle;
+      white-space: nowrap;
+    }
+
+    .terminal-table th {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      background: #151515;
+      color: var(--amber);
+      font-weight: 800;
+      text-transform: uppercase;
+    }
+
+    .terminal-table td.num,
+    .terminal-table th.num {
+      text-align: right;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 56px;
+      border: 1px solid #3a3a3a;
+      padding: 1px 5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      background: #080808;
+    }
+
+    .badge.normal {
+      color: var(--green);
+      border-color: rgba(0, 230, 118, 0.45);
+    }
+
+    .badge.watch {
+      color: var(--cyan);
+      border-color: rgba(64, 196, 255, 0.5);
+    }
+
+    .badge.warn {
+      color: var(--amber);
+      border-color: rgba(255, 176, 0, 0.5);
+    }
+
+    .badge.critical {
+      color: var(--red);
+      border-color: rgba(255, 23, 68, 0.5);
+    }
+
+    .trace-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 4px;
+    }
+
+    .trace-node {
+      border: 1px solid #252525;
+      background: #080808;
+      padding: 5px;
+      min-width: 0;
+    }
+
+    .trace-node__stage {
+      color: var(--amber);
+      font-size: 11px;
+      text-transform: uppercase;
+    }
+
+    .trace-node__id {
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .stack {
+      display: grid;
+      gap: 4px;
+    }
+
+    .risk-bars {
+      display: grid;
+      gap: 6px;
+    }
+
+    .bar-line {
+      display: grid;
+      grid-template-columns: 140px 1fr 54px;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .bar-track {
+      height: 10px;
+      border: 1px solid #2a2a2a;
+      background: #050505;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      width: var(--pct);
+      background: var(--fill);
+    }
+
+    .alert-list {
+      display: grid;
+      gap: 4px;
+    }
+
+    .alert {
+      border: 1px solid #252525;
+      background: #080808;
+      padding: 5px;
+      display: grid;
+      grid-template-columns: 86px 1fr;
+      gap: 6px;
+    }
+
+    .footer-right {
+      display: flex;
+      gap: 10px;
+      min-width: 0;
+      overflow: hidden;
+    }
+
+    @media (max-width: 1180px) {
+      .kpi-strip {
+        grid-template-columns: repeat(4, minmax(130px, 1fr));
+      }
+
+      .console-grid {
+        grid-template-columns: 1fr 1fr;
+        grid-template-rows: auto auto auto;
+      }
+
+      .market-panel {
+        grid-row: auto;
+        grid-column: 1 / -1;
+      }
+    }
+
+    @media (max-width: 760px) {
+      .function-bar,
+      .status-bar {
+        align-items: flex-start;
+      }
+
+      .kpi-strip,
+      .console-grid,
+      .subgrid,
+      .trace-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .console-grid {
+        grid-template-rows: auto;
+      }
+
+      .bar-line {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="terminal">
+    <header class="function-bar" aria-label="Function bar">
+      <span class="fn-key">ICTQ &lt;GO&gt;</span>
+      <span class="fn-title">M1 DATAOVERVIEW CONSOLE</span>
+      <span id="headerSymbol">MNQ</span>
+      <span id="headerMode">OFFLINE REPLAY</span>
+      <span class="bar-spacer"></span>
+      <span id="headerClock">2026-05-03 23:00:25 CST</span>
+      <span id="headerAccount">PAPER-M1</span>
+      <span class="fn-key">HELP</span>
+    </header>
+
+    <section id="kpiStrip" class="kpi-strip" aria-label="Account and risk KPIs"></section>
+
+    <main class="console-grid">
+      <section class="panel market-panel" aria-labelledby="marketTitle">
+        <div class="panel__head">
+          <span id="marketTitle">Market State</span>
+          <span id="marketSubtitle"></span>
+        </div>
+        <div class="panel__body">
+          <div class="chart-wrap">
+            <canvas id="priceCanvas" aria-label="Sample market structure chart"></canvas>
+            <div class="chart-legend">
+              <span class="legend-item value-cyan">FVG</span>
+              <span class="legend-item value-amber">Liquidity</span>
+              <span class="legend-item value-green">Bias</span>
+              <span class="legend-item value-red">Stop</span>
+            </div>
+          </div>
+
+          <div id="marketReadouts" class="subgrid" aria-label="Market readouts"></div>
+
+          <h2 class="panel__head" style="margin: 6px 0 0 0;">Snapshot Events <span>active / recent</span></h2>
+          <div style="overflow: auto;">
+            <table class="terminal-table compact">
+              <thead>
+                <tr>
+                  <th>TF</th>
+                  <th>Family</th>
+                  <th>Type</th>
+                  <th>Dir</th>
+                  <th>Status</th>
+                  <th class="num">Price</th>
+                </tr>
+              </thead>
+              <tbody id="eventRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="planTitle">
+        <div class="panel__head">
+          <span id="planTitle">Narrative / Plan</span>
+          <span>structured input only</span>
+        </div>
+        <div class="panel__body stack">
+          <div id="planReadouts" class="subgrid"></div>
+          <div style="overflow: auto;">
+            <table class="terminal-table compact">
+              <thead>
+                <tr>
+                  <th>Gate</th>
+                  <th>Status</th>
+                  <th>Evidence</th>
+                </tr>
+              </thead>
+              <tbody id="planGateRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="riskTitle">
+        <div class="panel__head">
+          <span id="riskTitle">Risk / Limits</span>
+          <span>risk before order</span>
+        </div>
+        <div class="panel__body">
+          <div id="riskBars" class="risk-bars"></div>
+          <div style="overflow: auto; margin-top: 8px;">
+            <table class="terminal-table compact">
+              <thead>
+                <tr>
+                  <th>Metric</th>
+                  <th class="num">Value</th>
+                  <th>State</th>
+                </tr>
+              </thead>
+              <tbody id="riskRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="setupTitle">
+        <div class="panel__head">
+          <span id="setupTitle">Setup Matrix</span>
+          <span>Unicorn / OTE</span>
+        </div>
+        <div class="panel__body" style="overflow: auto;">
+          <table class="terminal-table">
+            <thead>
+              <tr>
+                <th>Setup</th>
+                <th>Killzone</th>
+                <th>Decision</th>
+                <th>Candidate</th>
+                <th class="num">Conf</th>
+                <th>Risk</th>
+                <th>Refs</th>
+              </tr>
+            </thead>
+            <tbody id="setupRows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="positionTitle">
+        <div class="panel__head">
+          <span id="positionTitle">Positions / Orders</span>
+          <span>execution facts only</span>
+        </div>
+        <div class="panel__body" style="overflow: auto;">
+          <table class="terminal-table">
+            <thead>
+              <tr>
+                <th>Sym</th>
+                <th>Dir</th>
+                <th class="num">Qty</th>
+                <th class="num">Entry</th>
+                <th class="num">Last</th>
+                <th class="num">Stop</th>
+                <th class="num">Target</th>
+                <th class="num">P&amp;L</th>
+                <th class="num">R</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="positionRows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="perfTitle">
+        <div class="panel__head">
+          <span id="perfTitle">PnL / Attribution</span>
+          <span>R multiple first</span>
+        </div>
+        <div class="panel__body stack">
+          <div id="performanceReadouts" class="subgrid"></div>
+          <div style="overflow: auto;">
+            <table class="terminal-table compact">
+              <thead>
+                <tr>
+                  <th>Bucket</th>
+                  <th class="num">N</th>
+                  <th class="num">WR</th>
+                  <th class="num">PF</th>
+                  <th class="num">ExpR</th>
+                  <th class="num">PnL</th>
+                </tr>
+              </thead>
+              <tbody id="bucketRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="traceTitle">
+        <div class="panel__head">
+          <span id="traceTitle">Trace / Blotter / Alerts</span>
+          <span>plan to review</span>
+        </div>
+        <div class="panel__body stack">
+          <div id="traceGrid" class="trace-grid"></div>
+          <div style="overflow: auto;">
+            <table class="terminal-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Symbol</th>
+                  <th>Setup</th>
+                  <th>Result</th>
+                  <th class="num">R</th>
+                  <th class="num">PnL</th>
+                  <th>Trace</th>
+                </tr>
+              </thead>
+              <tbody id="blotterRows"></tbody>
+            </table>
+          </div>
+          <div id="alerts" class="alert-list"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="status-bar" aria-label="Status bar">
+      <span id="statusLeft"></span>
+      <span class="footer-right" id="statusRight"></span>
+    </footer>
+  </div>
+
+  <script>
+    const dashboardState = {
+      schema_version: "m1-dashboard-state.v0",
+      generated_at: "2026-05-03T15:00:25Z",
+      activity_actor: "ict-architecture-lead",
+      mode: "offline_replay",
+      source_boundary: {
+        market_data: "local_fixture",
+        narrative: "recorded_llm",
+        execution: "paper_sim",
+        live_dependencies_authorized: false
+      },
+      account: {
+        account_label: "PAPER-M1",
+        net_liquidation_value: { value: 102480.50, currency: "USD" },
+        day_pnl: {
+          realized: { value: 725.00, currency: "USD" },
+          unrealized: { value: 312.50, currency: "USD" }
+        },
+        buying_power: { value: 247000.00, currency: "USD" },
+        margin_used_pct: { value: 18.4, unit: "%", severity: "normal", source: "account_projection" },
+        open_heat_r: { value: 0.62, unit: "R", severity: "watch", source: "PositionState" }
+      },
+      market: {
+        snapshot_id: "snap-m1-00062",
+        symbol: "MNQ",
+        as_of: "2026-05-03T15:00:25Z",
+        base_timeframe: "M1",
+        latest_price: 18472.25,
+        timeframe_states: [
+          { timeframe: "D1", orderflow_direction: "bullish", last_shift: "bos", active_pda_count: 2, active_liquidity_count: 2 },
+          { timeframe: "H1", orderflow_direction: "bullish", last_shift: "mss", active_pda_count: 4, active_liquidity_count: 3 },
+          { timeframe: "M15", orderflow_direction: "neutral", last_shift: "cisd", active_pda_count: 3, active_liquidity_count: 2 },
+          { timeframe: "M1", orderflow_direction: "bullish", last_shift: "displacement", active_pda_count: 2, active_liquidity_count: 1 }
+        ],
+        active_events: [
+          { id: "evt-fvg-1", timeframe: "M1", family: "pda", event_type: "fvg", direction: "bullish", status: "confirmed", price: 18461.25 },
+          { id: "evt-brk-1", timeframe: "M5", family: "pda", event_type: "breaker_block", direction: "bullish", status: "confirmed", price: 18450.75 },
+          { id: "evt-bsl-1", timeframe: "H1", family: "liquidity", event_type: "bsl", direction: null, status: "confirmed", price: 18510.00 },
+          { id: "evt-mss-1", timeframe: "M1", family: "structure", event_type: "mss", direction: "bullish", status: "confirmed", price: 18468.50 }
+        ],
+        recent_events: [
+          { id: "evt-swp-1", timeframe: "M5", family: "liquidity", event_type: "liquidity_sweep", direction: "bullish", status: "consumed", price: 18421.25 },
+          { id: "evt-disp-1", timeframe: "M1", family: "structure", event_type: "displacement", direction: "bullish", status: "confirmed", price: 18464.25 }
+        ]
+      },
+      plan: {
+        plan_id: "plan-m1-00062",
+        weekly_profile: "III_WEDNESDAY_LOW",
+        daily_profile: "NY_AM_REVERSAL",
+        session_state: "NY_AM_KILLZONE_LIVE",
+        market_regime: "REVERSAL_AFTER_LIQUIDITY_SWEEP",
+        directional_bias: "bullish",
+        draw_on_liquidity: "H1 BSL 18510.00",
+        allowed_setups: ["Unicorn", "OTE"],
+        no_trade_conditions: ["Daily loss limit breach", "Snapshot unresolved refs", "Risk budget locked"]
+      },
+      risk: {
+        daily_loss_limit_pct_used: { value: 21.5, unit: "%", severity: "normal", source: "RiskBudget" },
+        trailing_drawdown_pct_used: { value: 33.0, unit: "%", severity: "watch", source: "account_projection" },
+        current_drawdown_pct: { value: 1.2, unit: "%", severity: "normal", source: "equity_curve" },
+        max_drawdown_pct: { value: 4.8, unit: "%", severity: "watch", source: "equity_curve" },
+        per_trade_risk: { value: 0.50, unit: "R", severity: "normal", source: "RiskDecision" },
+        open_heat_r: { value: 0.62, unit: "R", severity: "watch", source: "PositionState" }
+      },
+      performance: {
+        period_pnl: {
+          D: { value: 1037.50, currency: "USD" },
+          W: { value: 1845.00, currency: "USD" },
+          M: { value: 4280.25, currency: "USD" },
+          Q: { value: 4280.25, currency: "USD" },
+          Y: { value: 4280.25, currency: "USD" }
+        },
+        win_rate: { value: 58.6, unit: "%", severity: "normal", source: "TradeReview" },
+        profit_factor: { value: 1.72, unit: "ratio", severity: "normal", source: "TradeReview" },
+        expectancy_r: { value: 0.31, unit: "R/trade", severity: "normal", source: "TradeReview" },
+        expectancy_value: { value: 156.20, currency: "USD" },
+        average_win_r: { value: 1.34, unit: "R", severity: "normal", source: "TradeReview" },
+        average_loss_r: { value: -0.86, unit: "R", severity: "watch", source: "TradeReview" },
+        realized_rr: { value: 1.56, unit: "ratio", severity: "normal", source: "TradeReview" },
+        trade_count: 41,
+        equity_curve: [100000, 100380, 100020, 100790, 101120, 100740, 101660, 101280, 101910, 102480]
+      },
+      ict_attribution: {
+        setup_buckets: [
+          { name: "Unicorn", trade_count: 18, win_rate: 61.1, profit_factor: 1.92, expectancy_r: 0.39, pnl: { value: 2840.50, currency: "USD" } },
+          { name: "OTE", trade_count: 11, win_rate: 54.5, profit_factor: 1.41, expectancy_r: 0.22, pnl: { value: 930.25, currency: "USD" } },
+          { name: "Other", trade_count: 12, win_rate: 58.3, profit_factor: 1.33, expectancy_r: 0.15, pnl: { value: 509.50, currency: "USD" } }
+        ],
+        killzone_buckets: [
+          { name: "London", trade_count: 9, win_rate: 44.4, profit_factor: 1.05, expectancy_r: 0.03, pnl: { value: 90.00, currency: "USD" } },
+          { name: "NY-AM", trade_count: 24, win_rate: 66.7, profit_factor: 2.12, expectancy_r: 0.47, pnl: { value: 3650.25, currency: "USD" } },
+          { name: "NY-PM", trade_count: 8, win_rate: 50.0, profit_factor: 1.22, expectancy_r: 0.12, pnl: { value: 540.00, currency: "USD" } }
+        ],
+        htf_bias_hit_rate: { value: 63.4, unit: "%", severity: "watch", source: "MarketNarrative + TradeReview" },
+        stop_hit_rate: { value: 31.7, unit: "%", severity: "watch", source: "PositionState + TradeReview" }
+      },
+      execution_quality: {
+        slippage_ticks: { value: 0.25, unit: "ticks", severity: "normal", source: "ExecutionReport" },
+        fees: { value: 74.20, currency: "USD" },
+        mae_r: { value: -0.42, unit: "R", severity: "normal", source: "PositionState" },
+        mfe_r: { value: 1.18, unit: "R", severity: "watch", source: "PositionState" },
+        efficiency_ratio: { value: 0.66, unit: "ratio", severity: "watch", source: "TradeReview" }
+      },
+      positions: [
+        { position_state_id: "pos-mnq-1", symbol: "MNQ", direction: "long", contracts: 2, average_entry: 18458.25, last_price: 18472.25, stop: 18438.25, target: 18510.00, unrealized_pnl: { value: 280.00, currency: "USD" }, current_r: 0.70, setup_type: "Unicorn", status: "open" },
+        { position_state_id: "pos-es-1", symbol: "MES", direction: "long", contracts: 1, average_entry: 5314.50, last_price: 5317.75, stop: 5309.50, target: 5330.00, unrealized_pnl: { value: 16.25, currency: "USD" }, current_r: 0.65, setup_type: "OTE", status: "partial" }
+      ],
+      setup_matrix: [
+        { setup_type: "Unicorn", killzone: "NY-AM", decision_status: "confirmed", candidate_status: "ready", confluence_score: 0.82, risk_status: "approved", evidence_refs: ["fvg", "breaker", "mss", "sweep"] },
+        { setup_type: "OTE", killzone: "NY-AM", decision_status: "candidate", candidate_status: "watch", confluence_score: 0.64, risk_status: "pending", evidence_refs: ["ote_zone", "bsl", "mss"] },
+        { setup_type: "Unicorn", killzone: "London", decision_status: "rejected", candidate_status: "none", confluence_score: 0.38, risk_status: "blocked", evidence_refs: ["bias_conflict"] }
+      ],
+      orders: [
+        { order_intent_id: "ord-mnq-1", candidate_id: "cand-mnq-1", risk_decision_id: "risk-mnq-1", symbol: "MNQ", side: "buy", status: "submitted", quantity: 2, order_type: "limit" }
+      ],
+      execution_reports: [
+        { execution_report_id: "exec-mnq-1", order_intent_id: "ord-mnq-1", source: "paper_sim", status: "filled", filled_quantity: 2, average_fill_price: 18458.25 }
+      ],
+      trade_blotter: [
+        { trade_review_id: "rev-041", time: "2026-05-03T14:45:20Z", symbol: "MNQ", setup_type: "Unicorn", result: "target_1", realized_r: 1.20, realized_pnl: { value: 600.00, currency: "USD" }, trace: "plan->setup->risk->order->exec" },
+        { trade_review_id: "rev-040", time: "2026-05-03T13:12:00Z", symbol: "MES", setup_type: "OTE", result: "stopped", realized_r: -0.75, realized_pnl: { value: -187.50, currency: "USD" }, trace: "plan->setup->risk->order->exec" },
+        { trade_review_id: "rev-039", time: "2026-05-02T18:20:00Z", symbol: "MNQ", setup_type: "Unicorn", result: "closed", realized_r: 0.84, realized_pnl: { value: 420.00, currency: "USD" }, trace: "plan->setup->risk->order->exec" }
+      ],
+      m1_trace: {
+        snapshot_id: "snap-m1-00062",
+        plan_id: "plan-m1-00062",
+        setup_decision_id: "setup-mnq-1",
+        candidate_id: "cand-mnq-1",
+        risk_decision_id: "risk-mnq-1",
+        order_intent_id: "ord-mnq-1",
+        execution_report_id: "exec-mnq-1",
+        position_state_id: "pos-mnq-1",
+        trade_review_id: "rev-041"
+      },
+      system_status: {
+        data_freshness_ms: 250,
+        latency_ms: 18,
+        build_warnings: [
+          "live_dependencies_authorized=false",
+          "dashboard_state is static fixture projection"
+        ],
+        connection_status: "offline_replay_ready",
+        last_replay_stage: "review"
+      }
+    };
+
+    const priceSeries = [
+      18420, 18426, 18422, 18418, 18424, 18431, 18429, 18435, 18442, 18438,
+      18444, 18455, 18449, 18462, 18458, 18466, 18472, 18470, 18478, 18472
+    ];
+
+    function money(value) {
+      const sign = value < 0 ? "-" : "";
+      const abs = Math.abs(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      return `${sign}$${abs}`;
+    }
+
+    function pct(value) {
+      return `${Number(value).toFixed(1)}%`;
+    }
+
+    function clsForValue(value) {
+      if (typeof value === "number" && value < 0) return "value-red";
+      if (typeof value === "number" && value > 0) return "value-green";
+      return "";
+    }
+
+    function badgeClass(status) {
+      const value = String(status || "").toLowerCase();
+      if (["approved", "confirmed", "ready", "filled", "open", "normal"].includes(value)) return "normal";
+      if (["candidate", "watch", "partial", "submitted", "pending"].includes(value)) return "watch";
+      if (["blocked", "warn"].includes(value)) return "warn";
+      if (["rejected", "critical", "stopped"].includes(value)) return "critical";
+      return "watch";
+    }
+
+    function el(id) {
+      return document.getElementById(id);
+    }
+
+    function renderKpis(state) {
+      const day = state.account.day_pnl.realized.value + state.account.day_pnl.unrealized.value;
+      const kpis = [
+        ["Net Liq", money(state.account.net_liquidation_value.value), state.account.account_label, ""],
+        ["Day P&L", money(day), "realized + unrealized", clsForValue(day)],
+        ["Realized R", Number(state.performance.expectancy_r.value).toFixed(2), "expectancy R/trade", clsForValue(state.performance.expectancy_r.value)],
+        ["Open Heat", `${state.account.open_heat_r.value.toFixed(2)}R`, state.account.open_heat_r.source, "value-amber"],
+        ["Daily Loss", pct(state.risk.daily_loss_limit_pct_used.value), "limit used", ""],
+        ["Trailing DD", pct(state.risk.trailing_drawdown_pct_used.value), "prop guard", "value-amber"],
+        ["Margin Used", pct(state.account.margin_used_pct.value), money(state.account.buying_power.value) + " BP", ""]
+      ];
+
+      el("kpiStrip").innerHTML = kpis.map(([label, value, meta, valueClass]) => `
+        <div class="kpi">
+          <div class="kpi__label">${label}</div>
+          <div class="kpi__value ${valueClass}">${value}</div>
+          <div class="kpi__meta">${meta}</div>
+        </div>
+      `).join("");
+    }
+
+    function renderReadouts(targetId, rows) {
+      el(targetId).innerHTML = rows.map(([label, value, valueClass]) => `
+        <div class="readout">
+          <div class="readout__label">${label}</div>
+          <div class="readout__value ${valueClass || ""}">${value}</div>
+        </div>
+      `).join("");
+    }
+
+    function renderEvents(state) {
+      const rows = state.market.active_events.concat(state.market.recent_events);
+      el("eventRows").innerHTML = rows.map((row) => `
+        <tr>
+          <td>${row.timeframe}</td>
+          <td>${row.family}</td>
+          <td class="value-cyan">${row.event_type}</td>
+          <td>${row.direction || "-"}</td>
+          <td><span class="badge ${badgeClass(row.status)}">${row.status}</span></td>
+          <td class="num">${row.price === null ? "-" : Number(row.price).toFixed(2)}</td>
+        </tr>
+      `).join("");
+    }
+
+    function renderPlan(state) {
+      const plan = state.plan;
+      renderReadouts("planReadouts", [
+        ["Weekly Profile", plan.weekly_profile, "value-cyan"],
+        ["Daily Profile", plan.daily_profile, "value-cyan"],
+        ["Session State", plan.session_state, "value-amber"],
+        ["Market Regime", plan.market_regime, "value-green"],
+        ["Directional Bias", plan.directional_bias, "value-green"],
+        ["Draw on Liquidity", plan.draw_on_liquidity, "value-amber"]
+      ]);
+
+      const gates = [
+        ["Snapshot", "ready", state.market.snapshot_id],
+        ["Plan", "accepted", state.plan.plan_id],
+        ["Allowed Setups", "ready", plan.allowed_setups.join(", ")],
+        ["No Trade Guard", "watch", plan.no_trade_conditions.join(" | ")]
+      ];
+
+      el("planGateRows").innerHTML = gates.map(([gate, status, evidence]) => `
+        <tr>
+          <td>${gate}</td>
+          <td><span class="badge ${badgeClass(status)}">${status}</span></td>
+          <td>${evidence}</td>
+        </tr>
+      `).join("");
+    }
+
+    function renderRisk(state) {
+      const items = [
+        ["Daily Loss", state.risk.daily_loss_limit_pct_used],
+        ["Trailing DD", state.risk.trailing_drawdown_pct_used],
+        ["Current DD", state.risk.current_drawdown_pct],
+        ["Max DD", state.risk.max_drawdown_pct],
+        ["Open Heat", state.risk.open_heat_r]
+      ];
+
+      el("riskBars").innerHTML = items.map(([label, metric]) => {
+        const value = Number(metric.value);
+        const normalized = metric.unit === "R" ? Math.min(100, value * 50) : Math.min(100, value);
+        const fill = metric.severity === "critical" ? "var(--red)" : metric.severity === "warn" ? "var(--amber)" : metric.severity === "watch" ? "var(--cyan)" : "var(--green)";
+        return `
+          <div class="bar-line">
+            <div>${label}</div>
+            <div class="bar-track"><div class="bar-fill" style="--pct: ${normalized}%; --fill: ${fill};"></div></div>
+            <div class="num">${metric.unit === "R" ? value.toFixed(2) + "R" : pct(value)}</div>
+          </div>
+        `;
+      }).join("");
+
+      el("riskRows").innerHTML = items.map(([label, metric]) => `
+        <tr>
+          <td>${label}</td>
+          <td class="num">${metric.unit === "R" ? Number(metric.value).toFixed(2) + "R" : pct(metric.value)}</td>
+          <td><span class="badge ${metric.severity}">${metric.severity}</span></td>
+        </tr>
+      `).join("");
+    }
+
+    function renderSetupRows(state) {
+      el("setupRows").innerHTML = state.setup_matrix.map((row) => `
+        <tr>
+          <td class="value-cyan">${row.setup_type}</td>
+          <td>${row.killzone}</td>
+          <td><span class="badge ${badgeClass(row.decision_status)}">${row.decision_status}</span></td>
+          <td><span class="badge ${badgeClass(row.candidate_status)}">${row.candidate_status}</span></td>
+          <td class="num">${row.confluence_score.toFixed(2)}</td>
+          <td><span class="badge ${badgeClass(row.risk_status)}">${row.risk_status}</span></td>
+          <td>${row.evidence_refs.join(", ")}</td>
+        </tr>
+      `).join("");
+    }
+
+    function renderPositions(state) {
+      el("positionRows").innerHTML = state.positions.map((row) => `
+        <tr>
+          <td>${row.symbol}</td>
+          <td class="${row.direction === "long" ? "value-green" : "value-red"}">${row.direction}</td>
+          <td class="num">${row.contracts}</td>
+          <td class="num">${row.average_entry.toFixed(2)}</td>
+          <td class="num">${row.last_price.toFixed(2)}</td>
+          <td class="num value-red">${row.stop === null ? "-" : row.stop.toFixed(2)}</td>
+          <td class="num value-green">${row.target === null ? "-" : row.target.toFixed(2)}</td>
+          <td class="num ${clsForValue(row.unrealized_pnl.value)}">${money(row.unrealized_pnl.value)}</td>
+          <td class="num ${clsForValue(row.current_r)}">${row.current_r.toFixed(2)}</td>
+          <td><span class="badge ${badgeClass(row.status)}">${row.status}</span></td>
+        </tr>
+      `).join("");
+    }
+
+    function renderPerformance(state) {
+      renderReadouts("performanceReadouts", [
+        ["Win Rate", pct(state.performance.win_rate.value), "value-green"],
+        ["Profit Factor", state.performance.profit_factor.value.toFixed(2), "value-green"],
+        ["Expectancy", state.performance.expectancy_r.value.toFixed(2) + "R", "value-green"],
+        ["Realized RR", state.performance.realized_rr.value.toFixed(2), "value-cyan"],
+        ["HTF Bias Hit", pct(state.ict_attribution.htf_bias_hit_rate.value), "value-amber"],
+        ["Stop Hit Rate", pct(state.ict_attribution.stop_hit_rate.value), "value-amber"]
+      ]);
+
+      const rows = state.ict_attribution.setup_buckets.concat(state.ict_attribution.killzone_buckets);
+      el("bucketRows").innerHTML = rows.map((row) => `
+        <tr>
+          <td>${row.name}</td>
+          <td class="num">${row.trade_count}</td>
+          <td class="num">${pct(row.win_rate)}</td>
+          <td class="num">${row.profit_factor.toFixed(2)}</td>
+          <td class="num ${clsForValue(row.expectancy_r)}">${row.expectancy_r.toFixed(2)}</td>
+          <td class="num ${clsForValue(row.pnl.value)}">${money(row.pnl.value)}</td>
+        </tr>
+      `).join("");
+    }
+
+    function renderTraceAndBlotter(state) {
+      const trace = state.m1_trace;
+      const stages = [
+        ["Snapshot", trace.snapshot_id],
+        ["Plan", trace.plan_id],
+        ["Setup", trace.setup_decision_id],
+        ["Candidate", trace.candidate_id],
+        ["Risk", trace.risk_decision_id],
+        ["Order", trace.order_intent_id],
+        ["Execution", trace.execution_report_id],
+        ["Position", trace.position_state_id],
+        ["Review", trace.trade_review_id]
+      ];
+
+      el("traceGrid").innerHTML = stages.map(([stage, id]) => `
+        <div class="trace-node">
+          <div class="trace-node__stage">${stage}</div>
+          <div class="trace-node__id">${id || "-"}</div>
+        </div>
+      `).join("");
+
+      el("blotterRows").innerHTML = state.trade_blotter.map((row) => `
+        <tr>
+          <td>${new Date(row.time).toISOString().slice(11, 19)}</td>
+          <td>${row.symbol}</td>
+          <td class="value-cyan">${row.setup_type}</td>
+          <td><span class="badge ${badgeClass(row.result)}">${row.result}</span></td>
+          <td class="num ${clsForValue(row.realized_r)}">${row.realized_r.toFixed(2)}</td>
+          <td class="num ${clsForValue(row.realized_pnl.value)}">${money(row.realized_pnl.value)}</td>
+          <td>${row.trace}</td>
+        </tr>
+      `).join("");
+
+      const alerts = [
+        ["watch", "NY-AM killzone is live; Unicorn is risk approved."],
+        ["warn", "Trailing drawdown usage is above watch threshold."],
+        ["warn", "Live dependencies are not authorized; this console is offline projection only."]
+      ].concat(state.system_status.build_warnings.map((warning) => ["watch", warning]));
+
+      el("alerts").innerHTML = alerts.map(([severity, message]) => `
+        <div class="alert">
+          <span class="badge ${severity}">${severity}</span>
+          <span>${message}</span>
+        </div>
+      `).join("");
+    }
+
+    function drawChart(state) {
+      const canvas = el("priceCanvas");
+      const rect = canvas.getBoundingClientRect();
+      const ratio = window.devicePixelRatio || 1;
+      canvas.width = Math.max(1, Math.floor(rect.width * ratio));
+      canvas.height = Math.max(1, Math.floor(rect.height * ratio));
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+
+      const width = rect.width;
+      const height = rect.height;
+      ctx.clearRect(0, 0, width, height);
+      ctx.fillStyle = "#020202";
+      ctx.fillRect(0, 0, width, height);
+
+      ctx.strokeStyle = "#1d1d1d";
+      ctx.lineWidth = 1;
+      for (let x = 0; x <= width; x += 48) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
+        ctx.stroke();
+      }
+      for (let y = 0; y <= height; y += 34) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.stroke();
+      }
+
+      const min = Math.min(...priceSeries) - 8;
+      const max = Math.max(...priceSeries) + 8;
+      const xStep = width / (priceSeries.length - 1);
+      const yFor = (price) => height - ((price - min) / (max - min)) * height;
+
+      const fvgTop = yFor(18466);
+      const fvgBottom = yFor(18458);
+      ctx.fillStyle = "rgba(64, 196, 255, 0.14)";
+      ctx.fillRect(width * 0.54, fvgTop, width * 0.22, fvgBottom - fvgTop);
+      ctx.strokeStyle = "rgba(64, 196, 255, 0.75)";
+      ctx.strokeRect(width * 0.54, fvgTop, width * 0.22, fvgBottom - fvgTop);
+
+      const stopY = yFor(18438.25);
+      ctx.strokeStyle = "#ff1744";
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, stopY);
+      ctx.lineTo(width, stopY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const targetY = yFor(18510);
+      ctx.strokeStyle = "#00e676";
+      ctx.beginPath();
+      ctx.moveTo(0, targetY);
+      ctx.lineTo(width, targetY);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#ffb000";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      priceSeries.forEach((price, idx) => {
+        const x = idx * xStep;
+        const y = yFor(price);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "12px Consolas, monospace";
+      ctx.fillText(`${state.market.symbol} ${state.market.latest_price.toFixed(2)}`, 8, height - 10);
+      ctx.fillStyle = "#40c4ff";
+      ctx.fillText("M1 FVG", width * 0.55, fvgTop - 6);
+      ctx.fillStyle = "#00e676";
+      ctx.fillText("DOL 18510.00", Math.max(8, width - 130), Math.max(14, targetY - 6));
+    }
+
+    function renderStatus(state) {
+      el("headerSymbol").textContent = state.market.symbol + " " + state.market.base_timeframe;
+      el("headerMode").textContent = state.mode.toUpperCase().replaceAll("_", " ");
+      el("headerAccount").textContent = state.account.account_label;
+      el("marketSubtitle").textContent = `${state.market.snapshot_id} as_of ${state.market.as_of}`;
+      el("statusLeft").textContent = `Connection: ${state.system_status.connection_status} | Stage: ${state.system_status.last_replay_stage}`;
+      el("statusRight").innerHTML = `
+        <span>Latency ${state.system_status.latency_ms}ms</span>
+        <span>Fresh ${state.system_status.data_freshness_ms}ms</span>
+        <span>Boundary ${state.source_boundary.market_data}/${state.source_boundary.execution}</span>
+      `;
+    }
+
+    function renderMarketReadouts(state) {
+      const tf = state.market.timeframe_states;
+      renderReadouts("marketReadouts", [
+        ["Latest Price", state.market.latest_price.toFixed(2), "value-amber"],
+        ["Base TF", state.market.base_timeframe, ""],
+        ["D1 Orderflow", tf[0].orderflow_direction, "value-green"],
+        ["H1 Orderflow", tf[1].orderflow_direction, "value-green"],
+        ["Active Events", String(state.market.active_events.length), "value-cyan"],
+        ["Recent Events", String(state.market.recent_events.length), "value-cyan"]
+      ]);
+    }
+
+    function renderAll() {
+      const state = dashboardState;
+      renderStatus(state);
+      renderKpis(state);
+      renderMarketReadouts(state);
+      renderEvents(state);
+      renderPlan(state);
+      renderRisk(state);
+      renderSetupRows(state);
+      renderPositions(state);
+      renderPerformance(state);
+      renderTraceAndBlotter(state);
+      drawChart(state);
+    }
+
+    window.addEventListener("resize", () => drawChart(dashboardState));
+    renderAll();
+  </script>
+</body>
+</html>

@@ -2570,3 +2570,34 @@ TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S %Z'
 The next concrete step is a lead-owned planning issue for the HTF / multi-timeframe bar-driven
 phase. Execution issues should stay backlog until `Main Session Codex` explicitly activates them
 after checking latest main, open CCR state, write scope and forbidden scope.
+
+## 44. UI Read-Model Context
+
+Activity Actor: `Main Session Codex`
+
+Related issue: `INN-62`
+
+`INN-62` is a workspace UI task, not part of the M1 execution issue sequence. It was delivered by
+`ict-architecture-lead` as an architecture projection and reviewed by `Main Session Codex`.
+
+Integrated files:
+
+- `docs/m1/user_interface/bloomberg_console.md`
+- `docs/m1/user_interface/dashboard_state.schema.json`
+- `docs/m1/user_interface/bloomberg_console.html`
+
+Boundary:
+
+- This is a UI read-model / prototype deliverable only.
+- It does not modify M1 core contracts, production trading semantics, data ingestion, broker
+  integration or live capability.
+- `M1DashboardState` is a projection contract for the console. If a future implementation needs new
+  core fields beyond existing M1 objects, it must go through CCR first.
+
+Recommended follow-up, if activated later by `Main Session Codex`:
+
+```text
+[UI][PROJECTION] Build deterministic M1DashboardState projector from replay / paper-sim objects
+```
+
+No UI follow-up is currently activated by this ledger entry.

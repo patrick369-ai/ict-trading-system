@@ -432,3 +432,13 @@ matrix 分开规划。
 date -Is
 TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S %Z'
 ```
+
+UI side context:
+
+- `INN-62` is a workspace UI issue for a Bloomberg-style Console, not an M1 execution issue.
+- `Main Session Codex` integrated only the UI read-model files:
+  `docs/m1/user_interface/bloomberg_console.md`,
+  `docs/m1/user_interface/dashboard_state.schema.json`,
+  `docs/m1/user_interface/bloomberg_console.html`.
+- The UI schema is projection-only and does not change core M1 contracts. Future dashboard projector
+  implementation needs a separate issue; any required core field changes need CCR first.
