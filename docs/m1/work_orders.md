@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v20 through tenth-batch core readiness; `INN-57` / `INN-58` / `INN-59` / `INN-60` done, `INN-61` ready for explicit activation
+Status: Draft v21 through tenth-batch bar-driven replay completion; `INN-57` through `INN-61` done
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -27,7 +27,9 @@ Update 2026-05-03:
 - 第九批 `INN-50` offline LLM provider preflight、`INN-51` recorded session continuity / snapshot hydration、`INN-52` fake broker idempotency / out-of-order guard、`INN-53` focused regression readiness 已全部完成并合入；PR #51 through #54 均已 merged。最新主线为 `main@795a84d2d6397b93fe58b0d19ef9296214f90359`，最终 readiness baseline 为 `204 passed`，保留 1 个既有 `asyncio_mode` warning。
 - `INN-54` / `INN-55` 已完成用户提供 `NQ 06-26` 1m 真实历史数据体检与 small slice fixture 接入；第十批 baseline 为 `main@51a1fb8` (`Document M1 real-data slice handoff`)。`INN-56` 是 duplicate backlog，不激活。
 - `INN-57` 由 `ict-architecture-lead` 于 2026-05-03 22:41:08 CST / `2026-05-03T22:41:08+08:00` 确认最新时间后启动，负责第十批 `bar-driven replay` 架构边界、agent context、CCR 判断和台账同步，不实现 runner 或生产交易语义。
-- `INN-58` / `INN-59` / `INN-60` 已由 `Main Session Codex` 创建、激活、review 并收口：`INN-58` 合入 `main@299fb04`，`INN-59` 合入 `main@6c15ce0`，`INN-60` 是 read-only boundary review 且无需 CCR。`INN-61` 已创建但保持 `backlog`，现在具备由主会话显式激活的前置条件。
+- `INN-58` / `INN-59` / `INN-60` 已由 `Main Session Codex` 创建、激活、review 并收口：`INN-58` 合入 `main@299fb04`，`INN-59` 合入 `main@6c15ce0`，`INN-60` 是 read-only boundary review 且无需 CCR。
+- `INN-61` 已由 `Main Session Codex` 显式激活、review、merge 并标记 done；合入 `main@ea3a16b` (`Add tenth-batch bar-driven replay readiness`)。第十批完成态验证为 `205 passed, 1 warning`，保留既有 `asyncio_mode` warning。
+- 下一阶段不放弃当前 bar-driven 链路，而是在 offline / deterministic 边界内补齐 HTF / multi-timeframe context：M1-only 数据足够验证 runner orchestration 和 M1 setup flow，但不足以单独覆盖 bias、narrative、orderflow 等 HTF 语义。
 
 ## 1. Branch Rules
 
@@ -2494,7 +2496,9 @@ CCR 触发条件：
 
 Activity Actor: `ict-architecture-lead`
 
-Planning status: concrete issues already created by `Main Session Codex` with `Approved By: User`. `INN-58` / `INN-59` / `INN-60` are done; `INN-61` remains backlog until `Main Session Codex` explicitly activates final QA. This section is the governance ledger and does not itself authorize additional implementation.
+Planning status: concrete issues were created by `Main Session Codex` with `Approved By: User`.
+`INN-58` / `INN-59` / `INN-60` / `INN-61` are done. This section is the governance
+ledger and does not itself authorize additional implementation.
 
 Tenth-batch issue list:
 
@@ -2503,14 +2507,15 @@ Tenth-batch issue list:
 | `INN-58` | `d8af48ee-5df6-4a4f-972b-7e4166f23f96` | `[M1][DATA] 建立本地历史 K 线 bar-stream replay 输入层` | `ict-qa-replay` | `m1-inn-58-local-historical-bar-stream` | `done` |
 | `INN-59` | `a5469bbb-fddc-471c-aa2b-13544cfabfe3` | `[M1][FLOW] 建立 M1BarDrivenRunner 薄闭环入口` | `ict-trading-flow` | `m1-inn-59-m1-bar-driven-runner` | `done` |
 | `INN-60` | `0ba0505e-37e9-4019-8014-ab8b9f2f5d6e` | `[M1][STRUCTURE] 审查 bar-driven snapshot / detector 输入边界` | `ict-market-structure` | `m1-inn-60-bar-driven-snapshot-boundary-review` | `done` |
-| `INN-61` | `280ae9fc-868f-4140-87ec-98aab0c1118e` | `[M1][QA] 第十批 bar-driven replay acceptance 与 regression 收口` | `ict-qa-replay` | `m1-inn-61-tenth-batch-bar-driven-regression-readiness` | `backlog` |
+| `INN-61` | `280ae9fc-868f-4140-87ec-98aab0c1118e` | `[M1][QA] 第十批 bar-driven replay acceptance 与 regression 收口` | `ict-qa-replay` | `m1-inn-61-tenth-batch-bar-driven-regression-readiness` | `done` |
 
 Activation notes:
 
 - `INN-58` owns `[data]` stream input and must not call trading flow runner.
 - `INN-59` owns `M1BarDrivenRunner` orchestration and must consume existing / injected snapshot and plan providers; no live feed, detector implementation or broker integration.
 - `INN-60` is boundary review and should stay issue-comment or narrow design-note scoped unless a CCR is required.
-- `INN-61` is now eligible for explicit activation after `Main Session Codex` rechecks latest main, open CCR state, write scope and forbidden scope.
+- `INN-61` was explicitly activated after `Main Session Codex` rechecked latest main, open CCR state,
+  write scope and forbidden scope. It was merged as `main@ea3a16b`.
 
 Failure Stage Attribution for this batch:
 
@@ -2523,3 +2528,45 @@ Failure Stage Attribution for this batch:
 - `[execution]`: paper sim / fake broker projection output only; no live broker。
 - `[position]`: `PositionState` lifecycle。
 - `[review]`: `TradeReview` / `ReplayAuditSummary` traceability。
+
+## 43. Next-Stage Agent Context
+
+Activity Actor: `Main Session Codex`
+
+Context sync time: `2026-05-03 23:19:29 CST` / `2026-05-03T15:19:29Z`
+
+第十批已经把本地 closed-bar stream 串入 `M1BarDrivenRunner`，并通过 acceptance / regression
+收口。下一阶段目标不是 live feed 或 broker，而是在 offline / deterministic 边界内把
+HTF / multi-timeframe context 补进 bar-driven replay baseline，使后续 bias、narrative、
+orderflow、snapshot hydration 和 setup flow 能在同一个 runner 入口下逐步验证。
+
+Shared starting point:
+
+- Latest main: `ea3a16b Add tenth-batch bar-driven replay readiness`.
+- Readiness baseline: `python -m pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/unit/replay tests/acceptance -q` -> `205 passed, 1 warning`.
+- Current no-go: live feed、MCP realtime、broker feed、TV paper broker、Tradovate、broker /
+  vendor account、token、secret、captcha、trading permission、external API 和真实订单。
+- Data reality: user-provided `NQ 06-26` 1m data can support local replay evidence, but M1-only bars
+  do not by themselves cover HTF bias / narrative / orderflow. Any HTF coverage must be explicit:
+  either aggregate local bars where valid, or use versioned offline fixtures with clear source policy.
+
+Agent boundaries for the next phase:
+
+| Actor | Owns | Must Not Do |
+| --- | --- | --- |
+| `Main Session Codex` | 总架构、activation guard、review、merge、session break、Feishu progress、final裁决 | 不直接替 agent 扩大实现范围；不授权 live / broker / external scope |
+| `ict-architecture-lead` | 下一批 work order、agent context、CCR 判断、multi-timeframe / HTF boundary plan | 不实现 detector、runner、setup、risk、order、data ingestion 或 tests |
+| `ict-qa-replay` | local / recorded fixtures、multi-timeframe data policy、bar-driven acceptance / regression | 不修改 trading semantics、detector semantics 或 broker / live path |
+| `ict-market-structure` | snapshot / detector / HTF evidence boundary review and contract impact analysis | 不生成 `TradeCandidate`、`RiskDecision`、`OrderIntent` 或 runner orchestration |
+| `ict-trading-flow` | existing `M1BarDrivenRunner` integration points, plan/snapshot provider wiring, fail-closed flow behavior | 不做 data ingestion、detector implementation、external LLM、broker 或 real orders |
+
+Every Multica agent must confirm current time at task start with:
+
+```bash
+date -Is
+TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S %Z'
+```
+
+The next concrete step is a lead-owned planning issue for the HTF / multi-timeframe bar-driven
+phase. Execution issues should stay backlog until `Main Session Codex` explicitly activates them
+after checking latest main, open CCR state, write scope and forbidden scope.

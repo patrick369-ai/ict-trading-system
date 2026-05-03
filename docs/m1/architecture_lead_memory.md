@@ -224,7 +224,7 @@ Runtime：
 - `INN-58` local historical bar stream：assignee `ict-qa-replay`，status `done`，branch `m1-inn-58-local-historical-bar-stream`，merged as `main@299fb04`。
 - `INN-59` `M1BarDrivenRunner` thin orchestration：assignee `ict-trading-flow`，status `done`，branch `m1-inn-59-m1-bar-driven-runner`，merged as `main@6c15ce0`。
 - `INN-60` snapshot / detector input boundary review：assignee `ict-market-structure`，status `done`，branch `m1-inn-60-bar-driven-snapshot-boundary-review`，read-only，no CCR。
-- `INN-61` tenth-batch bar-driven regression readiness：assignee `ict-qa-replay`，status `backlog`，branch `m1-inn-61-tenth-batch-bar-driven-regression-readiness`；现在具备激活前置条件，但必须由 `Main Session Codex` 显式重检 latest main / open CCR / scope 后切状态。
+- `INN-61` tenth-batch bar-driven regression readiness：assignee `ict-qa-replay`，status `done`，branch `m1-inn-61-tenth-batch-bar-driven-regression-readiness`；已由 `Main Session Codex` 显式激活、review、merge as `main@ea3a16b`。
 - 当前第十批薄闭环不需要 CCR：bar stream 复用现有 `Candle` / `CandleSeries`，runner 是 orchestration / replay entry，输出复用 `ReplayAuditSummary` 或 issue-local result envelope，不新增跨 context contract 字段或状态语义。若后续需要新增 runner output、snapshot candle window、plan / execution / position / review 字段，或改变状态语义，必须先提交 CCR。
 - `INN-16` 继续作为 Lead 工作台账历史记录；后续以具体 Lead issue 和 session break 同步恢复上下文。
 
@@ -386,9 +386,49 @@ Local historical Candle stream
 1. `ict-qa-replay`: `INN-58`，local historical bar-stream / fixtures / data-stage tests；不实现 runner，不改 trading semantics。
 2. `ict-trading-flow`: `INN-59`，`M1BarDrivenRunner` 薄闭环 orchestration；复用 existing flow / paper-sim / lifecycle / observability，不接 live feed 或 broker。
 3. `ict-market-structure`: `INN-60`，snapshot / detector 输入边界审查；不实现 setup、risk、order、runner 或 data stream。
-4. `ict-qa-replay`: `INN-61`，第十批 acceptance / regression 收口；保持 backlog，等待 `Main Session Codex` 显式激活。
+4. `ict-qa-replay`: `INN-61`，第十批 acceptance / regression 收口；已完成并合入 `main@ea3a16b`。
 5. `Main Session Codex`: 总架构、编排、review、merge、Feishu / session break / final status。
 
 第十批当前 CCR 判断：不需要新增 CCR。触发 CCR 的条件是新增或改变 contract-facing runner output、`CandleSeries`、`MarketStateSnapshot`、`TradingPlan`、`ExecutionReport`、`PositionState`、`TradeReview` 字段或状态语义，或要求 detector / snapshot 对 raw real-data stream 暴露新的跨 context evidence model。
 
 第十批 no-go 仍保持：不接 live TradingView、MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API / feed、token、secret、vendor account、broker account、captcha、订阅权限、交易权限或真实订单；不提交 full raw CSV / full canonical CSV；不把 fake / recorded / local evidence 写成 live capability。
+
+## 12. 最新恢复点与下一阶段上下文
+
+Activity Actor: Main Session Codex
+
+Context sync time: `2026-05-03 23:19:29 CST` / `2026-05-03T15:19:29Z`
+
+最新主线：
+
+- `ea3a16b Add tenth-batch bar-driven replay readiness`
+- 第十批完成态 readiness：`205 passed, 1 warning`，warning 是既有 `asyncio_mode`。
+- `INN-57` / `INN-58` / `INN-59` / `INN-60` / `INN-61` 均为 `done`。
+
+下一阶段目标：
+
+在不接 live / broker / external API 的前提下，为 `M1BarDrivenRunner` 补齐 HTF /
+multi-timeframe context readiness。M1-only closed bars 已经能验证 runner orchestration 和 M1
+setup chain，但不能独立覆盖 bias、narrative、orderflow 等大周期语义。下一阶段必须把
+HTF 数据来源、aggregation policy、snapshot hydration、TradingPlan provider 和 regression
+matrix 分开规划。
+
+全体 Agent 职责边界：
+
+- `ict-architecture-lead`: 只做下一批 work order、agent context、CCR 判断、HTF /
+  multi-timeframe boundary plan；不实现代码。
+- `ict-qa-replay`: 只做 local / recorded fixtures、multi-timeframe data policy、acceptance /
+  regression；不修改 trading semantics 或 detector semantics。
+- `ict-market-structure`: 只做 snapshot / detector / HTF evidence boundary review 与 contract
+  impact analysis；不生成 setup / risk / order。
+- `ict-trading-flow`: 只做 runner integration points、plan/snapshot provider wiring 和
+  fail-closed flow behavior；不做 data ingestion、detector、external LLM、broker 或真实订单。
+- `Main Session Codex`: 总架构、activation guard、review、merge、session break 和 Feishu
+  progress；不越过用户授权扩大 live / broker / external scope。
+
+每个 Agent 开始任务前必须重新确认最新时间，并在 issue comment / handoff 中记录：
+
+```bash
+date -Is
+TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S %Z'
+```

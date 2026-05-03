@@ -196,8 +196,10 @@ Real-data slice / 第十批创建与激活状态：
 - `INN-58` local historical bar stream：status `done`，assignee `ict-qa-replay`，branch `m1-inn-58-local-historical-bar-stream`，merged as `main@299fb04`。
 - `INN-59` `M1BarDrivenRunner` thin orchestration：status `done`，assignee `ict-trading-flow`，branch `m1-inn-59-m1-bar-driven-runner`，merged as `main@6c15ce0`。
 - `INN-60` snapshot / detector input boundary review：status `done`，assignee `ict-market-structure`，branch `m1-inn-60-bar-driven-snapshot-boundary-review`，read-only，no CCR。
-- `INN-61` tenth-batch bar-driven regression readiness：status `backlog`，assignee `ict-qa-replay`，branch `m1-inn-61-tenth-batch-bar-driven-regression-readiness`，eligible for explicit activation by `Main Session Codex` after latest main / CCR / scope recheck。
+- `INN-61` tenth-batch bar-driven regression readiness：status `done`，assignee `ict-qa-replay`，branch `m1-inn-61-tenth-batch-bar-driven-regression-readiness`，merged as `main@ea3a16b`。
 - 第十批目标是 `bar-driven replay`，不是 live feed；真实 external LLM、live / network data、MCP realtime、broker feed、TV paper broker、Tradovate、broker / vendor account、token、secret、broker API、交易权限或真实订单仍未授权。
+- 第十批 completion baseline：`python -m pytest tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/unit/replay tests/acceptance -q` -> `205 passed, 1 warning`，保留既有 `asyncio_mode` warning。
+- 下一阶段上下文：offline / deterministic HTF / multi-timeframe bar-driven readiness。M1-only bars 已足够验证 runner orchestration，但不足以独立覆盖 bias、narrative、orderflow；下一阶段需要显式规划 HTF fixture / aggregation / snapshot hydration policy。
 
 Gate 规则：
 
@@ -209,7 +211,7 @@ Gate 规则：
 - 已完成的 `INN-39` / `INN-40` / `INN-41` / `INN-42` / `INN-43` 不再重新激活。
 - `INN-44` 是治理 / planning issue，不是实现授权；第八批执行 issue 已由 `Main Session Codex` 单独创建、激活、review、merge 并切为 `done`。下一批仍必须单独确认 issue、owner、branch、write scope、forbidden scope 和 activation guard。
 - `INN-49` 是治理 / planning issue，不是实现授权；第九批执行 issue 已由 `Main Session Codex` 单独创建、激活、review、merge 并切为 `done`。
-- `INN-57` 是治理 / planning issue，不是 runner 实现授权；`INN-58` / `INN-59` / `INN-60` 已由 `Main Session Codex` 单独创建、激活、review、merge / 收口并切为 `done`，`INN-61` 已创建但保持 `backlog`，只有主会话显式切状态才作为启动信号。
+- `INN-57` 是治理 / planning issue，不是 runner 实现授权；`INN-58` / `INN-59` / `INN-60` / `INN-61` 已由 `Main Session Codex` 单独创建、激活、review、merge / 收口并切为 `done`。后续第十一批 execution issue 仍必须由主会话显式切状态才作为启动信号。
 - 不通过 issue comment 中的 agent mention 启动下一批，除非用户明确要求并由 `Main Session Codex` 执行。
 
 ## 6.1 Activity Attribution
