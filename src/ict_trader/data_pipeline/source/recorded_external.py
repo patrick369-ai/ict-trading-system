@@ -6,7 +6,7 @@ import csv
 import json
 from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
@@ -26,6 +26,11 @@ from ..models import Candle, CandleSeries, OHLCVQuery, Timeframe
 from .base import DataSourceDataError
 
 _SOURCE_SCHEMA = "tradingview_ohlcv_v1"
+_JSON_ROW_KEYS = ("bars", "candles", "data", "rows")
+_COLUMNAR_REQUIRED_KEYS = ("t", "o", "h", "l", "c")
+_COLUMNAR_OPTIONAL_KEYS = ("v", "volume", "Volume")
+_COLUMNAR_CLOSED_KEYS = ("is_closed", "closed", "Closed", "confirmed", "Confirmed")
+_METADATA_OBJECT_KEYS = ("metadata", "meta")
 
 
 class RecordedExternalDataError(DataSourceDataError):
@@ -370,7 +375,15 @@ def _resolve_data_file_path(manifest_dir: Path, file_path: str) -> Path:
         raise RecordedExternalDataError(
             f"recorded external data file path {file_path!r} must stay under manifest directory"
         )
-    return manifest_dir / path
+    manifest_root = manifest_dir.resolve()
+    resolved_path = (manifest_dir / path).resolve()
+    try:
+        resolved_path.relative_to(manifest_root)
+    except ValueError as exc:
+        raise RecordedExternalDataError(
+            f"recorded external data file path {file_path!r} must stay under manifest directory"
+        ) from exc
+    return resolved_path
 
 
 def _infer_format(path: Path) -> Literal["json", "csv"]:
@@ -398,7 +411,7 @@ def _load_json_rows(
 
     if isinstance(payload, dict):
         _validate_file_metadata(path, payload, dataset)
-        raw_rows = payload.get("bars", payload.get("candles"))
+        raw_rows = _extract_json_rows(path, payload)
     else:
         raw_rows = payload
 
@@ -428,36 +441,134 @@ def _validate_file_metadata(
     payload: dict[str, Any],
     dataset: _RecordedExternalDatasetManifest,
 ) -> None:
-    external_source = payload.get("external_source", payload.get("source"))
+    external_source = _metadata_value(payload, ("external_source", "source"))
     if external_source is not None and external_source != dataset.external_source:
         raise RecordedExternalDataError(
             f"data file {path} external_source {external_source!r} does not match dataset "
             f"external_source {dataset.external_source!r}"
         )
-    source_schema = payload.get("source_schema", payload.get("schema"))
+    source_schema = _metadata_value(payload, ("source_schema", "schema"))
     if source_schema is not None and source_schema != dataset.source_schema:
         raise RecordedExternalDataError(
             f"data file {path} source_schema {source_schema!r} does not match dataset "
             f"source_schema {dataset.source_schema!r}"
         )
-    symbol = payload.get("symbol")
+    symbol = _metadata_value(payload, ("symbol", "ticker", "Ticker"))
     if symbol is not None and symbol != dataset.symbol:
         raise RecordedExternalDataError(
             f"data file {path} symbol {symbol!r} does not match dataset symbol "
             f"{dataset.symbol!r}"
         )
-    timeframe = _normalize_timeframe_value(payload.get("timeframe", payload.get("interval")))
+    timeframe = _normalize_timeframe_value(
+        _metadata_value(payload, ("timeframe", "interval", "resolution"))
+    )
     if timeframe is not None and timeframe != dataset.timeframe.value:
         raise RecordedExternalDataError(
             f"data file {path} timeframe {timeframe!r} does not match dataset timeframe "
             f"{dataset.timeframe.value!r}"
         )
-    timezone = payload.get("timezone", payload.get("timestamp_timezone"))
+    timezone = _metadata_value(payload, ("timezone", "timestamp_timezone"))
     if timezone is not None and timezone != dataset.timestamp_timezone:
         raise RecordedExternalDataError(
             f"data file {path} timezone {timezone!r} does not match dataset "
             f"timestamp_timezone {dataset.timestamp_timezone!r}"
         )
+
+
+def _metadata_value(payload: dict[str, Any], keys: tuple[str, ...]) -> Any | None:
+    for key in keys:
+        value = payload.get(key)
+        if value is not None and not isinstance(value, dict | list):
+            return value
+    for metadata_key in _METADATA_OBJECT_KEYS:
+        metadata = payload.get(metadata_key)
+        if not isinstance(metadata, dict):
+            continue
+        for key in keys:
+            value = metadata.get(key)
+            if value is not None and not isinstance(value, dict | list):
+                return value
+    return None
+
+
+def _extract_json_rows(path: Path, payload: dict[str, Any]) -> Any:
+    for row_key in _JSON_ROW_KEYS:
+        raw_rows = payload.get(row_key)
+        if raw_rows is not None:
+            return raw_rows
+    return _columnar_rows_from_payload(path, payload)
+
+
+def _columnar_rows_from_payload(path: Path, payload: dict[str, Any]) -> list[dict[str, Any]] | None:
+    if not all(key in payload for key in _COLUMNAR_REQUIRED_KEYS):
+        return None
+
+    status = payload.get("s")
+    if status is not None and str(status).lower() != "ok":
+        raise RecordedExternalDataError(
+            f"recorded external columnar JSON file {path} has non-ok vendor status {status!r}"
+        )
+
+    columns = {
+        key: _require_columnar_list(path, key, payload[key])
+        for key in _COLUMNAR_REQUIRED_KEYS
+    }
+    row_count = len(columns["t"])
+    if row_count == 0:
+        raise RecordedExternalDataError(
+            f"recorded external columnar JSON file {path} has no bars"
+        )
+    for key, values in columns.items():
+        if len(values) != row_count:
+            raise RecordedExternalDataError(
+                f"recorded external columnar JSON file {path} column {key!r} length "
+                "does not match timestamp column length"
+            )
+
+    volume_values = _first_columnar_values(path, payload, _COLUMNAR_OPTIONAL_KEYS, row_count)
+    closed_values = _first_columnar_values(path, payload, _COLUMNAR_CLOSED_KEYS, row_count)
+    rows: list[dict[str, Any]] = []
+    for index in range(row_count):
+        row: dict[str, Any] = {
+            "time": columns["t"][index],
+            "open": columns["o"][index],
+            "high": columns["h"][index],
+            "low": columns["l"][index],
+            "close": columns["c"][index],
+        }
+        if volume_values is not None:
+            row["volume"] = volume_values[index]
+        if closed_values is not None:
+            row["is_closed"] = closed_values[index]
+        rows.append(row)
+    return rows
+
+
+def _first_columnar_values(
+    path: Path,
+    payload: dict[str, Any],
+    keys: tuple[str, ...],
+    expected_count: int,
+) -> list[Any] | None:
+    for key in keys:
+        if key not in payload:
+            continue
+        values = _require_columnar_list(path, key, payload[key])
+        if len(values) != expected_count:
+            raise RecordedExternalDataError(
+                f"recorded external columnar JSON file {path} column {key!r} length "
+                "does not match timestamp column length"
+            )
+        return values
+    return None
+
+
+def _require_columnar_list(path: Path, key: str, value: Any) -> list[Any]:
+    if not isinstance(value, list):
+        raise RecordedExternalDataError(
+            f"recorded external columnar JSON file {path} column {key!r} must be an array"
+        )
+    return value
 
 
 def _validate_rows(
@@ -500,15 +611,36 @@ def _coerce_recorded_bar(raw_row: dict[str, Any], source_schema: str) -> _Record
         values,
         "source_timezone",
         raw_row,
-        ("timezone", "timestamp_timezone", "Timezone", "TimestampTimezone"),
+        ("timezone", "timestamp_timezone", "Timezone", "TimestampTimezone", "tz", "Tz"),
     )
-    _put_if_present(values, "ts_utc", raw_row, ("ts_utc", "timestamp", "time", "Time"))
-    _put_if_present(values, "open", raw_row, ("open", "Open"))
-    _put_if_present(values, "high", raw_row, ("high", "High"))
-    _put_if_present(values, "low", raw_row, ("low", "Low"))
-    _put_if_present(values, "close", raw_row, ("close", "Close"))
-    _put_if_present(values, "volume", raw_row, ("volume", "Volume"))
-    _put_if_present(values, "is_closed", raw_row, ("is_closed", "closed", "Closed"))
+    _put_if_present(
+        values,
+        "ts_utc",
+        raw_row,
+        ("ts_utc", "timestamp", "time", "Time", "datetime", "Datetime", "DateTime", "t"),
+        transform=_coerce_timestamp_value,
+    )
+    _put_if_present(values, "open", raw_row, ("open", "Open", "o", "O"))
+    _put_if_present(values, "high", raw_row, ("high", "High", "h", "H"))
+    _put_if_present(values, "low", raw_row, ("low", "Low", "l", "L"))
+    _put_if_present(values, "close", raw_row, ("close", "Close", "c", "C"))
+    _put_if_present(values, "volume", raw_row, ("volume", "Volume", "v", "V"))
+    _put_if_present(
+        values,
+        "is_closed",
+        raw_row,
+        (
+            "is_closed",
+            "closed",
+            "Closed",
+            "confirmed",
+            "Confirmed",
+            "is_final",
+            "IsFinal",
+            "final",
+            "Final",
+        ),
+    )
     return _RecordedExternalBarRow.model_validate(values)
 
 
@@ -535,15 +667,43 @@ def _normalize_timeframe_value(value: Any) -> str | None:
     text = str(value).strip()
     if not text:
         return None
+    normalized = text.lower()
     return {
         "1": Timeframe.M1.value,
+        "1m": Timeframe.M1.value,
+        "1min": Timeframe.M1.value,
+        "1 minute": Timeframe.M1.value,
         "5": Timeframe.M5.value,
+        "5m": Timeframe.M5.value,
+        "5min": Timeframe.M5.value,
+        "5 minutes": Timeframe.M5.value,
         "15": Timeframe.M15.value,
+        "15m": Timeframe.M15.value,
+        "15min": Timeframe.M15.value,
+        "15 minutes": Timeframe.M15.value,
         "60": Timeframe.H1.value,
+        "1h": Timeframe.H1.value,
+        "1 hour": Timeframe.H1.value,
         "240": Timeframe.H4.value,
-        "D": Timeframe.D1.value,
-        "1D": Timeframe.D1.value,
-    }.get(text, text)
+        "4h": Timeframe.H4.value,
+        "4 hours": Timeframe.H4.value,
+        "d": Timeframe.D1.value,
+        "1d": Timeframe.D1.value,
+        "1 day": Timeframe.D1.value,
+    }.get(normalized, text)
+
+
+def _coerce_timestamp_value(value: Any) -> Any:
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, int | float | Decimal) and not isinstance(value, bool):
+        timestamp = Decimal(str(value))
+        if abs(timestamp) >= Decimal("1000000000000000"):
+            timestamp = timestamp / Decimal("1000000000")
+        elif abs(timestamp) >= Decimal("1000000000000"):
+            timestamp = timestamp / Decimal("1000")
+        return datetime.fromtimestamp(float(timestamp), tz=UTC)
+    return value
 
 
 def _rows_to_candles(

@@ -18,6 +18,8 @@ from ict_trader.data_pipeline import (
     Timeframe,
 )
 
+REPLAY_DATA_DIR = Path(__file__).parents[2] / "fixtures" / "replay_data"
+
 
 def test_recorded_external_json_payload_hydrates_canonical_candle_series(
     tmp_path: Path,
@@ -91,6 +93,114 @@ def test_recorded_external_csv_payload_hydrates_candle_series(tmp_path: Path) ->
 
     assert len(loaded.series.candles) == 2
     assert loaded.series.candles[1].volume == Decimal("11")
+
+
+def test_recorded_vendor_columnar_fixture_hydrates_canonical_candle_series() -> None:
+    manifest_path = REPLAY_DATA_DIR / "recorded_vendor_manifest.json"
+
+    loaded = RecordedExternalCandleSource(manifest_path).load_dataset(
+        "m1-recorded-vendor-columnar-normalization"
+    )
+
+    assert loaded.source_id == "m1-recorded-vendor-normalization-v1"
+    assert loaded.dataset_id == "m1-recorded-vendor-columnar-normalization"
+    assert loaded.series.symbol == "MNQ"
+    assert loaded.series.timeframe == Timeframe.M1
+    assert loaded.data_watermark == loaded.series.candles[-1].ts_utc
+    assert [candle.close for candle in loaded.series.candles] == [
+        Decimal("18402.50"),
+        Decimal("18404.25"),
+        Decimal("18408.75"),
+    ]
+    assert all(candle.is_closed for candle in loaded.series.candles)
+    assert (
+        loaded.series.candles[0].source
+        == "recorded_external:tradingview_recorded_export:"
+        "m1-recorded-vendor-normalization-v1:m1-recorded-vendor-columnar-normalization"
+    )
+    assert loaded.series.candles[0].raw == {
+        "manifest_source_id": "m1-recorded-vendor-normalization-v1",
+        "dataset_id": "m1-recorded-vendor-columnar-normalization",
+        "external_source": "tradingview_recorded_export",
+        "source_schema": "tradingview_ohlcv_v1",
+        "file_path": str(REPLAY_DATA_DIR / "recorded_vendor_columnar_mnq_1m.json"),
+        "row_index": 0,
+    }
+
+
+def test_recorded_vendor_data_rows_payload_normalizes_alias_fields(tmp_path: Path) -> None:
+    data_path = tmp_path / "vendor_rows.json"
+    data_path.write_text(
+        json.dumps(
+            {
+                "external_source": "tradingview_recorded_export",
+                "source_schema": "tradingview_ohlcv_v1",
+                "metadata": {"symbol": "MNQ", "timeframe": "1min", "timezone": "UTC"},
+                "data": [
+                    {
+                        "datetime": "2026-05-01T13:30:00+00:00",
+                        "o": "100",
+                        "h": "101",
+                        "l": "99",
+                        "c": "100.5",
+                        "v": "10",
+                        "confirmed": True,
+                    },
+                    {
+                        "datetime": "2026-05-01T13:31:00+00:00",
+                        "o": "100.5",
+                        "h": "102",
+                        "l": "100",
+                        "c": "101.5",
+                        "v": "11",
+                        "confirmed": True,
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    manifest_path = _write_manifest(tmp_path, files=[{"path": data_path.name, "format": "json"}])
+
+    loaded = RecordedExternalCandleSource(manifest_path).load_dataset()
+
+    assert [candle.close for candle in loaded.series.candles] == [
+        Decimal("100.5"),
+        Decimal("101.5"),
+    ]
+    assert loaded.series.candles[1].volume == Decimal("11")
+
+
+def test_recorded_vendor_columnar_payload_fails_closed_on_column_length_mismatch(
+    tmp_path: Path,
+) -> None:
+    data_path = tmp_path / "vendor_columnar.json"
+    data_path.write_text(
+        json.dumps(
+            {
+                "external_source": "tradingview_recorded_export",
+                "source_schema": "tradingview_ohlcv_v1",
+                "metadata": {"symbol": "MNQ", "interval": "1", "timezone": "UTC"},
+                "s": "ok",
+                "t": [
+                    "2026-05-01T13:30:00+00:00",
+                    "2026-05-01T13:31:00+00:00",
+                ],
+                "o": ["100", "100.5"],
+                "h": ["101", "102"],
+                "l": ["99", "100"],
+                "c": ["100.5"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    manifest_path = _write_manifest(tmp_path, files=[{"path": data_path.name, "format": "json"}])
+
+    with pytest.raises(RecordedExternalDataError) as exc:
+        RecordedExternalCandleSource(manifest_path).load_dataset()
+
+    assert str(exc.value).startswith("[data]")
+    assert "column" in str(exc.value)
 
 
 def test_recorded_external_manifest_matrix_requires_dataset_id_and_preserves_isolation(
@@ -394,6 +504,27 @@ def test_recorded_external_source_fails_closed_on_data_watermark_after_as_of(
 
     assert str(exc.value).startswith("[data]")
     assert "data_watermark" in str(exc.value)
+
+
+def test_recorded_external_source_fails_closed_on_manifest_symlink_escape(
+    tmp_path: Path,
+) -> None:
+    outside_dir = tmp_path.parent / f"{tmp_path.name}_outside"
+    outside_dir.mkdir(exist_ok=True)
+    outside_path = outside_dir / "recorded.json"
+    outside_path.write_text(json.dumps({"bars": [_row(30)]}), encoding="utf-8")
+    link_path = tmp_path / "escape.json"
+    try:
+        link_path.symlink_to(outside_path)
+    except OSError as exc:
+        pytest.skip(f"symlink guard cannot be exercised on this filesystem: {exc}")
+    manifest_path = _write_manifest(tmp_path, files=[{"path": link_path.name}])
+
+    with pytest.raises(RecordedExternalDataError) as exc:
+        RecordedExternalCandleSource(manifest_path).load_dataset()
+
+    assert str(exc.value).startswith("[data]")
+    assert "must stay under manifest directory" in str(exc.value)
 
 
 def _row(

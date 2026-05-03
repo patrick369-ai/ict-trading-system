@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "source_id": "m1-recorded-vendor-normalization-v1",
+  "datasets": [
+    {
+      "dataset_id": "m1-recorded-vendor-columnar-normalization",
+      "external_source": "tradingview_recorded_export",
+      "source_schema": "tradingview_ohlcv_v1",
+      "symbol": "MNQ",
+      "timeframe": "1m",
+      "timestamp_timezone": "UTC",
+      "session": {
+        "name": "NY",
+        "timezone": "America/New_York"
+      },
+      "as_of": "2026-05-01T13:33:00+00:00",
+      "data_watermark": "2026-05-01T13:32:00+00:00",
+      "files": [
+        {
+          "path": "recorded_vendor_columnar_mnq_1m.json",
+          "format": "json",
+          "source_schema": "tradingview_ohlcv_v1"
+        }
+      ]
+    }
+  ]
+}
