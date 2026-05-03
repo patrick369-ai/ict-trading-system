@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v17 through `INN-61`; tenth-batch bar-driven replay readiness added
+Status: Draft v18 through `INN-64`; offline HTF / multi-timeframe fixture gate added
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -100,12 +100,29 @@ python -m pytest tests/unit/data_pipeline/test_local_historical_bar_stream.py te
 realtime、broker feed、TV paper broker、Tradovate、external API、token、secret、broker account、
 trading permission 或真实订单。
 
+`INN-64` offline HTF / multi-timeframe fixture focused check:
+
+```bash
+python -m pytest tests/unit/data_pipeline/test_offline_htf_aggregation_policy.py tests/acceptance/test_m1_offline_htf_multitimeframe_fixture_gate.py
+```
+
+该 check 只使用 `tests/fixtures/m1_htf_replay.py` 中的 synthetic local fixture policy：
+
+- M5 / M15 / H1 只能由完整、连续、closed M1 buckets deterministic aggregation 生成。
+- Mixed symbol / timeframe、duplicate、ordering、gap、partial bucket、open candle、mixed source
+  tag 和 future leakage 必须在 `[data]` fail closed。
+- H4 / D1 保持 no-go，直到单独 session / calendar policy 或 versioned recorded HTF fixture 被接受。
+- `MarketStateSnapshot.recent_candles` / `timeframe_states` 只消费现有 `Candle` / `Timeframe`
+  evidence，不新增 contract 字段。
+- 不提交 full raw user CSV 或 full canonical CSV；该 gate 不授权 live feed、broker、external API、
+  external LLM、credentials、account、trading permission 或真实订单。
+
 第九批 focused regression matrix：
 
 | Stage | Primary local command | Coverage | Failure owner / first check |
 | --- | --- | --- | --- |
-| data | `python -m pytest tests/unit/data_pipeline tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py` | deterministic replay fixture、local historical manifest、`INN-55` user NQ real-data small slice、`INN-41` recorded external manifest matrix、`INN-46` recorded vendor manifest / columnar payload normalization、`INN-51` multi-session continuity / gap fail-closed、nested metadata guard、manifest containment / symlink guard、multi-symbol / multi-timeframe JSON / CSV hydration、session rollover、data quality fail-closed | fixture source、manifest metadata、resolved path containment、UTC timestamp、OHLC、closedness、symbol / timeframe、session timezone、session continuity、watermark、`CandleSeries` source tags |
-| snapshot | `python -m pytest tests/acceptance/test_m1_unicorn_detector_snapshot_gate.py tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py` | `MarketStructureEvent` projection、`MarketStateSnapshot` refs、recent candles、latest price from local / recorded `CandleSeries`、`INN-51` multi-session snapshot hydration | snapshot builder、fixture evidence refs、recent candle hydration、latest price、build warnings、snapshot-visible ref resolution |
+| data | `python -m pytest tests/unit/data_pipeline tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py tests/acceptance/test_m1_offline_htf_multitimeframe_fixture_gate.py` | deterministic replay fixture、local historical manifest、`INN-55` user NQ real-data small slice、`INN-41` recorded external manifest matrix、`INN-46` recorded vendor manifest / columnar payload normalization、`INN-51` multi-session continuity / gap fail-closed、`INN-64` offline HTF M5 / M15 / H1 deterministic aggregation policy、nested metadata guard、manifest containment / symlink guard、multi-symbol / multi-timeframe JSON / CSV hydration、session rollover、data quality fail-closed | fixture source、manifest metadata、resolved path containment、UTC timestamp、OHLC、closedness、symbol / timeframe、session timezone、session continuity、watermark、HTF bucket completeness、future leakage、`CandleSeries` source tags |
+| snapshot | `python -m pytest tests/acceptance/test_m1_unicorn_detector_snapshot_gate.py tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py tests/acceptance/test_m1_offline_htf_multitimeframe_fixture_gate.py` | `MarketStructureEvent` projection、`MarketStateSnapshot` refs、recent candles、latest price from local / recorded `CandleSeries`、`INN-51` multi-session snapshot hydration、`INN-64` M1 / M5 / M15 / H1 recent_candles hydration without contract changes | snapshot builder、fixture evidence refs、recent candle hydration、latest price、build warnings、snapshot-visible ref resolution |
 | plan / narrative | `python -m pytest tests/unit/adapters/test_llm_provider_preflight.py tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_structured_narrative_plan_gate.py tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py` | deterministic profile input、`INN-40` fake / recorded LLM multi-response envelope、`INN-45` offline prompt / response orchestration harness、`INN-50` offline provider preflight / redaction sentinel、stable rejection taxonomy、`MarketNarrative`、`TradingPlanBuildResult` accepted / rejected、rejected-plan no-flow guard、DOL ref validation | provider request schema、redaction sentinel、forbidden provider field suppression、prompt / response envelope schema、offline response order、profile input、taxonomy code、builder rejection reasons、snapshot-visible DOL |
 | setup | `python -m pytest tests/unit/trading_flow tests/acceptance/test_m1_unicorn_full_flow_replay_gate.py tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py` | Unicorn / OTE `SetupDecision` and `TradeCandidate` | setup fail-closed conditions、evidence refs、allowed setup |
 | risk | `python -m pytest tests/unit/trading_flow tests/acceptance/test_m1_paper_sim_execution_gate.py` | `RiskDecision.approved` / `rejected` and no-order guard | `RiskBudget`、account equity、open positions、daily loss inputs |
@@ -171,6 +188,16 @@ vendor accounts or real orders.
 their passing state as authorization for real external LLM, live / network market data, MCP
 realtime, broker feed, TV paper broker, Tradovate, live broker, external APIs, credentials,
 vendor accounts, broker accounts, trading permissions or real orders.
+
+第十一批 offline HTF / multi-timeframe focused gates:
+
+| Gate | Issue | Local command | Required offline evidence |
+| --- | --- | --- | --- |
+| offline HTF aggregation policy | `INN-64` | `python -m pytest tests/unit/data_pipeline/test_offline_htf_aggregation_policy.py tests/acceptance/test_m1_offline_htf_multitimeframe_fixture_gate.py` | Synthetic local M1 closed bars deterministically aggregate only to complete M5 / M15 / H1 buckets; H4 / D1 stay no-go without accepted calendar policy or recorded fixture; mixed symbol / timeframe, duplicate, ordering, gap, partial bucket and future leakage fail closed at `[data]` |
+
+`INN-64` is a fixture / replay data policy gate only. It does not authorize setup, detector, risk,
+order, execution, position, review or runner semantics changes, and it does not authorize live feed,
+broker, external API, external LLM, credentials, accounts, trading permissions or real orders.
 
 ### 2.1 Sixth-Batch Go / No-Go
 
