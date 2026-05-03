@@ -1,8 +1,8 @@
 # M1 Work Orders
 
-Date: 2026-05-03
+Date: 2026-05-04
 
-Status: Draft v21 through tenth-batch bar-driven replay completion; `INN-57` through `INN-61` done
+Status: Draft v23 through twelfth-batch entry setup smoke acceptance; `INN-69` through `INN-72` done
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -30,6 +30,9 @@ Update 2026-05-03:
 - `INN-58` / `INN-59` / `INN-60` 已由 `Main Session Codex` 创建、激活、review 并收口：`INN-58` 合入 `main@299fb04`，`INN-59` 合入 `main@6c15ce0`，`INN-60` 是 read-only boundary review 且无需 CCR。
 - `INN-61` 已由 `Main Session Codex` 显式激活、review、merge 并标记 done；合入 `main@ea3a16b` (`Add tenth-batch bar-driven replay readiness`)。第十批完成态验证为 `205 passed, 1 warning`，保留既有 `asyncio_mode` warning。
 - 下一阶段不放弃当前 bar-driven 链路，而是在 offline / deterministic 边界内补齐 HTF / multi-timeframe context：M1-only 数据足够验证 runner orchestration 和 M1 setup flow，但不足以单独覆盖 bias、narrative、orderflow 等 HTF 语义。
+- `INN-63` through `INN-67` 已完成第十一批 HTF / multi-timeframe readiness 收口并合入 `main@94f1e6f` (`Record eleventh-batch completion handoff`)；阶段验证 baseline 为 `95 passed, 1 warning`，保留既有 `asyncio_mode` warning。
+- `INN-68` 已完成 Databento 数据源旁支调研。结论：Databento 可作为 future production data source candidate；当前 M1 MVP 不接入 live feed、不处理 token / secret、不引入外部依赖到默认 readiness。
+- `INN-69` through `INN-72` 已按第十二批目标完成 Unicorn / OTE entry setup smoke 链路：主会话负责架构编排、review、merge 和归档；Multica agents 分别负责 planning、runner-based smoke CLI、snapshot/fixture boundary review、acceptance/runbook。实现合入 `main@1c603a9`，QA gate 合入 `main@3bb68a0`。该批范围仅限 repo-local offline fixture -> `M1BarDrivenRunner` -> setup/risk/order/paper-sim/review，不接实时行情、Databento、broker、外部 API、LLM、credential 或真实订单。
 
 ## 1. Branch Rules
 
@@ -2932,3 +2935,67 @@ Acceptance:
   `[execution]`, `[position]`, `[review]` and observability surfaces.
 - Regression matrix distinguishes M1-only orchestration readiness from true HTF context readiness.
 - Final handoff recommends next go / no-go without activating live / broker scope.
+
+## 47. Twelfth-Batch Entry Setup Smoke Work Orders
+
+Activity Actor: Main Session Codex for orchestration / review / merge; Multica agents as listed below.
+
+Approved By: User
+
+Current main before this documentation update: `3bb68a0` (`Add entry setup smoke acceptance gate`)
+
+Goal:
+
+- 快速打通 repo-local Unicorn / OTE entry setup 完整链路，让本地命令可以从 fixture candle data 进入 `M1BarDrivenRunner`，并到达 setup、risk、order、paper-sim execution、position、review summary。
+- 保持 offline / deterministic / local fixture 边界，作为 M1 MVP 的 smoke acceptance，不把该能力描述成 live trading。
+
+Issue status:
+
+| Issue | Owner | Responsibility | Status / evidence |
+| --- | --- | --- | --- |
+| `INN-69` | `ict-architecture-lead` | 第十二批目标拆解、职责边界、no-go guard 和台账同步 | `done`; planning / governance only |
+| `INN-70` | `ict-trading-flow` | 通过现有 `M1BarDrivenRunner` 暴露 Unicorn / OTE smoke CLI | `done`; merged as `main@1c603a9` |
+| `INN-71` | `ict-market-structure` | read-only review fixture / snapshot / contract 边界 | `done`; no CCR required |
+| `INN-72` | `ict-qa-replay` | acceptance gate、runbook 和 scenario 收口 | `done`; merged as `main@3bb68a0` |
+
+Runtime entry:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --compact
+```
+
+Editable install alternative:
+
+```bash
+python -m pip install -e .
+python -m ict_trader.replay.entry_setup_smoke --setup unicorn --compact
+python -m ict_trader.replay.entry_setup_smoke --setup ote --compact
+```
+
+Focused acceptance:
+
+```bash
+python -m pytest tests/acceptance/test_m1_entry_setup_smoke_gate.py
+python -m pytest tests/unit/replay/test_entry_setup_smoke.py tests/acceptance/test_m1_entry_setup_smoke_gate.py
+```
+
+Current evidence:
+
+- Unicorn smoke and OTE smoke both return one JSON object with `failure_stage: null`, `skip_reason: null`, `setup_decision_status: confirmed`, `risk_status: approved`, `order_status: ready`, `execution_status: filled`, `position_status: open`, and non-empty `review_id`.
+- `python -m pytest tests/unit/replay/test_entry_setup_smoke.py tests/unit/replay/test_bar_driven_runner.py tests/unit/trading_flow/test_unicorn_flow.py tests/unit/trading_flow/test_ote_flow.py` -> 44 passed, 1 existing `asyncio_mode` warning.
+- `python -m pytest tests/acceptance/test_m1_entry_setup_smoke_gate.py` -> 2 passed, 1 existing `asyncio_mode` warning.
+- `python -m pytest tests/unit/replay/test_entry_setup_smoke.py tests/acceptance/test_m1_entry_setup_smoke_gate.py` -> 6 passed, 1 existing `asyncio_mode` warning.
+- `python -m compileall src/ict_trader/replay tests/acceptance/test_m1_entry_setup_smoke_gate.py` -> passed.
+
+No-go:
+
+- Do not attach live feed, Databento, broker, external API, external LLM, credentials, secrets, or real orders to this smoke path.
+- Do not let setup code bypass risk, order, execution, position, or review stages.
+- Do not relabel repo-local fixtures as realtime production input.
+
+Next recommended batch:
+
+- Connect user-provided historical slices into a controlled replay provider where contract-compatible.
+- Design a read-only realtime candle ingestion adapter separately, with cloud/container deployment in mind.
+- Expand negative / failure-stage fixtures for `[data]`, `[snapshot]`, `[plan]`, `[setup]`, `[risk]`, `[order]`, `[execution]`, `[position]`, and `[review]`.
