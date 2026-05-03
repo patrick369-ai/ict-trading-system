@@ -1025,7 +1025,7 @@ Forbidden:
 - 不新增 realtime streaming、Parquet production storage 或全量 backtest engine。
 - 不新增 `CandleSeries` / `MarketStateSnapshot` contract 字段；字段不足先提交 CCR。
 
-### M1-RP-018 Planned Fake Broker Lifecycle Guard
+### M1-RP-018 Fake Broker Lifecycle Guard
 
 Related issue: `INN-42`
 
@@ -1034,7 +1034,7 @@ Purpose:
 在 `INN-37` fake broker projection gate 基础上，验证 fake adapter-local lifecycle evidence 的
 non-fill statuses、single-report partial fill、`raw_ref` traceability 和 raw payload leak guard。
 
-Planned command:
+Command:
 
 ```bash
 python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py
@@ -1046,9 +1046,13 @@ Required scenarios:
   `PositionState`。
 - `rejected` report 必须有 `rejection_reasons`。
 - `filled` / single-report `partially_filled` report 的 fill fields 符合 `ExecutionReport`
-  validation，并通过 `execution_report` ref 进入 position / review traceability。
-- 每个 `ExecutionReport(source="broker")` 必须携带 sanitized adapter evidence `raw_ref`。
-- raw payload、native broker id、DOM text 和 adapter dict 不出现在 M1 core contract-facing objects。
+  validation；`partially_filled` quantity 必须大于 0 且小于 `OrderIntent.quantity`，否则 fail closed。
+- 每个 `ExecutionReport(source="broker")` 必须携带 sanitized adapter evidence `raw_ref`，当前
+  accepted context 为 `broker_adapter`。
+- `filled` / `partially_filled` 通过 `execution_report` ref 进入 position / review traceability；
+  non-fill / rejected path 也必须保留 `execution_report` lifecycle ref 以便复盘。
+- raw payload、native broker id、DOM text 和 adapter dict 不出现在 `OrderIntent`、`ExecutionReport`
+  contract fields outside `raw_ref`、`PositionState` 或 `TradeReview`。
 
 Forbidden:
 

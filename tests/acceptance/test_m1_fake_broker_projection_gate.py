@@ -141,6 +141,121 @@ def test_fake_broker_partially_filled_report_drives_partial_position() -> None:
 
 
 @pytest.mark.parametrize(
+    ("evidence_status", "expected_report_status", "expected_position_status"),
+    [
+        (
+            FakeBrokerEvidenceStatus.SUBMISSION_ACCEPTED,
+            ExecutionReportStatus.ACCEPTED,
+            PositionStatus.SUBMITTED,
+        ),
+        (
+            FakeBrokerEvidenceStatus.ORDER_CONFIRMED,
+            ExecutionReportStatus.ACCEPTED,
+            PositionStatus.SUBMITTED,
+        ),
+        (
+            FakeBrokerEvidenceStatus.CANCELLED,
+            ExecutionReportStatus.CANCELLED,
+            PositionStatus.CANCELLED,
+        ),
+        (
+            FakeBrokerEvidenceStatus.EXPIRED,
+            ExecutionReportStatus.EXPIRED,
+            PositionStatus.INVALIDATED,
+        ),
+    ],
+)
+def test_fake_broker_non_fill_lifecycle_matrix_keeps_position_closed(
+    evidence_status: FakeBrokerEvidenceStatus,
+    expected_report_status: ExecutionReportStatus,
+    expected_position_status: PositionStatus,
+) -> None:
+    flow = _approved_flow()
+    submitted_order = _with_order_status(flow.order_intent, OrderIntentStatus.SUBMITTED)
+    evidence = FakeBrokerEvidence(
+        kind=FakeBrokerEvidenceKind.BROKER_ORDER_EVENT,
+        order_intent_id=submitted_order.id,
+        symbol=submitted_order.symbol,
+        side=BrokerOrderSide(submitted_order.side.value),
+        status=evidence_status,
+        observed_at=flow.snapshot.as_of,
+        private_native_order_id="NONFILL-NATIVE-LEAK",
+        private_raw_payload={"raw": "NONFILL-RAW-LEAK"},
+        private_dom_text="NONFILL-DOM-LEAK",
+        private_adapter_state="NONFILL-STATE-LEAK",
+    )
+
+    report = project_fake_broker_evidence_to_execution_report(
+        submitted_order,
+        flow.risk_decision,
+        evidence,
+    )
+    _require_non_fill_broker_report(report, submitted_order, evidence, expected_report_status)
+
+    position = build_position_state_from_execution_report(
+        submitted_order,
+        flow.risk_decision,
+        report,
+    )
+    if position.status != expected_position_status:
+        _fail("position", f"expected {expected_position_status.value}, got {position.status.value}")
+    if position.opened_at is not None or position.avg_entry_price is not None:
+        _fail("position", "non-fill broker report must not open a PositionState")
+    if report.ref not in position.lifecycle_events:
+        _fail("position", "non-fill PositionState missing execution_report lifecycle ref")
+
+    _assert_no_private_broker_leak(
+        submitted_order,
+        report,
+        position,
+        leak_sentinels=[
+            "NONFILL-NATIVE-LEAK",
+            "NONFILL-RAW-LEAK",
+            "NONFILL-DOM-LEAK",
+            "NONFILL-STATE-LEAK",
+        ],
+    )
+
+
+def test_fake_broker_partially_filled_report_at_full_quantity_fails_closed() -> None:
+    flow = _approved_flow()
+    submitted_order = _with_order_status(flow.order_intent, OrderIntentStatus.SUBMITTED)
+    evidence = _broker_fill_evidence(
+        submitted_order,
+        status=FakeBrokerEvidenceStatus.PARTIALLY_FILLED,
+        quantity=submitted_order.quantity,
+    )
+
+    report = project_fake_broker_evidence_to_execution_report(
+        submitted_order,
+        flow.risk_decision,
+        evidence,
+    )
+    if report.status != ExecutionReportStatus.REJECTED:
+        _fail("execution", f"expected rejected partial guard report, got {report.status.value}")
+    if "partially_filled broker evidence quantity must be below OrderIntent.quantity" not in (
+        report.rejection_reasons
+    ):
+        _fail("execution", "partial fill at full quantity must fail closed with a reason")
+    if report.filled_at is not None or report.filled_quantity is not None:
+        _fail("execution", "rejected partial guard report must not include fill fields")
+    if report.raw_ref != evidence.ref:
+        _fail("execution", "rejected partial guard report raw_ref must trace adapter evidence")
+
+    position = build_position_state_from_execution_report(
+        submitted_order,
+        flow.risk_decision,
+        report,
+    )
+    if position.status != PositionStatus.INVALIDATED:
+        _fail("position", f"expected invalidated PositionState, got {position.status.value}")
+    if position.opened_at is not None:
+        _fail("position", "rejected partial guard must not open a position")
+    if report.ref not in position.lifecycle_events:
+        _fail("position", "partial guard PositionState missing execution_report lifecycle ref")
+
+
+@pytest.mark.parametrize(
     "evidence_status",
     [
         FakeBrokerEvidenceStatus.ADAPTER_REJECTED,
@@ -301,6 +416,35 @@ def _require_filled_broker_report(
         _fail("execution", f"filled_quantity mismatch: {report.filled_quantity}")
     if report.avg_fill_price != evidence.avg_fill_price:
         _fail("execution", f"avg_fill_price mismatch: {report.avg_fill_price}")
+
+
+def _require_non_fill_broker_report(
+    report: ExecutionReport,
+    order_intent: OrderIntent,
+    evidence: FakeBrokerEvidence,
+    expected_status: ExecutionReportStatus,
+) -> None:
+    if report.status != expected_status:
+        _fail(
+            "execution",
+            f"expected {expected_status.value} broker report, got {report.status.value}",
+        )
+    if report.source != ExecutionSource.BROKER:
+        _fail("execution", f"expected broker source, got {report.source.value}")
+    if report.raw_ref != evidence.ref:
+        _fail("execution", "non-fill broker report raw_ref must point to fake adapter evidence")
+    if report.raw_ref.context != "broker_adapter":
+        _fail("execution", "non-fill broker report raw_ref.context must be broker_adapter")
+    if report.raw_ref.kind != FakeBrokerEvidenceKind.BROKER_ORDER_EVENT:
+        _fail("execution", "non-fill broker report raw_ref.kind must be adapter evidence kind")
+    if report.order_intent_id != order_intent.id:
+        _fail("execution", "ExecutionReport.order_intent_id does not match OrderIntent.id")
+    if report.symbol != order_intent.symbol or report.side != order_intent.side:
+        _fail("execution", "ExecutionReport symbol/side do not match OrderIntent")
+    if report.filled_at is not None or report.filled_quantity is not None:
+        _fail("execution", "non-fill broker report must not include fill fields")
+    if report.avg_fill_price is not None or report.fees is not None or report.slippage is not None:
+        _fail("execution", "non-fill broker report must not include price, fee or slippage")
 
 
 def _require_open_position_from_broker_report(

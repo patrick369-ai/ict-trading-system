@@ -466,7 +466,7 @@ Validation rules:
 - `status in {"accepted", "cancelled", "rejected", "expired"}` 时，M1 不允许携带 fill；`filled_at`、`filled_quantity`、`avg_fill_price` 必须为 `None`。
 - `status="rejected"` 时，`rejection_reasons` 不得为空。
 - `source in {"replay", "paper_sim"}` 时，`raw_ref` 不得指向 live broker confirmation。
-- future `source="broker"` projection 必须携带 `raw_ref`，指向 adapter-local sanitized broker evidence；不得把 raw payload 内嵌到 contract fields。
+- future `source="broker"` projection 必须携带 `raw_ref`，指向 adapter-local sanitized broker evidence；当前已接受的 evidence context 为 `broker_adapter`，如需其他 sanitized evidence context 必须先提交 CCR；不得把 raw payload 内嵌到 contract fields。
 - `source="broker"` 不得由 `INN-27` 使用。
 
 Traceability:
@@ -504,7 +504,7 @@ Broker projection rules:
 - `OrderIntent` 只有在 `RiskDecision.status="approved"` 且 `OrderIntent.status in {"ready", "submitted"}` 时才能进入 broker projection path。
 - `ExecutionReport.source` 必须为 `broker`；TV paper broker、Tradovate 或 future live broker 不得伪装成 `paper_sim`。
 - `ExecutionReport.order_intent_id`、`symbol`、`side` 必须来自并匹配 `OrderIntent`，不得由 broker raw payload 覆盖。
-- `ExecutionReport.raw_ref` 必须存在，并指向 adapter-local sanitized evidence record。推荐 `raw_ref.context="broker_adapter"`，`raw_ref.kind` 使用 `broker_submission`、`broker_order`、`broker_order_event`、`broker_fill` 或 `broker_rejection` 等稳定名称。
+- `ExecutionReport.raw_ref` 必须存在，并指向 adapter-local sanitized evidence record。当前 gate 要求 `raw_ref.context="broker_adapter"`；`raw_ref.kind` 使用 `broker_submission`、`broker_order`、`broker_order_event`、`broker_fill` 或 `broker_rejection` 等稳定名称。
 - Broker-native order id、account id、DOM selector、raw response dict、raw text 和 adapter-private state 不进入 `OrderIntent`、`ExecutionReport` fill fields 以外的 contract fields、`PositionState` 或 `TradeReview`。
 - M1 consumer 只能根据 `ExecutionReport.status`、fill fields、`rejection_reasons` 和 `raw_ref` 做 traceability，不得解析 broker-native status。
 
