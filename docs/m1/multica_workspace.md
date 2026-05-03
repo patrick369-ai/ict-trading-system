@@ -137,9 +137,10 @@ Project purpose:
 - `INN-39` 已由 `ict-architecture-lead` 完成规划并合入 `main@39ae85efc6774df39827d748191b0ab3d9f06fa2`。
 - `INN-40` fake / recorded LLM multi-response fixture 与 rejection taxonomy：status `done`，assignee `ict-trading-flow`，PR #33 merged as `main@e532e06dd3fee65140a12a9366ec1899cee81dff`。
 - `INN-41` recorded market data multi-symbol / timeframe / session manifest gate：status `done`，assignee `ict-qa-replay`，PR #34 merged as `main@970c3b0572cb11daf096f2e92a942c36da1f61e7`。
-- `INN-42` fake broker non-fill lifecycle 与 `raw_ref` leak guard：status `in_progress`，assignee `ict-trading-flow`，branch `m1-inn-42-fake-broker-lifecycle-guards`，run `ca0068b7-ab07-4510-861c-3a9696293e28`。
-- `INN-43` seventh-batch focused regression matrix / offline activation runbook：status `backlog`，assignee `ict-qa-replay`，branch `m1-inn-43-seventh-batch-regression-readiness`；等待 `INN-42` merged / done 后再激活。
-- 第七批 issues 均归入 M1 project `0c135ed8-8d2c-459e-a572-a1a4d95344f5`；当前 post-merge readiness baseline 为 `163 passed`，保留既有 `asyncio_mode` warning。
+- `INN-42` fake broker non-fill lifecycle 与 `raw_ref` leak guard：status `done`，assignee `ict-trading-flow`，PR #36 merged as `main@e541835e370cfdef401fb3ecb9a8cbe0517e7cb8`。
+- `INN-43` seventh-batch focused regression matrix / offline activation runbook：status `done`，assignee `ict-qa-replay`，PR #37 merged as `main@b17cd4cfadc93fced434a72069999dbf7c22c05e`。
+- `INN-43` duplicate run `e56756a1-14c8-4d50-b5cf-bb87b57b7f52` 已确认只是重复复核，未作为第二交付合并。
+- 第七批 issues 均归入 M1 project `0c135ed8-8d2c-459e-a572-a1a4d95344f5`；当前 post-merge readiness baseline 为 `171 passed`，保留既有 `asyncio_mode` warning。
 - 第七批仍只允许 fake / recorded / local evidence；真实 external LLM、live / network market data、TV paper broker、Tradovate、live broker、external API / feed、token、secret、broker account、captcha、交易权限和真实订单仍未授权。
 
 Gate 规则：
@@ -149,8 +150,9 @@ Gate 规则：
 - 切到 todo 前应再次确认 branch name、write scope、forbidden scope 和是否存在 open CCR。
 - `INN-32` 治理任务已完成 broker projection CCR 裁决；`INN-33` 已读取 `INN-30` / `INN-31` 交付物和 `INN-32` / `CCR-0003` 结论并完成验收。
 - 已完成的 `INN-35` / `INN-36` / `INN-37` / `INN-38` 不再重新激活。
-- 第七批 issue 只有用户批准并由 `Main Session Codex` 完成编排确认后，才允许从 `backlog` 切到 `todo`。
-- 不通过 issue comment 中的 agent mention 启动第七批，除非用户明确要求并由 `Main Session Codex` 执行。
+- 已完成的 `INN-39` / `INN-40` / `INN-41` / `INN-42` / `INN-43` 不再重新激活。
+- 下一批 issue 只有用户批准并由 `Main Session Codex` 完成编排确认后，才允许从 `backlog` 切到 `todo`。
+- 不通过 issue comment 中的 agent mention 启动下一批，除非用户明确要求并由 `Main Session Codex` 执行。
 
 ## 6.1 Activity Attribution
 
