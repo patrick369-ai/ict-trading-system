@@ -39,6 +39,7 @@ from ...planning import (
 )
 
 RECORDED_LLM_NARRATIVE_SCHEMA_VERSION = "m1.recorded_llm_narrative.v1"
+RECORDED_LLM_NARRATIVE_PROMPT_SCHEMA_VERSION = "m1.recorded_llm_narrative_prompt.v1"
 
 
 class RecordedLLMResponseSource(StrEnum):
@@ -46,6 +47,58 @@ class RecordedLLMResponseSource(StrEnum):
 
     FAKE = "fake"
     RECORDED = "recorded"
+
+
+class RecordedLLMNarrativeRejectionCode(StrEnum):
+    """Stable taxonomy for local fake / recorded LLM boundary rejection."""
+
+    SCHEMA_INVALID = "recorded_llm.schema_invalid"
+    ENVELOPE_MISMATCH = "recorded_llm.envelope_mismatch"
+    STALE_ENVELOPE = "recorded_llm.stale_envelope"
+    PROFILE_REQUIRED = "recorded_llm.profile_required"
+    PROFILE_UNKNOWN = "recorded_llm.profile_unknown"
+    PROFILE_INVALID = "recorded_llm.profile_invalid"
+    DIRECTION_INVALID = "recorded_llm.direction_invalid"
+    DIRECTION_CONFLICT = "recorded_llm.direction_conflict"
+    DOL_INVALID = "recorded_llm.dol_invalid"
+    DOL_UNRESOLVED = "recorded_llm.dol_unresolved"
+    SETUP_ALLOWLIST = "recorded_llm.setup_allowlist"
+    SESSION_INVALID = "recorded_llm.session_invalid"
+    REGIME_INVALID = "recorded_llm.regime_invalid"
+    PLAN_INVALID = "recorded_llm.plan_invalid"
+
+
+class RecordedLLMNarrativePrompt(BaseModel):
+    """Provider-agnostic local prompt envelope for narrative fixture review.
+
+    The envelope captures structured boundary metadata only. Prompt text is
+    intentionally outside this contract and is never executable trading input.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: Literal["m1.recorded_llm_narrative_prompt.v1"]
+    prompt_id: str
+    snapshot_id: UUID
+    created_at: datetime
+    response_schema_version: Literal["m1.recorded_llm_narrative.v1"]
+    purpose: Literal["market_narrative_plan_input"] = "market_narrative_plan_input"
+    allowed_setups: tuple[SetupModel, ...] = Field(default_factory=tuple)
+    allowed_sessions: tuple[str, ...] = Field(default_factory=tuple)
+
+    @field_validator("prompt_id")
+    @classmethod
+    def _require_prompt_id(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("prompt_id must be non-empty")
+        return value
+
+    @field_validator("created_at")
+    @classmethod
+    def _require_aware_created_at(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("created_at must be timezone-aware")
+        return value
 
 
 class RecordedLLMNarrativePayload(BaseModel):
@@ -88,6 +141,8 @@ class RecordedLLMNarrativeResponse(BaseModel):
     schema_version: Literal["m1.recorded_llm_narrative.v1"]
     source: RecordedLLMResponseSource
     response_id: str
+    prompt_id: str | None = None
+    prompt_schema_version: Literal["m1.recorded_llm_narrative_prompt.v1"] | None = None
     snapshot_id: UUID
     captured_at: datetime
     profile: RecordedLLMNarrativePayload
@@ -97,6 +152,13 @@ class RecordedLLMNarrativeResponse(BaseModel):
     def _require_response_id(cls, value: str) -> str:
         if not value.strip():
             raise ValueError("response_id must be non-empty")
+        return value
+
+    @field_validator("prompt_id")
+    @classmethod
+    def _require_prompt_id(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("prompt_id must be non-empty")
         return value
 
     @field_validator("captured_at")
@@ -137,10 +199,14 @@ class RecordedLLMNarrativeValidationResult(BaseModel):
 
 
 RecordedLLMNarrativeResponseLike = RecordedLLMNarrativeResponse | Mapping[str, Any]
+RecordedLLMNarrativePromptLike = RecordedLLMNarrativePrompt | Mapping[str, Any]
 
 
 def validate_recorded_llm_narrative_response(
     response: RecordedLLMNarrativeResponseLike,
+    *,
+    prompt: RecordedLLMNarrativePromptLike | None = None,
+    snapshot: MarketStateSnapshot | None = None,
 ) -> RecordedLLMNarrativeValidationResult:
     """Validate local LLM response evidence into ``ProfileNarrativeInput``.
 
@@ -150,13 +216,30 @@ def validate_recorded_llm_narrative_response(
     """
 
     envelope = _coerce_response(response)
+    prompt_envelope = _coerce_prompt(prompt) if prompt is not None else None
+    envelope_errors: list[str] = []
     if isinstance(envelope, list):
-        return RecordedLLMNarrativeValidationResult(rejection_reasons=envelope)
+        envelope_errors.extend(envelope)
+    if isinstance(prompt_envelope, list):
+        envelope_errors.extend(prompt_envelope)
+    if envelope_errors:
+        return RecordedLLMNarrativeValidationResult(rejection_reasons=envelope_errors)
+
+    if not isinstance(envelope, RecordedLLMNarrativeResponse):
+        raise AssertionError("recorded LLM response should be validated or rejected")
+    if prompt is not None and not isinstance(prompt_envelope, RecordedLLMNarrativePrompt):
+        raise AssertionError("recorded LLM prompt should be validated or rejected")
 
     payload = envelope.profile
     rejection_reasons: list[str] = []
     warnings = list(payload.warnings)
 
+    _validate_envelope_boundary(
+        envelope=envelope,
+        prompt=prompt_envelope,
+        snapshot=snapshot,
+        rejection_reasons=rejection_reasons,
+    )
     _validate_required_profile_fields(payload, rejection_reasons)
     draw_on_liquidity = _parse_draw_on_liquidity(
         payload.draw_on_liquidity,
@@ -199,7 +282,11 @@ def validate_recorded_llm_narrative_response(
             source=envelope.source,
             response_id=envelope.response_id,
             snapshot_id=envelope.snapshot_id,
-            rejection_reasons=_format_validation_errors("ProfileNarrativeInput", exc),
+            rejection_reasons=_format_validation_errors(
+                "ProfileNarrativeInput",
+                exc,
+                code=RecordedLLMNarrativeRejectionCode.PROFILE_INVALID,
+            ),
             warnings=warnings,
         )
 
@@ -216,6 +303,7 @@ def build_trading_plan_from_recorded_llm_response(
     *,
     snapshot: MarketStateSnapshot,
     response: RecordedLLMNarrativeResponseLike,
+    prompt: RecordedLLMNarrativePromptLike | None = None,
     risk_budget: RiskBudget,
     allowed_setups: Iterable[SetupModel],
     current_session: str,
@@ -227,17 +315,14 @@ def build_trading_plan_from_recorded_llm_response(
 ) -> TradingPlanBuildResult:
     """Run the recorded LLM boundary before delegating to the plan builder."""
 
-    validation = validate_recorded_llm_narrative_response(response)
+    validation = validate_recorded_llm_narrative_response(
+        response,
+        prompt=prompt,
+        snapshot=snapshot,
+    )
     if validation.rejected:
         return TradingPlanBuildResult(
             rejection_reasons=list(validation.rejection_reasons),
-            warnings=list(validation.warnings),
-        )
-    if validation.snapshot_id != snapshot.id:
-        return TradingPlanBuildResult(
-            rejection_reasons=[
-                "RecordedLLMResponse.snapshot_id does not match MarketStateSnapshot.id"
-            ],
             warnings=list(validation.warnings),
         )
 
@@ -245,7 +330,7 @@ def build_trading_plan_from_recorded_llm_response(
     if profile_input is None:
         raise AssertionError("accepted recorded LLM validation missing profile_input")
 
-    return build_trading_plan_from_profile_inputs(
+    result = build_trading_plan_from_profile_inputs(
         snapshot=snapshot,
         profile_input=profile_input,
         risk_budget=risk_budget,
@@ -257,6 +342,13 @@ def build_trading_plan_from_recorded_llm_response(
         invalidation_rules=invalidation_rules,
         created_at=created_at,
     )
+    if result.rejected:
+        return TradingPlanBuildResult(
+            narrative=result.narrative,
+            rejection_reasons=_taxonomize_plan_rejection_reasons(result.rejection_reasons),
+            warnings=list(result.warnings),
+        )
+    return result
 
 
 def _coerce_response(
@@ -270,41 +362,186 @@ def _coerce_response(
         return _format_validation_errors("RecordedLLMResponse", exc)
 
 
+def _coerce_prompt(
+    prompt: RecordedLLMNarrativePromptLike,
+) -> RecordedLLMNarrativePrompt | list[str]:
+    if isinstance(prompt, RecordedLLMNarrativePrompt):
+        return prompt
+    try:
+        return RecordedLLMNarrativePrompt.model_validate(prompt)
+    except ValidationError as exc:
+        return _format_validation_errors("RecordedLLMPrompt", exc)
+
+
+def _validate_envelope_boundary(
+    *,
+    envelope: RecordedLLMNarrativeResponse,
+    prompt: RecordedLLMNarrativePrompt | None,
+    snapshot: MarketStateSnapshot | None,
+    rejection_reasons: list[str],
+) -> None:
+    if (envelope.prompt_id is None) != (envelope.prompt_schema_version is None):
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.ENVELOPE_MISMATCH,
+            "RecordedLLMResponse.prompt_id and prompt_schema_version must be provided together",
+        )
+
+    if prompt is not None:
+        if envelope.prompt_id is None:
+            _append_reason(
+                rejection_reasons,
+                RecordedLLMNarrativeRejectionCode.ENVELOPE_MISMATCH,
+                "RecordedLLMResponse.prompt_id is required when prompt envelope is provided",
+            )
+        elif envelope.prompt_id != prompt.prompt_id:
+            _append_reason(
+                rejection_reasons,
+                RecordedLLMNarrativeRejectionCode.ENVELOPE_MISMATCH,
+                "RecordedLLMResponse.prompt_id does not match RecordedLLMPrompt.prompt_id",
+            )
+        if envelope.prompt_schema_version is None:
+            _append_reason(
+                rejection_reasons,
+                RecordedLLMNarrativeRejectionCode.ENVELOPE_MISMATCH,
+                "RecordedLLMResponse.prompt_schema_version is required when "
+                "prompt envelope is provided",
+            )
+        elif envelope.prompt_schema_version != prompt.schema_version:
+            _append_reason(
+                rejection_reasons,
+                RecordedLLMNarrativeRejectionCode.ENVELOPE_MISMATCH,
+                "RecordedLLMResponse.prompt_schema_version does not match "
+                "RecordedLLMPrompt.schema_version",
+            )
+        if envelope.schema_version != prompt.response_schema_version:
+            _append_reason(
+                rejection_reasons,
+                RecordedLLMNarrativeRejectionCode.ENVELOPE_MISMATCH,
+                "RecordedLLMResponse.schema_version does not match "
+                "RecordedLLMPrompt.response_schema_version",
+            )
+        if envelope.snapshot_id != prompt.snapshot_id:
+            _append_reason(
+                rejection_reasons,
+                RecordedLLMNarrativeRejectionCode.ENVELOPE_MISMATCH,
+                "RecordedLLMResponse.snapshot_id does not match RecordedLLMPrompt.snapshot_id",
+            )
+        if envelope.captured_at < prompt.created_at:
+            _append_reason(
+                rejection_reasons,
+                RecordedLLMNarrativeRejectionCode.STALE_ENVELOPE,
+                "RecordedLLMResponse.captured_at is before RecordedLLMPrompt.created_at",
+            )
+
+    if snapshot is None:
+        return
+
+    if envelope.snapshot_id != snapshot.id:
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.ENVELOPE_MISMATCH,
+            "RecordedLLMResponse.snapshot_id does not match MarketStateSnapshot.id",
+        )
+    if prompt is not None and prompt.snapshot_id != snapshot.id:
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.ENVELOPE_MISMATCH,
+            "RecordedLLMPrompt.snapshot_id does not match MarketStateSnapshot.id",
+        )
+    if envelope.captured_at < snapshot.data_watermark:
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.STALE_ENVELOPE,
+            "RecordedLLMResponse.captured_at is older than MarketStateSnapshot.data_watermark",
+        )
+    if prompt is not None and prompt.created_at < snapshot.data_watermark:
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.STALE_ENVELOPE,
+            "RecordedLLMPrompt.created_at is older than MarketStateSnapshot.data_watermark",
+        )
+    generated_at = envelope.profile.generated_at
+    if generated_at is not None and generated_at < snapshot.data_watermark:
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.STALE_ENVELOPE,
+            "RecordedLLMResponse.profile.generated_at is older than "
+            "MarketStateSnapshot.data_watermark",
+        )
+
+
 def _validate_required_profile_fields(
     payload: RecordedLLMNarrativePayload,
     rejection_reasons: list[str],
 ) -> None:
     if payload.generated_at is None:
-        rejection_reasons.append("RecordedLLMResponse.profile.generated_at is required")
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.PROFILE_REQUIRED,
+            "RecordedLLMResponse.profile.generated_at is required",
+        )
     if payload.directional_bias is None:
-        rejection_reasons.append("RecordedLLMResponse.profile.directional_bias is required")
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.DIRECTION_INVALID,
+            "RecordedLLMResponse.profile.directional_bias is required",
+        )
     elif payload.directional_bias == Direction.NEUTRAL:
-        rejection_reasons.append(
-            "RecordedLLMResponse.profile.directional_bias cannot be neutral"
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.DIRECTION_INVALID,
+            "RecordedLLMResponse.profile.directional_bias cannot be neutral",
         )
     if payload.confidence is None:
-        rejection_reasons.append("RecordedLLMResponse.profile.confidence is required")
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.PROFILE_REQUIRED,
+            "RecordedLLMResponse.profile.confidence is required",
+        )
 
     if payload.weekly_profile is None:
-        rejection_reasons.append("RecordedLLMResponse.profile.weekly_profile is required")
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.PROFILE_REQUIRED,
+            "RecordedLLMResponse.profile.weekly_profile is required",
+        )
     elif payload.weekly_profile == WeeklyProfile.UNKNOWN:
-        rejection_reasons.append(
-            "RecordedLLMResponse.profile.weekly_profile cannot be unknown"
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.PROFILE_UNKNOWN,
+            "RecordedLLMResponse.profile.weekly_profile cannot be unknown",
         )
     if payload.daily_profile is None:
-        rejection_reasons.append("RecordedLLMResponse.profile.daily_profile is required")
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.PROFILE_REQUIRED,
+            "RecordedLLMResponse.profile.daily_profile is required",
+        )
     elif payload.daily_profile == DailyProfile.UNKNOWN:
-        rejection_reasons.append(
-            "RecordedLLMResponse.profile.daily_profile cannot be unknown"
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.PROFILE_UNKNOWN,
+            "RecordedLLMResponse.profile.daily_profile cannot be unknown",
         )
 
     if payload.session_state is None:
-        rejection_reasons.append("RecordedLLMResponse.profile.session_state is required")
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.PROFILE_REQUIRED,
+            "RecordedLLMResponse.profile.session_state is required",
+        )
     if payload.market_regime is None:
-        rejection_reasons.append("RecordedLLMResponse.profile.market_regime is required")
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.PROFILE_REQUIRED,
+            "RecordedLLMResponse.profile.market_regime is required",
+        )
     elif payload.market_regime == MarketRegime.UNKNOWN:
-        rejection_reasons.append(
-            "RecordedLLMResponse.profile.market_regime cannot be unknown"
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.PROFILE_UNKNOWN,
+            "RecordedLLMResponse.profile.market_regime cannot be unknown",
         )
 
 
@@ -313,8 +550,10 @@ def _parse_draw_on_liquidity(
     rejection_reasons: list[str],
 ) -> EntityRef | Decimal | None:
     if value is None:
-        rejection_reasons.append(
-            "RecordedLLMResponse.profile.draw_on_liquidity is required"
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.DOL_INVALID,
+            "RecordedLLMResponse.profile.draw_on_liquidity is required",
         )
         return None
     if isinstance(value, EntityRef):
@@ -327,46 +566,59 @@ def _parse_draw_on_liquidity(
                 _format_validation_errors(
                     "RecordedLLMResponse.profile.draw_on_liquidity",
                     exc,
+                    code=RecordedLLMNarrativeRejectionCode.DOL_INVALID,
                 )
             )
             return None
     if isinstance(value, bool):
-        rejection_reasons.append(
-            "RecordedLLMResponse.profile.draw_on_liquidity has unsupported type bool"
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.DOL_INVALID,
+            "RecordedLLMResponse.profile.draw_on_liquidity has unsupported type bool",
         )
         return None
     if isinstance(value, Decimal):
         if value.is_finite():
             return value
-        rejection_reasons.append(
-            "RecordedLLMResponse.profile.draw_on_liquidity Decimal must be finite"
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.DOL_INVALID,
+            "RecordedLLMResponse.profile.draw_on_liquidity Decimal must be finite",
         )
         return None
     if isinstance(value, int | float | str):
         text = str(value).strip()
         if not text:
-            rejection_reasons.append(
-                "RecordedLLMResponse.profile.draw_on_liquidity cannot be empty"
+            _append_reason(
+                rejection_reasons,
+                RecordedLLMNarrativeRejectionCode.DOL_INVALID,
+                "RecordedLLMResponse.profile.draw_on_liquidity cannot be empty",
             )
             return None
         try:
             target = Decimal(text)
         except (InvalidOperation, ValueError):
-            rejection_reasons.append(
+            _append_reason(
+                rejection_reasons,
+                RecordedLLMNarrativeRejectionCode.DOL_INVALID,
                 "RecordedLLMResponse.profile.draw_on_liquidity cannot be parsed "
-                "as Decimal or EntityRef"
+                "as Decimal or EntityRef",
             )
             return None
         if not target.is_finite():
-            rejection_reasons.append(
-                "RecordedLLMResponse.profile.draw_on_liquidity Decimal must be finite"
+            _append_reason(
+                rejection_reasons,
+                RecordedLLMNarrativeRejectionCode.DOL_INVALID,
+                "RecordedLLMResponse.profile.draw_on_liquidity Decimal must be finite",
             )
             return None
         return target
 
-    rejection_reasons.append(
+    _append_reason(
+        rejection_reasons,
+        RecordedLLMNarrativeRejectionCode.DOL_INVALID,
         "RecordedLLMResponse.profile.draw_on_liquidity has unsupported type "
-        f"{type(value).__name__}"
+        f"{type(value).__name__}",
     )
     return None
 
@@ -381,24 +633,32 @@ def _validate_directional_consistency(
 
     for field_name, implied_direction in _payload_implied_directions(payload):
         if implied_direction != directional_bias:
-            rejection_reasons.append(
-                f"RecordedLLMResponse.profile.{field_name} conflicts with directional_bias"
+            _append_reason(
+                rejection_reasons,
+                RecordedLLMNarrativeRejectionCode.DIRECTION_CONFLICT,
+                f"RecordedLLMResponse.profile.{field_name} conflicts with directional_bias",
             )
 
     session_state = payload.session_state
     if session_state is None:
         return
     if session_state.direction is None:
-        rejection_reasons.append(
-            "RecordedLLMResponse.profile.session_state.direction is required"
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.DIRECTION_INVALID,
+            "RecordedLLMResponse.profile.session_state.direction is required",
         )
     elif session_state.direction == Direction.NEUTRAL:
-        rejection_reasons.append(
-            "RecordedLLMResponse.profile.session_state.direction cannot be neutral"
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.DIRECTION_INVALID,
+            "RecordedLLMResponse.profile.session_state.direction cannot be neutral",
         )
     elif session_state.direction != directional_bias:
-        rejection_reasons.append(
-            "RecordedLLMResponse.profile.session_state.direction conflicts with directional_bias"
+        _append_reason(
+            rejection_reasons,
+            RecordedLLMNarrativeRejectionCode.DIRECTION_CONFLICT,
+            "RecordedLLMResponse.profile.session_state.direction conflicts with directional_bias",
         )
 
 
@@ -433,18 +693,68 @@ def _implied_direction(
     return None
 
 
-def _format_validation_errors(prefix: str, exc: ValidationError) -> list[str]:
+def _format_validation_errors(
+    prefix: str,
+    exc: ValidationError,
+    *,
+    code: RecordedLLMNarrativeRejectionCode = (
+        RecordedLLMNarrativeRejectionCode.SCHEMA_INVALID
+    ),
+) -> list[str]:
     reasons: list[str] = []
     for error in exc.errors():
         loc = ".".join(str(part) for part in error["loc"])
         field = f"{prefix}.{loc}" if loc else prefix
-        reasons.append(f"{field}: {error['msg']}")
+        _append_reason(reasons, code, f"{field}: {error['msg']}")
     return reasons
 
 
+def _append_reason(
+    rejection_reasons: list[str],
+    code: RecordedLLMNarrativeRejectionCode,
+    detail: str,
+) -> None:
+    rejection_reasons.append(f"{code.value}: {detail}")
+
+
+def _taxonomize_plan_rejection_reasons(rejection_reasons: list[str]) -> list[str]:
+    return [
+        f"{_classify_plan_rejection_reason(reason).value}: {reason}"
+        for reason in rejection_reasons
+    ]
+
+
+def _classify_plan_rejection_reason(
+    reason: str,
+) -> RecordedLLMNarrativeRejectionCode:
+    if "allowed_setups" in reason:
+        return RecordedLLMNarrativeRejectionCode.SETUP_ALLOWLIST
+    if "draw_on_liquidity EntityRef cannot be resolved" in reason:
+        return RecordedLLMNarrativeRejectionCode.DOL_UNRESOLVED
+    if "draw_on_liquidity Decimal cannot be traced" in reason:
+        return RecordedLLMNarrativeRejectionCode.DOL_UNRESOLVED
+    if "draw_on_liquidity Decimal source is not executable" in reason:
+        return RecordedLLMNarrativeRejectionCode.DOL_UNRESOLVED
+    if "draw_on_liquidity" in reason:
+        return RecordedLLMNarrativeRejectionCode.DOL_INVALID
+    if "SessionState" in reason or "current_session" in reason or "session_no_trade" in reason:
+        return RecordedLLMNarrativeRejectionCode.SESSION_INVALID
+    if "market_regime" in reason:
+        return RecordedLLMNarrativeRejectionCode.REGIME_INVALID
+    if "direction" in reason or "directional_bias" in reason:
+        return RecordedLLMNarrativeRejectionCode.DIRECTION_INVALID
+    if "weekly_profile" in reason or "daily_profile" in reason:
+        return RecordedLLMNarrativeRejectionCode.PROFILE_INVALID
+    return RecordedLLMNarrativeRejectionCode.PLAN_INVALID
+
+
 __all__ = [
+    "RECORDED_LLM_NARRATIVE_PROMPT_SCHEMA_VERSION",
     "RECORDED_LLM_NARRATIVE_SCHEMA_VERSION",
+    "RecordedLLMNarrativePrompt",
+    "RecordedLLMNarrativePromptLike",
     "RecordedLLMNarrativePayload",
+    "RecordedLLMNarrativeRejectionCode",
     "RecordedLLMNarrativeResponse",
     "RecordedLLMNarrativeResponseLike",
     "RecordedLLMNarrativeValidationResult",

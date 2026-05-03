@@ -6,6 +6,7 @@ Run with:
 
 from __future__ import annotations
 
+from datetime import timedelta
 from decimal import Decimal
 from typing import cast
 from uuid import uuid4
@@ -15,7 +16,9 @@ import pytest
 # isort: off
 # Keep planning.flow before order/risk modules; package imports currently have a cycle.
 from ict_trader.adapters.llm import (
+    RECORDED_LLM_NARRATIVE_PROMPT_SCHEMA_VERSION,
     RECORDED_LLM_NARRATIVE_SCHEMA_VERSION,
+    RecordedLLMNarrativeRejectionCode,
     build_trading_plan_from_recorded_llm_response,
 )
 from ict_trader.core import SetupModel
@@ -111,57 +114,143 @@ def test_fake_llm_response_reaches_ote_paper_sim_execution() -> None:
 def test_fake_recorded_llm_response_rejections_fail_closed_before_flow() -> None:
     fixture = m1_unicorn_bullish_replay_fixture()
     snapshot = fixture.build_snapshot()
+    prompt = _prompt(snapshot, SetupModel.UNICORN)
     missing_ref = EntityRef(kind="bsl", id=uuid4(), context="market_structure")
 
     missing_direction = _profile(snapshot)
     del missing_direction["directional_bias"]
 
+    schema_missing = _recorded_response(snapshot, prompt=prompt)
+    del schema_missing["schema_version"]
+
     cases = [
         (
+            "schema missing",
+            schema_missing,
+            RecordedLLMNarrativeRejectionCode.SCHEMA_INVALID,
+            "RecordedLLMResponse.schema_version",
+            [SetupModel.UNICORN],
+            [SetupModel.UNICORN],
+            prompt,
+        ),
+        (
             "missing direction",
-            _recorded_response(snapshot, profile=missing_direction),
+            _recorded_response(snapshot, prompt=prompt, profile=missing_direction),
+            RecordedLLMNarrativeRejectionCode.DIRECTION_INVALID,
             "directional_bias is required",
+            [SetupModel.UNICORN],
+            [SetupModel.UNICORN],
+            prompt,
         ),
         (
             "profile unknown",
-            _recorded_response(snapshot, weekly_profile="unknown"),
+            _recorded_response(snapshot, prompt=prompt, weekly_profile="unknown"),
+            RecordedLLMNarrativeRejectionCode.PROFILE_UNKNOWN,
             "weekly_profile cannot be unknown",
+            [SetupModel.UNICORN],
+            [SetupModel.UNICORN],
+            prompt,
         ),
         (
             "direction conflict",
-            _recorded_response(snapshot, daily_profile="T2_TREND_BEARISH_OHLC"),
+            _recorded_response(
+                snapshot,
+                prompt=prompt,
+                daily_profile="T2_TREND_BEARISH_OHLC",
+            ),
+            RecordedLLMNarrativeRejectionCode.DIRECTION_CONFLICT,
             "daily_profile conflicts with directional_bias",
+            [SetupModel.UNICORN],
+            [SetupModel.UNICORN],
+            prompt,
         ),
         (
             "unparseable DOL",
             _recorded_response(
                 snapshot,
+                prompt=prompt,
                 draw_on_liquidity="buy side liquidity above the high",
             ),
+            RecordedLLMNarrativeRejectionCode.DOL_INVALID,
             "draw_on_liquidity cannot be parsed",
+            [SetupModel.UNICORN],
+            [SetupModel.UNICORN],
+            prompt,
         ),
         (
             "unresolved DOL",
             _recorded_response(
                 snapshot,
+                prompt=prompt,
                 draw_on_liquidity=missing_ref.model_dump(mode="json"),
             ),
+            RecordedLLMNarrativeRejectionCode.DOL_UNRESOLVED,
             "draw_on_liquidity EntityRef cannot be resolved",
+            [SetupModel.UNICORN],
+            [SetupModel.UNICORN],
+            prompt,
+        ),
+        (
+            "unsupported setup",
+            _recorded_response(snapshot, prompt=prompt),
+            RecordedLLMNarrativeRejectionCode.SETUP_ALLOWLIST,
+            "allowed_setups missing required setup(s): UNICORN",
+            [SetupModel.OTE],
+            [SetupModel.UNICORN],
+            prompt,
+        ),
+        (
+            "stale envelope",
+            _recorded_response(
+                snapshot,
+                prompt=prompt,
+                captured_at=snapshot.data_watermark - timedelta(minutes=1),
+                generated_at=(
+                    snapshot.data_watermark - timedelta(minutes=1)
+                ).isoformat(),
+            ),
+            RecordedLLMNarrativeRejectionCode.STALE_ENVELOPE,
+            "older than MarketStateSnapshot.data_watermark",
+            [SetupModel.UNICORN],
+            [SetupModel.UNICORN],
+            prompt,
+        ),
+        (
+            "mismatched envelope",
+            _recorded_response(snapshot, prompt=prompt, prompt_id="different-prompt"),
+            RecordedLLMNarrativeRejectionCode.ENVELOPE_MISMATCH,
+            "prompt_id does not match",
+            [SetupModel.UNICORN],
+            [SetupModel.UNICORN],
+            prompt,
         ),
         (
             "no-trade regime",
-            _recorded_response(snapshot, market_regime="no_trade"),
+            _recorded_response(snapshot, prompt=prompt, market_regime="no_trade"),
+            RecordedLLMNarrativeRejectionCode.REGIME_INVALID,
             "MarketNarrative.market_regime is no_trade",
+            [SetupModel.UNICORN],
+            [SetupModel.UNICORN],
+            prompt,
         ),
     ]
 
-    for name, response, expected_reason in cases:
+    for (
+        name,
+        response,
+        code,
+        expected_reason,
+        allowed_setups,
+        required_setups,
+        case_prompt,
+    ) in cases:
         plan_build = build_trading_plan_from_recorded_llm_response(
             snapshot=snapshot,
             response=response,
+            prompt=case_prompt,
             risk_budget=_risk_budget(),
-            allowed_setups=[SetupModel.UNICORN],
-            required_setups=[SetupModel.UNICORN],
+            allowed_setups=allowed_setups,
+            required_setups=required_setups,
             current_session="NY",
             allowed_sessions=["NY"],
         )
@@ -169,7 +258,7 @@ def test_fake_recorded_llm_response_rejections_fail_closed_before_flow() -> None
             _fail("plan", f"{name} should reject, got {plan_build.status}")
         if plan_build.plan is not None:
             _fail("plan", f"{name} produced executable TradingPlan")
-        if not any(expected_reason in reason for reason in plan_build.rejection_reasons):
+        if not _has_reason(plan_build.rejection_reasons, code, expected_reason):
             _fail("plan", f"{name} missing rejection reason: {plan_build.rejection_reasons}")
 
         flow_result = run_unicorn_trading_flow(snapshot, plan_build.plan, decided_at=snapshot.as_of)
@@ -189,9 +278,11 @@ def _build_plan_from_recorded_response(
     setup_model: SetupModel,
     source: str,
 ) -> TradingPlanBuildResult:
+    prompt = _prompt(snapshot, setup_model)
     return build_trading_plan_from_recorded_llm_response(
         snapshot=snapshot,
-        response=_recorded_response(snapshot, source=source),
+        response=_recorded_response(snapshot, source=source, prompt=prompt),
+        prompt=prompt,
         risk_budget=_risk_budget(),
         allowed_setups=[setup_model],
         required_setups=[setup_model],
@@ -205,17 +296,30 @@ def _recorded_response(
     *,
     source: str = "recorded",
     snapshot_id: object | None = None,
+    prompt: dict[str, object] | None = None,
+    prompt_id: object | None = None,
+    prompt_schema_version: object | None = None,
+    captured_at: object | None = None,
     profile: dict[str, object] | None = None,
     **profile_overrides: object,
 ) -> dict[str, object]:
-    return {
+    response = {
         "schema_version": RECORDED_LLM_NARRATIVE_SCHEMA_VERSION,
         "source": source,
         "response_id": f"{source}-m1-narrative-fixture",
         "snapshot_id": snapshot_id or snapshot.id,
-        "captured_at": snapshot.as_of.isoformat(),
+        "captured_at": _format_dt(captured_at or snapshot.as_of),
         "profile": profile if profile is not None else _profile(snapshot, **profile_overrides),
     }
+    if prompt is not None:
+        response["prompt_id"] = prompt_id or prompt["prompt_id"]
+        response["prompt_schema_version"] = (
+            prompt_schema_version or prompt["schema_version"]
+        )
+    elif prompt_id is not None or prompt_schema_version is not None:
+        response["prompt_id"] = prompt_id
+        response["prompt_schema_version"] = prompt_schema_version
+    return response
 
 
 def _profile(
@@ -254,6 +358,18 @@ def _profile(
     }
     profile.update(overrides)
     return profile
+
+
+def _prompt(snapshot: MarketStateSnapshot, setup_model: SetupModel) -> dict[str, object]:
+    return {
+        "schema_version": RECORDED_LLM_NARRATIVE_PROMPT_SCHEMA_VERSION,
+        "prompt_id": f"{setup_model.value.lower()}-m1-narrative-prompt",
+        "snapshot_id": snapshot.id,
+        "created_at": snapshot.as_of.isoformat(),
+        "response_schema_version": RECORDED_LLM_NARRATIVE_SCHEMA_VERSION,
+        "allowed_setups": [setup_model.value],
+        "allowed_sessions": ["NY"],
+    }
 
 
 def _risk_budget() -> RiskBudget:
@@ -322,3 +438,18 @@ def _require_ready_flow(
 
 def _fail(stage: str, message: str) -> None:
     pytest.fail(f"[{stage}] {message}")
+
+
+def _has_reason(
+    reasons: list[str],
+    code: RecordedLLMNarrativeRejectionCode,
+    detail: str,
+) -> bool:
+    prefix = f"{code.value}:"
+    return any(reason.startswith(prefix) and detail in reason for reason in reasons)
+
+
+def _format_dt(value: object) -> str:
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value)

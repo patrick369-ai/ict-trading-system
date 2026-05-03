@@ -104,14 +104,36 @@ No-go:
 `INN-39` 规划的第七批仍不是外部真实服务授权。所有 issue 均保持 `backlog`，只有用户批准并由
 `Main Session Codex` 完成 activation 后才允许切到 `todo`。
 
-Planned gates:
+Seventh-batch gates:
 
-| Gate | Issue | Planned local command | Required offline evidence |
+| Gate | Issue | Local command | Required offline evidence |
 | --- | --- | --- | --- |
 | LLM multi-response fixture / rejection taxonomy | `INN-40` | `python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py` | multiple fake / recorded responses -> `ProfileNarrativeInput` -> `TradingPlanBuildResult`; stable rejection taxonomy; no provider call |
 | recorded market data matrix | `INN-41` | `python -m pytest tests/unit/data_pipeline/test_recorded_external_source.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py` | multi-symbol / multi-timeframe recorded payload -> canonical `CandleSeries`; session / watermark / manifest failures keep `[data]` fail-closed |
 | fake broker lifecycle guards | `INN-42` | `python -m pytest tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_fake_broker_projection_gate.py` | fake adapter-local lifecycle evidence -> `ExecutionReport(source="broker")`; non-fill statuses do not open position; `raw_ref` / leak guards |
 | seventh-batch regression readiness | `INN-43` | `python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance` | focused matrix covering `INN-40` / `INN-41` / `INN-42` plus sixth-batch M1 lifecycle / execution / observability coverage |
+
+`INN-40` local taxonomy codes are stable `[plan]` triage prefixes:
+
+```text
+recorded_llm.schema_invalid
+recorded_llm.envelope_mismatch
+recorded_llm.stale_envelope
+recorded_llm.profile_required
+recorded_llm.profile_unknown
+recorded_llm.profile_invalid
+recorded_llm.direction_invalid
+recorded_llm.direction_conflict
+recorded_llm.dol_invalid
+recorded_llm.dol_unresolved
+recorded_llm.setup_allowlist
+recorded_llm.session_invalid
+recorded_llm.regime_invalid
+recorded_llm.plan_invalid
+```
+
+这些 code 只用于 fake / recorded local LLM boundary 的可审查 rejection reason，不代表真实
+external LLM provider 已接入。
 
 Activation order:
 
@@ -193,6 +215,12 @@ Fake / recorded LLM narrative boundary gate:
 
 ```bash
 python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py
+```
+
+INN-40 focused variant with planning builder coverage:
+
+```bash
+python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py
 ```
 
 Local historical data ingestion gate:
