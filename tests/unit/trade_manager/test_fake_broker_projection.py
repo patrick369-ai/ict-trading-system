@@ -19,6 +19,7 @@ from ict_trader.execution_engine import (
     ExecutionReport,
     ExecutionReportStatus,
     ExecutionSource,
+    project_fake_broker_evidence_sequence_to_execution_reports,
     project_fake_broker_evidence_to_execution_report,
 )
 from ict_trader.market_structure.models import EntityRef
@@ -32,6 +33,7 @@ from ict_trader.risk_engine import RiskDecision, RiskDecisionStatus
 from ict_trader.trade_manager import (
     PositionStatus,
     build_position_state_from_execution_report,
+    build_position_state_from_execution_reports,
 )
 # isort: on
 
@@ -113,6 +115,78 @@ def test_partially_filled_fake_broker_evidence_projects_to_partial_position() ->
     assert report.ref in position.lifecycle_events
 
 
+def test_duplicate_fake_broker_fill_sequence_projects_one_report_and_one_open_position() -> None:
+    order_intent, risk_decision = _ready_order_and_approved_risk()
+    first_fill = _fill_evidence(order_intent, quantity=order_intent.quantity)
+    duplicate_fill = first_fill.model_copy(
+        update={
+            "id": uuid4(),
+            "observed_at": NOW + timedelta(minutes=2),
+            "filled_at": NOW + timedelta(seconds=90),
+        }
+    )
+
+    reports = project_fake_broker_evidence_sequence_to_execution_reports(
+        order_intent,
+        risk_decision,
+        [first_fill, first_fill, duplicate_fill],
+    )
+    filled_reports = [
+        report for report in reports if report.status == ExecutionReportStatus.FILLED
+    ]
+    position = build_position_state_from_execution_reports(
+        order_intent,
+        risk_decision,
+        [*reports, *reports],
+    )
+
+    assert len(reports) == 1
+    assert len(filled_reports) == 1
+    assert filled_reports[0].raw_ref == first_fill.ref
+    assert position.status == PositionStatus.OPEN
+    assert position.opened_at == filled_reports[0].filled_at
+    assert position.avg_entry_price == filled_reports[0].avg_fill_price
+    assert position.lifecycle_events.count(filled_reports[0].ref) == 1
+
+
+def test_duplicate_partial_fake_broker_sequence_projects_one_partial_position() -> None:
+    order_intent, risk_decision = _ready_order_and_approved_risk()
+    first_partial = _fill_evidence(
+        order_intent,
+        status=FakeBrokerEvidenceStatus.PARTIALLY_FILLED,
+        quantity=Decimal("0.5"),
+    )
+    duplicate_partial = first_partial.model_copy(
+        update={
+            "id": uuid4(),
+            "observed_at": NOW + timedelta(minutes=2),
+            "filled_at": NOW + timedelta(seconds=90),
+        }
+    )
+
+    reports = project_fake_broker_evidence_sequence_to_execution_reports(
+        order_intent,
+        risk_decision,
+        [first_partial, duplicate_partial, first_partial],
+    )
+    partial_reports = [
+        report
+        for report in reports
+        if report.status == ExecutionReportStatus.PARTIALLY_FILLED
+    ]
+    position = build_position_state_from_execution_reports(
+        order_intent,
+        risk_decision,
+        [*reports, *reports],
+    )
+
+    assert len(reports) == 1
+    assert len(partial_reports) == 1
+    assert partial_reports[0].raw_ref == first_partial.ref
+    assert position.status == PositionStatus.PARTIAL
+    assert position.lifecycle_events.count(partial_reports[0].ref) == 1
+
+
 def test_fake_broker_command_request_fails_closed_before_acceptance() -> None:
     order_intent, risk_decision = _ready_order_and_approved_risk(
         order_status=OrderIntentStatus.SUBMITTED,
@@ -177,6 +251,40 @@ def test_fake_broker_command_accepted_projects_to_accepted_without_opening_posit
     assert position.opened_at is None
     assert position.avg_entry_price is None
     assert report.ref in position.lifecycle_events
+
+
+def test_out_of_order_accepted_fake_broker_sequence_projects_accepted_without_opening() -> None:
+    order_intent, risk_decision = _ready_order_and_approved_risk(
+        order_status=OrderIntentStatus.SUBMITTED,
+    )
+    command_accepted = _evidence(
+        order_intent,
+        kind=FakeBrokerEvidenceKind.BROKER_SUBMISSION,
+        status=FakeBrokerEvidenceStatus.COMMAND_ACCEPTED,
+    )
+    order_confirmed = _evidence(
+        order_intent,
+        status=FakeBrokerEvidenceStatus.ORDER_CONFIRMED,
+    ).model_copy(update={"observed_at": NOW + timedelta(minutes=2)})
+
+    reports = project_fake_broker_evidence_sequence_to_execution_reports(
+        order_intent,
+        risk_decision,
+        [order_confirmed, command_accepted],
+    )
+    position = build_position_state_from_execution_reports(
+        order_intent,
+        risk_decision,
+        reports,
+    )
+
+    assert len(reports) == 1
+    assert reports[0].status == ExecutionReportStatus.ACCEPTED
+    assert reports[0].raw_ref == order_confirmed.ref
+    assert reports[0].filled_quantity is None
+    assert position.status == PositionStatus.SUBMITTED
+    assert position.opened_at is None
+    assert reports[0].ref in position.lifecycle_events
 
 
 def test_fake_broker_command_rejected_sanitizes_private_rejection_reasons() -> None:
@@ -307,6 +415,76 @@ def test_non_fill_fake_broker_evidence_does_not_open_position(
             "NONFILL-STATE-LEAK-SENTINEL",
         ],
     )
+
+
+@pytest.mark.parametrize(
+    ("terminal_status", "terminal_kind", "expected_report_status", "expected_position_status"),
+    [
+        (
+            FakeBrokerEvidenceStatus.BROKER_REJECTED,
+            FakeBrokerEvidenceKind.BROKER_REJECTION,
+            ExecutionReportStatus.REJECTED,
+            PositionStatus.INVALIDATED,
+        ),
+        (
+            FakeBrokerEvidenceStatus.CANCELLED,
+            FakeBrokerEvidenceKind.BROKER_ORDER_EVENT,
+            ExecutionReportStatus.CANCELLED,
+            PositionStatus.CANCELLED,
+        ),
+        (
+            FakeBrokerEvidenceStatus.EXPIRED,
+            FakeBrokerEvidenceKind.BROKER_ORDER_EVENT,
+            ExecutionReportStatus.EXPIRED,
+            PositionStatus.INVALIDATED,
+        ),
+    ],
+)
+def test_out_of_order_terminal_fake_broker_sequence_never_projects_late_fill(
+    terminal_status: FakeBrokerEvidenceStatus,
+    terminal_kind: FakeBrokerEvidenceKind,
+    expected_report_status: ExecutionReportStatus,
+    expected_position_status: PositionStatus,
+) -> None:
+    order_intent, risk_decision = _ready_order_and_approved_risk(
+        order_status=OrderIntentStatus.SUBMITTED,
+    )
+    late_fill = _fill_evidence(
+        order_intent,
+        quantity=order_intent.quantity,
+    ).model_copy(
+        update={
+            "observed_at": NOW + timedelta(minutes=2),
+            "filled_at": NOW + timedelta(seconds=90),
+        }
+    )
+    terminal_evidence = _evidence(
+        order_intent,
+        kind=terminal_kind,
+        status=terminal_status,
+        status_reasons=["terminal broker state before fill"],
+    )
+
+    reports = project_fake_broker_evidence_sequence_to_execution_reports(
+        order_intent,
+        risk_decision,
+        [late_fill, terminal_evidence],
+    )
+    position = build_position_state_from_execution_reports(
+        order_intent,
+        risk_decision,
+        reports,
+    )
+
+    assert len(reports) == 1
+    assert reports[0].status == expected_report_status
+    assert reports[0].raw_ref == terminal_evidence.ref
+    assert reports[0].filled_at is None
+    assert reports[0].filled_quantity is None
+    assert reports[0].avg_fill_price is None
+    assert position.status == expected_position_status
+    assert position.opened_at is None
+    assert reports[0].ref in position.lifecycle_events
 
 
 @pytest.mark.parametrize(

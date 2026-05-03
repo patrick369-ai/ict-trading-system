@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Iterable
 
 from ..market_structure.models import EntityRef
 from .models import PositionState, PositionStatus, TradeReview
@@ -168,16 +168,64 @@ def build_position_state_from_execution_report(
     *,
     lifecycle_events: list[EntityRef] | None = None,
 ) -> PositionState:
-    """Derive paper-sim position state from an accepted ``ExecutionReport`` contract."""
+    """Derive a position state from one accepted ``ExecutionReport`` contract."""
 
+    return build_position_state_from_execution_reports(
+        order_intent,
+        risk_decision,
+        [execution_report],
+        lifecycle_events=lifecycle_events,
+    )
+
+
+def build_position_state_from_execution_reports(
+    order_intent: OrderIntent,
+    risk_decision: RiskDecision,
+    execution_reports: Iterable[ExecutionReport],
+    *,
+    lifecycle_events: list[EntityRef] | None = None,
+) -> PositionState:
+    """Derive one idempotent position state from one or more execution reports."""
+
+    position_state = build_position_state_from_order_intent(
+        order_intent,
+        risk_decision,
+        lifecycle_events=lifecycle_events,
+    )
+    for execution_report in execution_reports:
+        position_state = apply_execution_report_to_position_state(
+            position_state,
+            order_intent,
+            risk_decision,
+            execution_report,
+        )
+    return position_state
+
+
+def apply_execution_report_to_position_state(
+    position_state: PositionState,
+    order_intent: OrderIntent,
+    risk_decision: RiskDecision,
+    execution_report: ExecutionReport,
+) -> PositionState:
+    """Apply an execution report to an existing position state idempotently."""
+
+    _require_position_order_link(position_state, order_intent)
     _require_execution_order_link(execution_report, order_intent)
-    execution_events = _execution_lifecycle_events(execution_report, lifecycle_events)
-    initial = build_position_state_from_order_intent(order_intent, risk_decision)
+    if execution_report.ref in position_state.lifecycle_events:
+        return position_state
+
+    execution_events = _execution_lifecycle_events(execution_report, None)
 
     if execution_report.status == _EXECUTION_FILLED:
-        _require_execution_fill_can_open(initial, order_intent, risk_decision)
+        if position_state.status not in {PositionStatus.PLANNED, PositionStatus.SUBMITTED}:
+            return _replace_position_state(
+                position_state,
+                lifecycle_events=_merge_events(position_state, execution_events),
+            )
+        _require_execution_fill_can_open(position_state, order_intent, risk_decision)
         return mark_position_open(
-            initial,
+            position_state,
             order_intent,
             risk_decision,
             opened_at=execution_report.filled_at,
@@ -186,37 +234,48 @@ def build_position_state_from_execution_report(
         )
 
     if execution_report.status == _EXECUTION_PARTIALLY_FILLED:
-        _require_execution_fill_can_open(initial, order_intent, risk_decision)
+        if position_state.status not in {PositionStatus.PLANNED, PositionStatus.SUBMITTED}:
+            return _replace_position_state(
+                position_state,
+                lifecycle_events=_merge_events(position_state, execution_events),
+            )
+        _require_execution_fill_can_open(position_state, order_intent, risk_decision)
         return _replace_position_state(
-            initial,
+            position_state,
             status=PositionStatus.PARTIAL,
             opened_at=execution_report.filled_at,
             avg_entry_price=execution_report.avg_fill_price,
-            lifecycle_events=_merge_events(initial, execution_events),
+            lifecycle_events=_merge_events(position_state, execution_events),
         )
 
     if execution_report.status == _EXECUTION_ACCEPTED:
-        if initial.status == PositionStatus.PLANNED:
-            return mark_position_submitted(initial, lifecycle_events=execution_events)
-        if initial.status == PositionStatus.SUBMITTED:
-            return _replace_position_state(
-                initial,
-                lifecycle_events=_merge_events(initial, execution_events),
-            )
-        return mark_position_invalidated(initial, lifecycle_events=execution_events)
+        if position_state.status == PositionStatus.PLANNED:
+            return mark_position_submitted(position_state, lifecycle_events=execution_events)
+        return _replace_position_state(
+            position_state,
+            lifecycle_events=_merge_events(position_state, execution_events),
+        )
 
     if execution_report.status == _EXECUTION_CANCELLED:
-        if initial.status in {PositionStatus.PLANNED, PositionStatus.SUBMITTED}:
-            return mark_position_cancelled(initial, lifecycle_events=execution_events)
-        if initial.status == PositionStatus.CANCELLED:
-            return _replace_position_state(
-                initial,
-                lifecycle_events=_merge_events(initial, execution_events),
-            )
-        return mark_position_invalidated(initial, lifecycle_events=execution_events)
+        if position_state.status in {PositionStatus.PLANNED, PositionStatus.SUBMITTED}:
+            return mark_position_cancelled(position_state, lifecycle_events=execution_events)
+        return _replace_position_state(
+            position_state,
+            lifecycle_events=_merge_events(position_state, execution_events),
+        )
 
     if execution_report.status in {_EXECUTION_REJECTED, _EXECUTION_EXPIRED}:
-        return mark_position_invalidated(initial, lifecycle_events=execution_events)
+        if position_state.status in {PositionStatus.PLANNED, PositionStatus.SUBMITTED}:
+            return mark_position_invalidated(position_state, lifecycle_events=execution_events)
+        if position_state.status == PositionStatus.INVALIDATED:
+            return _replace_position_state(
+                position_state,
+                lifecycle_events=_merge_events(position_state, execution_events),
+            )
+        return _replace_position_state(
+            position_state,
+            lifecycle_events=_merge_events(position_state, execution_events),
+        )
 
     raise ValueError(f"unsupported ExecutionReport.status: {execution_report.status}")
 
@@ -365,7 +424,11 @@ def _merge_events(
     position_state: PositionState,
     lifecycle_events: list[EntityRef] | None,
 ) -> list[EntityRef]:
-    return [*position_state.lifecycle_events, *list(lifecycle_events or [])]
+    events = list(position_state.lifecycle_events)
+    for event in list(lifecycle_events or []):
+        if event not in events:
+            events.append(event)
+    return events
 
 
 def _execution_lifecycle_events(
@@ -379,7 +442,9 @@ def _execution_lifecycle_events(
 
 
 __all__ = [
+    "apply_execution_report_to_position_state",
     "build_position_state_from_execution_report",
+    "build_position_state_from_execution_reports",
     "build_position_state_from_order_intent",
     "build_trade_review_skeleton",
     "mark_position_cancelled",
