@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v14 through `INN-48`; eighth-batch offline work orders complete
+Status: Draft v15 through `INN-49`; ninth-batch offline candidate work orders proposed
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -21,7 +21,8 @@ Update 2026-05-03:
 - 第七批 `INN-40` LLM multi-response fixture / rejection taxonomy、`INN-41` recorded market data matrix、`INN-42` fake broker lifecycle guards、`INN-43` seventh-batch regression readiness 已完成并合入 main。第七批 completion handoff 为 `main@9f99a5038788339f9966040cd73718fa92debb1e`；主会话阶段存档 PR #39 后最新 review baseline 为 `main@7a91f78b687b32982bb701f78d39a020c8559ae5`，readiness baseline 为 `171 passed`，保留 1 个既有 `asyncio_mode` warning。
 - `INN-44` 由 `ict-architecture-lead` 于 2026-05-03 12:58:11 CST 启动，负责收口第七批完成态并规划第八批 offline candidate work orders。`INN-44` 不创建或启动实现类 issue，只给出建议的 `INN-45` / `INN-46` / `INN-47` / `INN-48` 列表，等待 `Main Session Codex` 后续 review / activation。
 - `INN-44` 已由 `Main Session Codex` review / merge as PR #40, `main@b4db3047a255f658c6b99fdcb8d1584245b02f2f`。主会话于 2026-05-03 13:17:58 CST 创建第八批 `INN-45` / `INN-46` / `INN-47` / `INN-48`，并按写域顺序激活、review、merge。
-- 第八批 `INN-45` offline LLM orchestration、`INN-46` recorded vendor normalization、`INN-47` fake broker command lifecycle、`INN-48` focused regression readiness 已全部完成并合入 `main@35fb613bb59170797069bed12c205836e2720773`。主线 readiness baseline 为 `186 passed`，保留 1 个既有 `asyncio_mode` warning。
+- 第八批 `INN-45` offline LLM orchestration、`INN-46` recorded vendor normalization、`INN-47` fake broker command lifecycle、`INN-48` focused regression readiness 已全部完成并合入；PR #42 through #47 均已核对为 merged。最新主线为 completion handoff `main@a8c0485c1627bd2b34fa2daf1beccda73fae479a`，主线 readiness baseline 为 `186 passed`，保留 1 个既有 `asyncio_mode` warning。
+- `INN-49` 由 `ict-architecture-lead` 于 2026-05-03 14:14:19 CST 确认最新时间后启动，只负责收口第八批完成态、复核 readiness、规划下一批 offline / deterministic / fake / recorded / local candidate work orders，并更新治理台账；不创建或启动实现类 issue。
 
 ## 1. Branch Rules
 
@@ -67,6 +68,11 @@ m1-inn-45-offline-llm-orchestration-harness
 m1-inn-46-recorded-vendor-data-normalization
 m1-inn-47-fake-broker-command-lifecycle
 m1-inn-48-eighth-batch-regression-readiness
+m1-inn-49-next-batch-planning
+m1-inn-50-offline-llm-provider-preflight
+m1-inn-51-recorded-session-continuity-gate
+m1-inn-52-fake-broker-idempotency-guard
+m1-inn-53-ninth-batch-regression-readiness
 ```
 
 如果远端和本地 Git ref namespace 明确支持目录型分支，也可以使用 `m1/inn-15-contracts` 这种形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。
@@ -2102,5 +2108,272 @@ Failure Stage Attribution:
 - `[order]`: `OrderIntent` ready / rejected guard。
 - `[execution]`: fake broker command projection、`ExecutionReport` validation、raw-ref / leak guard。
 - `[position]`: filled / partial / non-fill lifecycle guard。
+- `[review]`: traceability through plan / setup / candidate / risk / order / execution / position。
+- `observability`: replay audit summaries and trace ids。
+
+## 39. Work Order INN-49
+
+Title: `[M1][LEAD] 收口第八批并规划下一批 offline work orders`
+
+Activity Actor: `ict-architecture-lead`
+
+Approved By: User
+
+Owner: `ict-architecture-lead`
+
+Issue ID: `dc14f426-f518-49c3-9f63-0304e09b31ce`
+
+Status: planning handoff prepared; implementation candidates are not created or activated by this issue
+
+Branch: `m1-inn-49-next-batch-planning`
+
+Current task time confirmed: 2026-05-03 14:14:19 CST / `2026-05-03T14:14:19+08:00`
+
+### 39.1 Goal
+
+收口第八批完成事实，复核 `main@a8c0485c1627bd2b34fa2daf1beccda73fae479a` readiness，并规划下一批仍保持 offline、deterministic、fake / recorded / local evidence 的候选 work orders。该 issue 只做架构治理、文档和 Multica 台账，不做 production implementation，不接真实外部依赖。
+
+### 39.2 Completion Facts Reviewed
+
+- Latest main baseline: `main@a8c0485c1627bd2b34fa2daf1beccda73fae479a` (`Record eighth-batch completion handoff`)。
+- PR #42: `INN-45: Add offline LLM orchestration harness`，MERGED，merge commit `a5ee5098761948025687d893807fdc2e7c7f0907`。
+- PR #43: `INN-46: Harden recorded vendor data normalization`，MERGED，merge commit `61ac636de77f65db1c642f8ebca954d1bae1ec1c`。
+- PR #44: `INN-47: Harden fake broker command lifecycle projection`，MERGED，merge commit `fd07875de2df7ba9cf79c1190e34c6c8f443407a`。
+- PR #45: eighth-batch midpoint stage archive，MERGED，merge commit `d632ea9a568883b6e1c6b78c54db17bfcb352f49`。
+- PR #46: `Document eighth-batch regression readiness`，MERGED，merge commit `35fb613bb59170797069bed12c205836e2720773`。
+- PR #47: `Record eighth-batch completion handoff`，MERGED，merge commit `a8c0485c1627bd2b34fa2daf1beccda73fae479a`。
+- Multica `INN-44` / `INN-45` / `INN-46` / `INN-47` / `INN-48` 均已核对为 `done`。
+- Current readiness baseline remains: `python -m pytest tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance -q` -> `186 passed, 1 warning`。
+
+### 39.3 Write Scope
+
+- `docs/m1/work_orders.md`
+- `docs/m1/multica_workspace.md`
+- `docs/m1/architecture_lead_memory.md`
+- `docs/m1/contract_change_requests.md`
+- optional `docs/session_breaks/` planning handoff
+- Multica issue comment / status
+
+### 39.4 Forbidden
+
+- 不调用 external LLM provider。
+- 不接 live / network market data、MCP realtime、broker feed 或外部数据库。
+- 不实现 TV paper broker、Tradovate、live broker、external broker / market data API 或真实订单。
+- 不处理 token、secret、vendor account、broker account、captcha、订阅权限、交易权限。
+- 不改 production code，不改 tests，不私改跨 context contract。
+- 不创建或启动实现类 issue；只给候选 work orders，等待 `Main Session Codex` review / activation。
+
+### 39.5 Acceptance
+
+- `main@a8c0485`、PR #42 through #47 和 `INN-44` through `INN-48` 完成态写入治理台账。
+- 下一批候选 work orders 均写明 owner、branch、write scope、forbidden scope、activation guard、acceptance 和 failure-stage attribution。
+- 下一批仍保持 fake / recorded / local boundary，除非用户单独批准真实外部依赖。
+- 当前判断无需新增 CCR；若候选实施中需要新增 contract 字段或改变状态语义，必须先提交 CCR。
+- 在 `INN-49` 留中文结果评论并切到 review，不自行 merge。
+
+## 40. Ninth-Batch Candidate Work Orders
+
+Activity Actor: `ict-architecture-lead`
+
+Planning status: candidate only. `INN-49` does not create, assign, mention-trigger or activate these issues. `Main Session Codex` must review this section, create concrete Multica issues if approved, set branch / write scope, and decide activation order.
+
+Ninth-batch candidate issue list:
+
+| Candidate | Title | Proposed Owner | Proposed Branch | Status |
+| --- | --- | --- | --- | --- |
+| `INN-50` | `[M1][NARRATIVE] 建立 offline LLM provider preflight / redaction gate` | `ict-trading-flow` | `m1-inn-50-offline-llm-provider-preflight` | candidate only; no issue created |
+| `INN-51` | `[M1][DATA] 扩展 recorded session continuity 与 snapshot hydration gate` | `ict-qa-replay` | `m1-inn-51-recorded-session-continuity-gate` | candidate only; no issue created |
+| `INN-52` | `[M1][EXECUTION] 强化 fake broker idempotency / out-of-order command guard` | `ict-trading-flow` | `m1-inn-52-fake-broker-idempotency-guard` | candidate only; no issue created |
+| `INN-53` | `[M1][QA] 建立第九批 focused regression matrix 与 offline activation runbook` | `ict-qa-replay` | `m1-inn-53-ninth-batch-regression-readiness` | candidate only; no issue created |
+
+Candidate batch rule: the next batch remains offline、deterministic、fake / recorded / local. It does not authorize real external LLM calls、live / network market data、MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API / feed、tokens、secrets、vendor account、broker account、captcha、trading permission or real orders.
+
+### 40.1 Suggested Issue INN-50
+
+Title: `[M1][NARRATIVE] 建立 offline LLM provider preflight / redaction gate`
+
+Owner: `ict-trading-flow`，Architecture Lead review narrative / plan contract boundary
+
+Branch: `m1-inn-50-offline-llm-provider-preflight`
+
+Write Scope:
+
+- `src/ict_trader/adapters/llm/`
+- `src/ict_trader/planning/`
+- `tests/unit/adapters/`
+- `tests/unit/planning/`
+- LLM / planning dedicated fixture files
+
+Forbidden Scope:
+
+- 不调用 Anthropic、Gemini、OpenAI、MCP、知识库或任何 external LLM API。
+- 不处理真实 token、secret、provider account、prompt cache、provider retry、provider fallback、billing、cost control 或 provider SDK。
+- 不引入 agentic reasoning、真实 provider orchestration runtime 或网络依赖。
+- 不改变 `ProfileNarrativeInput`、`MarketNarrative`、`TradingPlan`、`TradingPlanBuildResult`、Unicorn / OTE setup、risk、order、execution contract。
+- 不把 prompt text、raw provider response、provider metadata、redaction diagnostics 或 audit-only fields 写入 M1 core contract。
+
+Activation Guard:
+
+- 仅在 `INN-49` 被 `Main Session Codex` review 后，由主会话单独创建 / 激活 issue。
+- 必须先读取 `INN-45` 交付物、`docs/m1/contracts.md`、`docs/m1/runbook.md` 和 `docs/m1/contract_change_requests.md`。
+- 所有 provider preflight inputs 必须是 fake / recorded / local fixture；即使本地存在 API key，也不得读取 secret value 或调用 provider。
+- 当前不需要 CCR；若要新增 contract-facing prompt metadata、provider status、narrative field、plan field 或 rejection status，先提交 CCR。
+
+Acceptance:
+
+- local preflight 能确定性检查 fake provider request envelope、response fixture ordering、redaction sentinel 和 schema compatibility。
+- accepted path 仍只进入 `ProfileNarrativeInput` / `MarketNarrative` / `TradingPlanBuildResult` validation；rejected path 保持 stable `recorded_llm.*` taxonomy，不进入 setup、risk、order 或 execution。
+- diagnostic / fixture / error message 不包含 token、secret、provider account、raw credential、unredacted provider payload 或不可版本化 prompt cache。
+- focused tests 在无网络、无 provider SDK、无 API key、无 MCP、无外部知识库的环境中通过。
+
+Failure Stage Attribution:
+
+- `[plan]`: provider preflight fixture、prompt / response envelope、redaction sentinel、schema、taxonomy、profile、direction、DOL、setup allow-list、session / regime 失败。
+- `[setup]`: 只有 accepted `TradingPlan` 进入既有 Unicorn / OTE setup 后才归因到 setup。
+- 不允许把 provider availability、network、token、account、billing 或 cost control 作为 M1 readiness failure stage。
+
+### 40.2 Suggested Issue INN-51
+
+Title: `[M1][DATA] 扩展 recorded session continuity 与 snapshot hydration gate`
+
+Owner: `ict-qa-replay`，必要时由 `ict-market-structure` review snapshot input boundary
+
+Branch: `m1-inn-51-recorded-session-continuity-gate`
+
+Write Scope:
+
+- `src/ict_trader/data_pipeline/`
+- `src/ict_trader/data_pipeline/source/`
+- `src/ict_trader/market_state/` 中仅与 canonical `CandleSeries` / `MarketStateSnapshot` hydration 直接相关的边界代码
+- `tests/fixtures/replay_data/`
+- `tests/unit/data_pipeline/`
+- data / snapshot focused acceptance tests
+
+Forbidden Scope:
+
+- 不接 live TradingView、MCP realtime、broker feed、外部数据库、network download、pagination backfill 或 realtime streaming。
+- 不处理账号、token、secret、订阅权限、captcha、vendor account 或数据供应商权限。
+- 不新增 production storage、外部缓存层、全量 backtest engine、feed scheduler 或 external source adapter。
+- 不改变 `CandleSeries`、`MarketStateSnapshot`、detector、setup、risk、order、execution 语义。
+- 不读取 detector 私有结构绕过 `MarketStateSnapshot`。
+
+Activation Guard:
+
+- 仅在 `INN-49` 被 `Main Session Codex` review 后，由主会话单独创建 / 激活 issue。
+- 必须先读取 `INN-46` 交付物、`docs/m1/contracts.md`、`docs/m1/runbook.md` 和 `docs/m1/contract_change_requests.md`。
+- 所有 source payload 必须是版本化、本地、recorded fixture；不得从网络下载或刷新。
+- 当前不需要 CCR；若需要新增 `CandleSeries`、session metadata、manifest contract 或 snapshot candle window 字段，先提交 CCR。
+
+Acceptance:
+
+- recorded multi-session / rollover fixture 能确定性 hydrate canonical `CandleSeries`，并保持 symbol、timeframe、UTC timestamp、closedness、session metadata、source tags 和 data watermark。
+- duplicate bars、session gap mismatch、non-UTC timestamp、non-monotonic bars、open bar、watermark mismatch 和 malformed bar 均 fail closed at `[data]`。
+- 至少一个 multi-session dataset 能通过 `MarketStateSnapshot` hydration 并驱动现有 Unicorn 或 OTE replay data gate，不引入 live / network dependency。
+- focused tests 不需要网络、MCP、broker feed、外部数据库、credentials 或 vendor account。
+
+Failure Stage Attribution:
+
+- `[data]`: manifest schema、session continuity、rollover metadata、timezone、watermark、closedness、symbol / timeframe mismatch。
+- `[snapshot]`: canonical `CandleSeries` 已成立但无法 hydrate `MarketStateSnapshot`、recent candles 或 snapshot-visible refs。
+- `[plan]` / `[setup]` 只在 snapshot 已可用后归因，不允许用上游 data fixture 缺陷伪装成 setup failure。
+
+### 40.3 Suggested Issue INN-52
+
+Title: `[M1][EXECUTION] 强化 fake broker idempotency / out-of-order command guard`
+
+Owner: `ict-trading-flow`，Architecture Lead review `CCR-0003` / ADR-007 compliance
+
+Branch: `m1-inn-52-fake-broker-idempotency-guard`
+
+Write Scope:
+
+- `src/ict_trader/adapters/broker/`
+- `src/ict_trader/execution_engine/`
+- `src/ict_trader/order_engine/`
+- `src/ict_trader/trade_manager/`
+- `tests/unit/trade_manager/`
+- execution / position focused acceptance tests
+
+Forbidden Scope:
+
+- 不实现 TV paper broker、Tradovate、live broker、external broker API、account sync、order replace、OCO / bracket lifecycle、reconciliation、multi-fill ledger 或真实订单。
+- 不处理 token、secret、账号、验证码、broker 权限、交易权限或 broker session。
+- 不新增 native broker id、unknown native status、replace / cancel amend contract、bracket / OCO contract、account sync 字段或 reconciliation 字段。
+- 不修改 `ExecutionReport` contract，不让 Trading Flow 解析 adapter-local models。
+- 不把 broker raw payload、native status、DOM text、adapter dict 或 account identifier 暴露给 `OrderIntent`、`ExecutionReport` contract fields outside `raw_ref`、`PositionState` 或 `TradeReview`。
+
+Activation Guard:
+
+- 仅在 `INN-49` 被 `Main Session Codex` review 后，由主会话单独创建 / 激活 issue。
+- 必须先读取 `INN-47` 交付物、`CCR-0003`、ADR-007、`docs/m1/contracts.md` 和 `docs/m1/runbook.md`。
+- 所有 broker command evidence 必须是 fake adapter-local fixture；不得打开 TV UI、Tradovate、broker API 或真实 account。
+- 当前不需要 CCR；若需要 unknown state、native broker id、multi-fill ledger、replace / OCO / bracket lifecycle、account sync 或 reconciliation 字段，先提交 CCR。
+
+Acceptance:
+
+- duplicate fake command evidence 不得产生重复 filled `ExecutionReport`，也不得重复打开 / partial `PositionState`。
+- out-of-order fake command evidence 必须确定性投影为 accepted status、rejected / expired status 或 fail closed；不得从 cancelled / expired / rejected path 伪造成 filled report。
+- 只有 approved `RiskDecision` + `OrderIntent.ready` / `submitted` 才能进入 fake broker projection；rejected risk、draft order 或 cancelled intent 不得产生 filled report。
+- filled / allowed partial path 保留 `execution_report` traceability；non-fill statuses 不打开 `PositionState`。
+- raw payload、native IDs、DOM text、adapter dict、account identifiers 不出现在 M1 core contract-facing objects。
+
+Failure Stage Attribution:
+
+- `[order]`: `OrderIntent` 或 `RiskDecision` 不满足进入 fake command projection 的前置条件。
+- `[execution]`: duplicate / out-of-order fake command evidence、projection、`ExecutionReport` validation、`raw_ref` / leak guard 失败。
+- `[position]`: filled / partial report 到 `PositionState` lifecycle 的 idempotent open / partial / no-open guard 失败。
+- `[review]`: `TradeReview` 无法追溯 order / execution / position chain。
+
+### 40.4 Suggested Issue INN-53
+
+Title: `[M1][QA] 建立第九批 focused regression matrix 与 offline activation runbook`
+
+Owner: `ict-qa-replay`
+
+Branch: `m1-inn-53-ninth-batch-regression-readiness`
+
+Write Scope:
+
+- `docs/m1/acceptance_scenarios.md`
+- `docs/m1/runbook.md`
+- `tests/acceptance/`
+- `tests/unit/adapters/`
+- `tests/unit/data_pipeline/`
+- `tests/unit/planning/`
+- `tests/unit/trading_flow/`
+- `tests/unit/trade_manager/`
+
+Forbidden Scope:
+
+- 不调用 external LLM。
+- 不接 live feed、MCP realtime、broker feed、外部数据库、network download、TV paper broker、Tradovate、live broker、external API 或真实订单。
+- 不处理 token、secret、账号、验证码、订阅权限、vendor account、broker 权限或交易权限。
+- 不修改 production flow 语义来迁就测试，不私改 contract。
+- 不把 `INN-50` / `INN-51` / `INN-52` 的 fake / recorded / local gates 写成真实外部依赖已接入。
+
+Activation Guard:
+
+- 第九批最后启动，依赖 `INN-50` / `INN-51` / `INN-52` 完成并进入 review / merged。
+- 必须由 `Main Session Codex` 重新确认 branch、write scope、forbidden scope、open CCR 和 latest main commit 后再切到 `todo`。
+- 若 `INN-50` / `INN-51` / `INN-52` 任一发现 contract 不足，先处理 CCR，不能用 QA matrix 绕过。
+
+Acceptance:
+
+- runbook 记录第九批 gates、focused regression matrix、常用命令、失败阶段和 issue activation guard。
+- matrix 覆盖 offline LLM preflight / redaction、recorded session continuity / snapshot hydration、fake broker idempotency / out-of-order command guard，并保留第八批 readiness command 的核心 coverage。
+- regression command 在本地稳定通过，或明确记录既有环境限制和可接受 warning。
+- 不留下需要 external LLM、live feed、broker feed、外部数据库、broker account、token、secret、vendor account 或真实订单才能通过的 M1 readiness gate。
+- 完成后给出下一阶段 go / no-go 建议，但不自动启动真实外部依赖。
+
+Failure Stage Attribution:
+
+- `[data]`: recorded session continuity、manifest、normalization、watermark、session、`CandleSeries`。
+- `[snapshot]`: `MarketStateSnapshot` build warnings、recent candles、snapshot-visible refs。
+- `[plan]`: offline LLM preflight / redaction、envelope、taxonomy、`ProfileNarrativeInput`、`MarketNarrative`、`TradingPlanBuildResult`。
+- `[setup]`: Unicorn / OTE setup fail-closed or confirmed path。
+- `[risk]`: `RiskDecision` approved / rejected path。
+- `[order]`: `OrderIntent` ready / rejected guard。
+- `[execution]`: fake broker duplicate / out-of-order command projection、`ExecutionReport` validation、raw-ref / leak guard。
+- `[position]`: filled / partial / non-fill idempotency lifecycle guard。
 - `[review]`: traceability through plan / setup / candidate / risk / order / execution / position。
 - `observability`: replay audit summaries and trace ids。
