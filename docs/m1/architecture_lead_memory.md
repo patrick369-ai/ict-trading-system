@@ -168,6 +168,10 @@ Runtime：
 - `INN-47`: `[M1][EXECUTION] 强化 fake broker command lifecycle projection`
 - `INN-48`: `[M1][QA] 建立第八批 focused regression matrix 与 offline activation runbook`
 - `INN-49`: `[M1][LEAD] 收口第八批并规划下一批 offline work orders`
+- `INN-50`: `[M1][NARRATIVE] 建立 offline LLM provider preflight / redaction gate`
+- `INN-51`: `[M1][DATA] 扩展 recorded session continuity 与 snapshot hydration gate`
+- `INN-52`: `[M1][EXECUTION] 强化 fake broker idempotency / out-of-order command guard`
+- `INN-53`: `[M1][QA] 建立第九批 focused regression matrix 与 offline activation runbook`
 
 当前状态：
 
@@ -203,7 +207,8 @@ Runtime：
 - `INN-48` 已完成第八批 focused regression matrix 与 offline activation runbook，并由 `Main Session Codex` 合入 PR #46, `main@35fb613bb59170797069bed12c205836e2720773`。
 - 主会话 eighth-batch midpoint stage archive 已由 PR #45 合入 `main@d632ea9a568883b6e1c6b78c54db17bfcb352f49`；eighth-batch completion handoff 已由 PR #47 合入 `main@a8c0485c1627bd2b34fa2daf1beccda73fae479a`。
 - 第八批最终 readiness：`python -m pytest tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance -q` -> 186 passed，保留 1 个既有 `asyncio_mode` warning。
-- `INN-49` 由 `ict-architecture-lead` 于 2026-05-03 14:14:19 CST 确认最新时间后启动，负责收口 `main@a8c0485`、PR #42 through #47 和 `INN-44` through `INN-48` 完成态，并规划下一批 offline candidate work orders；不创建或启动实现类 issue。
+- `INN-49` 已完成第八批完成态收口与第九批 offline candidate work order 规划，并由 `Main Session Codex` 合入 PR #48, `main@1f4978643c3633f5bb1b975ec42977a45f64e1e3`。
+- `INN-50` / `INN-51` / `INN-52` / `INN-53` 已由 `Main Session Codex` 于 2026-05-03 14:27:38 CST 创建；`INN-50` / `INN-51` 已于 14:29:43 CST 激活并进入 `in_progress`，`INN-52` / `INN-53` 保持 backlog。
 - `INN-16` 继续作为 Lead 工作台账历史记录；后续以具体 Lead issue 和 session break 同步恢复上下文。
 
 ## 9. 你的职责
@@ -341,11 +346,11 @@ docs/m1/architecture_lead_memory.md
 - `INN-48` -> `ict-qa-replay`，status `done`，branch `m1-inn-48-eighth-batch-regression-readiness`。
 - PR #42 through #47 已核对为 merged；latest main is `a8c0485c1627bd2b34fa2daf1beccda73fae479a`。
 
-`INN-49` 的下一批候选规划：
+`INN-49` 的下一批规划与主会话激活事实：
 
-1. `INN-50`: `[M1][NARRATIVE] 建立 offline LLM provider preflight / redaction gate`，proposed owner `ict-trading-flow`，branch `m1-inn-50-offline-llm-provider-preflight`。
-2. `INN-51`: `[M1][DATA] 扩展 recorded session continuity 与 snapshot hydration gate`，proposed owner `ict-qa-replay`，branch `m1-inn-51-recorded-session-continuity-gate`。
-3. `INN-52`: `[M1][EXECUTION] 强化 fake broker idempotency / out-of-order command guard`，proposed owner `ict-trading-flow`，branch `m1-inn-52-fake-broker-idempotency-guard`。
-4. `INN-53`: `[M1][QA] 建立第九批 focused regression matrix 与 offline activation runbook`，proposed owner `ict-qa-replay`，branch `m1-inn-53-ninth-batch-regression-readiness`。
+1. `INN-50`: `[M1][NARRATIVE] 建立 offline LLM provider preflight / redaction gate`，owner `ict-trading-flow`，branch `m1-inn-50-offline-llm-provider-preflight`，status `in_progress`。
+2. `INN-51`: `[M1][DATA] 扩展 recorded session continuity 与 snapshot hydration gate`，owner `ict-qa-replay`，branch `m1-inn-51-recorded-session-continuity-gate`，status `in_progress`。
+3. `INN-52`: `[M1][EXECUTION] 强化 fake broker idempotency / out-of-order command guard`，owner `ict-trading-flow`，branch `m1-inn-52-fake-broker-idempotency-guard`，status `backlog`。
+4. `INN-53`: `[M1][QA] 建立第九批 focused regression matrix 与 offline activation runbook`，owner `ict-qa-replay`，branch `m1-inn-53-ninth-batch-regression-readiness`，status `backlog`。
 
-上述候选仍未创建 Multica issue，不能作为启动信号。下一批继续保持 fake / recorded / local boundary；真实 external LLM、live / network market data、MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API / feed、token、secret、vendor account、broker account、captcha、交易权限和真实订单仍未授权。当前无 open CCR；若候选实施需要新增 narrative / plan、data / snapshot、execution / position / review contract 字段或状态语义，必须先提交 CCR。
+`INN-52` / `INN-53` 已创建但仍未激活，不能作为启动信号。下一批继续保持 fake / recorded / local boundary；真实 external LLM、live / network market data、MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API / feed、token、secret、vendor account、broker account、captcha、交易权限和真实订单仍未授权。当前无 open CCR；若候选实施需要新增 narrative / plan、data / snapshot、execution / position / review contract 字段或状态语义，必须先提交 CCR。

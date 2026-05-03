@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v15 through `INN-49`; ninth-batch offline candidate work orders proposed
+Status: Draft v16 through `INN-50` / `INN-51` activation; ninth-batch offline work orders created by `Main Session Codex`
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -23,6 +23,7 @@ Update 2026-05-03:
 - `INN-44` 已由 `Main Session Codex` review / merge as PR #40, `main@b4db3047a255f658c6b99fdcb8d1584245b02f2f`。主会话于 2026-05-03 13:17:58 CST 创建第八批 `INN-45` / `INN-46` / `INN-47` / `INN-48`，并按写域顺序激活、review、merge。
 - 第八批 `INN-45` offline LLM orchestration、`INN-46` recorded vendor normalization、`INN-47` fake broker command lifecycle、`INN-48` focused regression readiness 已全部完成并合入；PR #42 through #47 均已核对为 merged。最新主线为 completion handoff `main@a8c0485c1627bd2b34fa2daf1beccda73fae479a`，主线 readiness baseline 为 `186 passed`，保留 1 个既有 `asyncio_mode` warning。
 - `INN-49` 由 `ict-architecture-lead` 于 2026-05-03 14:14:19 CST 确认最新时间后启动，只负责收口第八批完成态、复核 readiness、规划下一批 offline / deterministic / fake / recorded / local candidate work orders，并更新治理台账；不创建或启动实现类 issue。
+- `INN-49` 已由 `Main Session Codex` review / merge as PR #48, `main@1f4978643c3633f5bb1b975ec42977a45f64e1e3`。主会话于 2026-05-03 14:27:38 CST 创建第九批 `INN-50` / `INN-51` / `INN-52` / `INN-53`，并于 14:29:43 CST 只激活可并行且写域不重叠的 `INN-50` / `INN-51`。
 
 ## 1. Branch Rules
 
@@ -2123,7 +2124,7 @@ Owner: `ict-architecture-lead`
 
 Issue ID: `dc14f426-f518-49c3-9f63-0304e09b31ce`
 
-Status: planning handoff prepared; implementation candidates are not created or activated by this issue
+Status: done; PR #48 merged as `main@1f4978643c3633f5bb1b975ec42977a45f64e1e3`
 
 Branch: `m1-inn-49-next-batch-planning`
 
@@ -2175,18 +2176,20 @@ Current task time confirmed: 2026-05-03 14:14:19 CST / `2026-05-03T14:14:19+08:0
 
 Activity Actor: `ict-architecture-lead`
 
-Planning status: candidate only. `INN-49` does not create, assign, mention-trigger or activate these issues. `Main Session Codex` must review this section, create concrete Multica issues if approved, set branch / write scope, and decide activation order.
+Planning status: candidate list reviewed and concrete issues created by `Main Session Codex`. `INN-49` did not create, assign, mention-trigger or activate implementation agents; the main session created `INN-50` through `INN-53`, assigned owners, narrowed write scopes and activated only `INN-50` / `INN-51`.
 
-Ninth-batch candidate issue list:
+Ninth-batch issue list:
 
-| Candidate | Title | Proposed Owner | Proposed Branch | Status |
-| --- | --- | --- | --- | --- |
-| `INN-50` | `[M1][NARRATIVE] 建立 offline LLM provider preflight / redaction gate` | `ict-trading-flow` | `m1-inn-50-offline-llm-provider-preflight` | candidate only; no issue created |
-| `INN-51` | `[M1][DATA] 扩展 recorded session continuity 与 snapshot hydration gate` | `ict-qa-replay` | `m1-inn-51-recorded-session-continuity-gate` | candidate only; no issue created |
-| `INN-52` | `[M1][EXECUTION] 强化 fake broker idempotency / out-of-order command guard` | `ict-trading-flow` | `m1-inn-52-fake-broker-idempotency-guard` | candidate only; no issue created |
-| `INN-53` | `[M1][QA] 建立第九批 focused regression matrix 与 offline activation runbook` | `ict-qa-replay` | `m1-inn-53-ninth-batch-regression-readiness` | candidate only; no issue created |
+| Issue | Issue ID | Title | Owner | Branch | Current Status |
+| --- | --- | --- | --- | --- | --- |
+| `INN-50` | `1117c774-2085-4228-bd7d-eb020dbd0634` | `[M1][NARRATIVE] 建立 offline LLM provider preflight / redaction gate` | `ict-trading-flow` | `m1-inn-50-offline-llm-provider-preflight` | `in_progress`; activated 2026-05-03 14:29:43 CST |
+| `INN-51` | `87f9f4fd-f853-4eab-bee2-310a3806af4e` | `[M1][DATA] 扩展 recorded session continuity 与 snapshot hydration gate` | `ict-qa-replay` | `m1-inn-51-recorded-session-continuity-gate` | `in_progress`; activated 2026-05-03 14:29:43 CST |
+| `INN-52` | `19098b79-afa4-46ec-9187-3f57cb3192df` | `[M1][EXECUTION] 强化 fake broker idempotency / out-of-order command guard` | `ict-trading-flow` | `m1-inn-52-fake-broker-idempotency-guard` | `backlog`; wait for `ict-trading-flow` to finish `INN-50` |
+| `INN-53` | `896f7bd0-0796-4085-9a9d-045a8b67bf5b` | `[M1][QA] 建立第九批 focused regression matrix 与 offline activation runbook` | `ict-qa-replay` | `m1-inn-53-ninth-batch-regression-readiness` | `backlog`; final QA issue after `INN-50` / `INN-51` / `INN-52` merge |
 
-Candidate batch rule: the next batch remains offline、deterministic、fake / recorded / local. It does not authorize real external LLM calls、live / network market data、MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API / feed、tokens、secrets、vendor account、broker account、captcha、trading permission or real orders.
+Parallel guard for `INN-50` / `INN-51`: `Main Session Codex` narrowed write scopes during activation. `INN-50` owns LLM / planning preflight code and focused tests only. `INN-51` owns recorded data pipeline / snapshot hydration fixtures and focused tests only. Shared runbook, acceptance matrix, work order and workspace documents are reserved for `INN-53` or main-session ledger updates.
+
+Ninth-batch rule: this batch remains offline、deterministic、fake / recorded / local. It does not authorize real external LLM calls、live / network market data、MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API / feed、tokens、secrets、vendor account、broker account、captcha、trading permission or real orders.
 
 ### 40.1 Suggested Issue INN-50
 
@@ -2195,6 +2198,10 @@ Title: `[M1][NARRATIVE] 建立 offline LLM provider preflight / redaction gate`
 Owner: `ict-trading-flow`，Architecture Lead review narrative / plan contract boundary
 
 Branch: `m1-inn-50-offline-llm-provider-preflight`
+
+Issue ID: `1117c774-2085-4228-bd7d-eb020dbd0634`
+
+Status: `in_progress`; activated by `Main Session Codex` on 2026-05-03 14:29:43 CST
 
 Write Scope:
 
@@ -2240,6 +2247,10 @@ Owner: `ict-qa-replay`，必要时由 `ict-market-structure` review snapshot inp
 
 Branch: `m1-inn-51-recorded-session-continuity-gate`
 
+Issue ID: `87f9f4fd-f853-4eab-bee2-310a3806af4e`
+
+Status: `in_progress`; activated by `Main Session Codex` on 2026-05-03 14:29:43 CST
+
 Write Scope:
 
 - `src/ict_trader/data_pipeline/`
@@ -2284,6 +2295,10 @@ Title: `[M1][EXECUTION] 强化 fake broker idempotency / out-of-order command gu
 Owner: `ict-trading-flow`，Architecture Lead review `CCR-0003` / ADR-007 compliance
 
 Branch: `m1-inn-52-fake-broker-idempotency-guard`
+
+Issue ID: `19098b79-afa4-46ec-9187-3f57cb3192df`
+
+Status: `backlog`; wait for `ict-trading-flow` to finish `INN-50`
 
 Write Scope:
 
@@ -2331,6 +2346,10 @@ Title: `[M1][QA] 建立第九批 focused regression matrix 与 offline activatio
 Owner: `ict-qa-replay`
 
 Branch: `m1-inn-53-ninth-batch-regression-readiness`
+
+Issue ID: `896f7bd0-0796-4085-9a9d-045a8b67bf5b`
+
+Status: `backlog`; final QA issue after `INN-50` / `INN-51` / `INN-52` merge
 
 Write Scope:
 
