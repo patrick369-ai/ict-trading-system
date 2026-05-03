@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 from typing import Callable
+from uuid import uuid4
 
 import pytest
 
@@ -14,7 +15,18 @@ from ict_trader.data_pipeline.models import Candle, CandleSeries, Timeframe
 from ict_trader.execution_engine.models import ExecutionReportStatus
 from ict_trader.market_state import build_market_state_snapshot
 from ict_trader.market_state.models import MarketStateSnapshot
+from ict_trader.market_structure import Direction, EntityRef, EventFamily, EventStatus
 from ict_trader.order_engine.models import OrderIntent, OrderIntentStatus
+from ict_trader.planning import (
+    DailyProfile,
+    MarketRegime,
+    ProfileNarrativeInput,
+    RiskBudget,
+    SessionPermission,
+    SessionState,
+    WeeklyProfile,
+    build_trading_plan_from_profile_inputs,
+)
 from ict_trader.planning.flow import UnicornTradingFlowResult, run_unicorn_trading_flow
 from ict_trader.planning.models import TradingPlan
 from ict_trader.replay import (
@@ -249,6 +261,86 @@ def test_multitimeframe_snapshot_and_plan_provider_wiring_reaches_flow_contracts
     assert result.skip_reason == "[execution] ExecutionReport.status is expired"
 
 
+def test_multitimeframe_structured_profile_plan_provider_reaches_review_audit() -> None:
+    series, snapshot, fixture = _executable_multitimeframe_snapshot()
+    final_candle = series.candles[-1]
+
+    def snapshot_provider(
+        candle: Candle,
+        closed_candles: tuple[Candle, ...],
+    ) -> MarketStateSnapshot:
+        assert candle == final_candle
+        assert closed_candles[-1] == final_candle
+        assert set(snapshot.recent_candles) == set(MTF_REQUIRED_TIMEFRAMES)
+        return snapshot
+
+    def plan_provider(current_snapshot: MarketStateSnapshot) -> TradingPlan:
+        assert set(current_snapshot.timeframe_states) == set(MTF_REQUIRED_TIMEFRAMES)
+        build_result = build_trading_plan_from_profile_inputs(
+            snapshot=current_snapshot,
+            profile_input=ProfileNarrativeInput(
+                generated_at=current_snapshot.as_of,
+                directional_bias=Direction.BULLISH,
+                draw_on_liquidity=current_snapshot.liquidity_map.nearest_bsl,
+                weekly_profile=WeeklyProfile.I_CLASSIC_TUESDAY_LOW,
+                daily_profile=DailyProfile.T1_TREND_BULLISH_OLHC,
+                session_state=SessionState(
+                    session="NY",
+                    permission=SessionPermission.ALLOWED,
+                    direction=Direction.BULLISH,
+                    reason="offline MTF replay fixture",
+                ),
+                market_regime=MarketRegime.TRENDING,
+                reasoning="deterministic offline HTF profile input",
+            ),
+            risk_budget=RiskBudget(
+                max_risk_pct_per_trade=Decimal("1"),
+                max_daily_loss_pct=Decimal("3"),
+                max_open_positions=1,
+                allow_new_positions=True,
+            ),
+            allowed_setups=[SetupModel.UNICORN],
+            required_setups=[SetupModel.UNICORN],
+            current_session="NY",
+            allowed_sessions=["NY"],
+        )
+        assert build_result.accepted
+        assert build_result.narrative is not None
+        assert build_result.plan is not None
+        assert build_result.plan.narrative_id == build_result.narrative.id
+        return build_result.plan
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=snapshot_provider,
+        plan_provider=plan_provider,
+        replay_metadata=_metadata(fixture),
+        required_snapshot_timeframes=MTF_REQUIRED_TIMEFRAMES,
+    )
+
+    result = runner.process_candle(final_candle, history=series.candles[:-1])
+
+    assert result.failure_stage is None
+    assert result.skip_reason is None
+    assert result.plan is not None
+    assert result.plan.narrative_id is not None
+    assert result.execution_report is not None
+    assert result.execution_report.status == ExecutionReportStatus.FILLED
+    assert result.position_state is not None
+    assert result.position_state.status == PositionStatus.OPEN
+    assert result.trade_review is not None
+    assert result.audit_summary.stage_statuses() == {
+        "data": "pass",
+        "snapshot": "pass",
+        "plan": "pass",
+        "setup": "pass",
+        "risk": "pass",
+        "order": "pass",
+        "execution": "pass",
+        "position": "pass",
+        "review": "pass",
+    }
+
+
 def test_multitimeframe_missing_htf_context_fails_before_plan_provider() -> None:
     series, snapshot, fixture = _multitimeframe_snapshot()
     recent_candles = dict(snapshot.recent_candles)
@@ -311,6 +403,84 @@ def test_multitimeframe_stale_htf_context_fails_before_plan_provider() -> None:
         "[snapshot] MarketStateSnapshot.recent_candles[5m] is stale"
     )
     assert result.plan is None
+    assert result.setup_decision is None
+    assert result.order_intent is None
+
+
+@pytest.mark.parametrize(
+    ("plan_factory", "expected_reason"),
+    [
+        (
+            lambda snapshot, fixture: fixture.build_trading_plan(
+                snapshot,
+                allowed_directions=[],
+            ),
+            "[plan] TradingPlan.allowed_directions is required",
+        ),
+        (
+            lambda snapshot, fixture: fixture.build_trading_plan(snapshot).model_copy(
+                update={"draw_on_liquidity": None}
+            ),
+            "[plan] TradingPlan.draw_on_liquidity is required",
+        ),
+        (
+            lambda snapshot, fixture: fixture.build_trading_plan(snapshot).model_copy(
+                update={
+                    "draw_on_liquidity": EntityRef(
+                        kind="market_structure_event",
+                        id=uuid4(),
+                        context="market_structure",
+                    )
+                }
+            ),
+            "[plan] TradingPlan.draw_on_liquidity EntityRef cannot be resolved in snapshot",
+        ),
+        (
+            lambda snapshot, fixture: fixture.build_trading_plan(snapshot).model_copy(
+                update={"draw_on_liquidity": _first_event_ref(snapshot, EventFamily.STRUCTURE)}
+            ),
+            "[plan] TradingPlan.draw_on_liquidity must reference liquidity/key_level",
+        ),
+    ],
+)
+def test_multitimeframe_plan_contract_failures_stop_before_setup(
+    plan_factory: Callable[[MarketStateSnapshot, M1UnicornReplayFixture], TradingPlan],
+    expected_reason: str,
+) -> None:
+    series, snapshot, fixture = _multitimeframe_snapshot()
+    plan = plan_factory(snapshot, fixture)
+
+    result = _run_multitimeframe_plan_guard(series, snapshot, fixture, plan)
+
+    assert result.failure_stage == ReplayStage.PLAN
+    assert result.skip_reason == expected_reason
+    assert result.setup_decision is None
+    assert result.trade_candidate is None
+    assert result.risk_decision is None
+    assert result.order_intent is None
+    assert result.execution_report is None
+
+
+def test_multitimeframe_non_confirmed_dol_stops_before_setup() -> None:
+    series, snapshot, fixture = _multitimeframe_snapshot()
+    target_ref = snapshot.liquidity_map.nearest_bsl
+    assert target_ref is not None
+    active_events = [
+        event.model_copy(update={"status": EventStatus.CANDIDATE})
+        if event.ref == target_ref
+        else event
+        for event in snapshot.active_events
+    ]
+    non_confirmed_snapshot = snapshot.model_copy(update={"active_events": active_events})
+    plan = fixture.build_trading_plan(non_confirmed_snapshot)
+
+    result = _run_multitimeframe_plan_guard(series, non_confirmed_snapshot, fixture, plan)
+
+    assert result.failure_stage == ReplayStage.PLAN
+    assert (
+        result.skip_reason
+        == "[plan] TradingPlan.draw_on_liquidity must reference confirmed liquidity/key_level"
+    )
     assert result.setup_decision is None
     assert result.order_intent is None
 
@@ -639,6 +809,72 @@ def _multitimeframe_snapshot() -> tuple[CandleSeries, MarketStateSnapshot, M1Uni
         recent_candles=recent_candles,
     )
     return series, snapshot, fixture
+
+
+def _executable_multitimeframe_snapshot() -> tuple[
+    CandleSeries,
+    MarketStateSnapshot,
+    M1UnicornReplayFixture,
+]:
+    source = build_offline_htf_m1_candle_series()
+    candles = tuple(
+        candle.model_copy(
+            update={
+                "open": Decimal("18400"),
+                "high": Decimal("18500"),
+                "low": Decimal("18300"),
+                "close": Decimal("18400.5"),
+            }
+        )
+        for candle in source.candles
+    )
+    series = source.model_copy(update={"candles": candles})
+    recent_candles = build_offline_htf_recent_candles(series)
+    fixture = m1_unicorn_bullish_replay_fixture()
+    snapshot = build_market_state_snapshot(
+        symbol=series.symbol,
+        as_of=OFFLINE_HTF_AGGREGATION_AS_OF,
+        base_timeframe=Timeframe.M1,
+        data_watermark=series.candles[-1].ts_utc,
+        events=fixture.detector_events,
+        recent_candles=recent_candles,
+    )
+    return series, snapshot, fixture
+
+
+def _run_multitimeframe_plan_guard(
+    series: CandleSeries,
+    snapshot: MarketStateSnapshot,
+    fixture: M1UnicornReplayFixture,
+    plan: TradingPlan,
+) -> M1BarDrivenCandleResult:
+    def flow_runner(
+        snapshot: MarketStateSnapshot,
+        plan: TradingPlan | None,
+        *,
+        account_equity: Decimal | None,
+        open_positions: int,
+        current_daily_loss_pct: Decimal,
+        current_session: str | None,
+        decided_at: datetime | None,
+    ) -> UnicornTradingFlowResult:
+        raise AssertionError("trading flow must not be called for invalid plan")
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=lambda candle, closed_candles: snapshot,
+        plan_provider=lambda current_snapshot: plan,
+        replay_metadata=_metadata(fixture),
+        required_snapshot_timeframes=MTF_REQUIRED_TIMEFRAMES,
+        flow_runner=flow_runner,
+    )
+    return runner.process_candle(series.candles[-1], history=series.candles[:-1])
+
+
+def _first_event_ref(snapshot: MarketStateSnapshot, family: EventFamily) -> EntityRef:
+    for event in snapshot.active_events:
+        if event.family == family:
+            return event.ref
+    raise AssertionError(f"snapshot missing {family.value} event")
 
 
 def _with_order_status(order_intent: OrderIntent, status: OrderIntentStatus) -> OrderIntent:

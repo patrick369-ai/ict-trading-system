@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v17 through `INN-61`; tenth-batch bar-driven replay readiness added
+Status: Draft v19 through `INN-67`; eleventh-batch HTF bar-driven regression readiness added
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -1748,3 +1748,80 @@ Forbidden:
 - 不修改 setup、detector、risk、order、execution、position、review 或 runner semantics。
 - 不新增 `CandleSeries`、`MarketStateSnapshot`、`TimeframeState`、`TradingPlan` 或 runner result
   contract 字段；字段不足先提交 CCR。
+
+### M1-RP-031 Eleventh-Batch HTF Bar-Driven Regression Readiness Gate
+
+Related issue: `INN-67`
+
+Purpose:
+
+在 `INN-64` offline HTF fixture policy、`INN-65` snapshot / plan wiring review 和
+`INN-66` runner fail-closed gates 完成后，提供第十一批最终 regression readiness gate。
+该 gate 只证明 offline / deterministic M1 closed-bar replay 可以把 M5 / M15 / H1 fixture
+evidence 带入 `M1BarDrivenRunner` 的 snapshot / plan / setup / risk / order / execution /
+position / review / observability 链路。它不是 production implementation issue，也不声明 true
+HTF bias、H4 / D1、live feed、broker 或外部 LLM readiness。
+
+Focused command:
+
+```bash
+python -m pytest tests/unit/data_pipeline/test_local_historical_bar_stream.py tests/unit/data_pipeline/test_offline_htf_aggregation_policy.py tests/unit/replay/test_bar_driven_runner.py tests/unit/planning/test_builder.py tests/unit/trading_flow/test_unicorn_flow.py tests/unit/trading_flow/test_ote_flow.py tests/unit/trade_manager/test_paper_sim_execution.py tests/unit/trade_manager/test_lifecycle.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_offline_htf_multitimeframe_fixture_gate.py tests/acceptance/test_m1_replay_observability_gate.py
+```
+
+Target flow:
+
+```text
+local / recorded M1 closed bars
+  -> explicit offline HTF fixture policy gate
+  -> MarketStateSnapshot.recent_candles / timeframe_states hydration
+  -> structured TradingPlan provider with profile / narrative evidence
+  -> M1BarDrivenRunner required_snapshot_timeframes
+  -> SetupDecision / TradeCandidate
+  -> RiskDecision
+  -> OrderIntent
+  -> deterministic paper-sim ExecutionReport
+  -> PositionState
+  -> TradeReview
+  -> ReplayAuditSummary
+```
+
+Required coverage:
+
+- `[data]`: local historical closed-bar stream and offline HTF M5 / M15 / H1 aggregation policy;
+  H4 / D1 remain no-go without accepted calendar policy or versioned recorded HTF fixture.
+- `[snapshot]`: required M1 / M5 / M15 / H1 `recent_candles` and `timeframe_states`; missing,
+  stale, open, future-leaking, duplicate, unsorted, wrong-symbol or wrong-timeframe candles fail
+  closed before plan provider.
+- `[plan]`: structured `ProfileNarrativeInput` / `MarketNarrative` can produce a
+  `TradingPlan` with `narrative_id` and snapshot-visible DOL; empty directions,
+  `no_trade_conditions`, missing / unresolved / non-confirmed / wrong-family DOL fail closed
+  before setup.
+- `[setup]` / `[risk]` / `[order]`: existing Unicorn / OTE flow tests remain the contract source
+  for setup confirmation, candidate generation, risk approval / rejection and order readiness.
+- `[execution]`: deterministic paper-sim remains the only execution path in this gate; non-fill or
+  executor error localizes to `[execution]`.
+- `[position]` / `[review]`: execution-driven lifecycle and review traceability remain covered by
+  runner and trade manager tests.
+- `observability`: `ReplayAuditSummary` stays artifact-friendly and must not replace
+  `M1BarDrivenCandleResult.failure_stage` / `skip_reason` as the authoritative runner
+  localization surface.
+
+Readiness matrix distinction:
+
+- M1-only orchestration readiness: Go when the focused command passes locally, no open CCR exists,
+  and all failure stages are localized through public contract objects.
+- Offline HTF fixture readiness: Go only for M5 / M15 / H1 deterministic aggregation from complete,
+  continuous, closed local M1 buckets.
+- True HTF context readiness: No-go for H4 / D1, true HTF bias, HTF narrative, DOL, H1 / H4
+  orderflow, session / calendar policy and live data until separate contract / fixture work is
+  accepted.
+
+Forbidden:
+
+- 不接 live feed、MCP realtime、broker feed、TradingView paper broker、Tradovate、external API、
+  external database、external LLM、credentials、broker account、trading permission 或真实订单。
+- 不把 synthetic HTF fixture、small local real-data slice 或 recorded payload relabel 成 true HTF
+  market context、live feed 或 full backtest readiness。
+- 不修改 detector、snapshot、setup、risk、order、execution、position、review 或 runner production
+  semantics 来让 readiness command 通过。
+- 不新增 cross-context contract 字段；字段不足必须提交 Contract Change Request。

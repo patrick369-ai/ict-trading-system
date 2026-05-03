@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v18 through `INN-64`; offline HTF / multi-timeframe fixture gate added
+Status: Draft v19 through `INN-67`; eleventh-batch HTF bar-driven regression readiness added
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -23,7 +23,30 @@ contract 变更，先提交 Contract Change Request。
 
 ## 2. Gate 命令与 Regression Matrix
 
-第九批 readiness 的默认本地回归命令：
+第十一批 `INN-67` final readiness 的默认本地回归命令：
+
+```bash
+python -m pytest tests/unit/data_pipeline/test_local_historical_bar_stream.py tests/unit/data_pipeline/test_offline_htf_aggregation_policy.py tests/unit/replay/test_bar_driven_runner.py tests/unit/planning/test_builder.py tests/unit/trading_flow/test_unicorn_flow.py tests/unit/trading_flow/test_ote_flow.py tests/unit/trade_manager/test_paper_sim_execution.py tests/unit/trade_manager/test_lifecycle.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_offline_htf_multitimeframe_fixture_gate.py tests/acceptance/test_m1_replay_observability_gate.py
+```
+
+该命令是第十一批 final readiness gate。它覆盖：
+
+- local historical closed-bar stream 和 offline HTF M5 / M15 / H1 aggregation policy；
+- `MarketStateSnapshot.recent_candles` / `timeframe_states` hydration；
+- structured `ProfileNarrativeInput` / `MarketNarrative` -> `TradingPlan` provider；
+- `M1BarDrivenRunner.required_snapshot_timeframes` fail-closed chain；
+- `[data]`、`[snapshot]`、`[plan]`、`[setup]`、`[risk]`、`[order]`、`[execution]`、
+  `[position]`、`[review]` and observability surfaces。
+
+它仍只证明 M1-only offline orchestration readiness 和 M5 / M15 / H1 fixture readiness。
+它不证明 true HTF bias / narrative / DOL、H1 / H4 orderflow、H4 / D1 readiness、live feed、
+broker、external API、external LLM、credentials、accounts、trading permission 或真实订单。
+
+Latest `INN-67` local verification on 2026-05-04 00:30 CST /
+2026-05-03T16:30Z: this command passed with `95 passed, 1 warning`。保留的 warning 是既有
+`PytestConfigWarning: Unknown config option: asyncio_mode`，不影响 M1 readiness 判定。
+
+第九批 historical readiness 的默认本地回归命令：
 
 ```bash
 python -m pytest tests/unit/adapters/test_llm_provider_preflight.py tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance
@@ -117,20 +140,20 @@ python -m pytest tests/unit/data_pipeline/test_offline_htf_aggregation_policy.py
 - 不提交 full raw user CSV 或 full canonical CSV；该 gate 不授权 live feed、broker、external API、
   external LLM、credentials、account、trading permission 或真实订单。
 
-第九批 focused regression matrix：
+第十一批 focused regression matrix：
 
 | Stage | Primary local command | Coverage | Failure owner / first check |
 | --- | --- | --- | --- |
-| data | `python -m pytest tests/unit/data_pipeline tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py tests/acceptance/test_m1_offline_htf_multitimeframe_fixture_gate.py` | deterministic replay fixture、local historical manifest、`INN-55` user NQ real-data small slice、`INN-41` recorded external manifest matrix、`INN-46` recorded vendor manifest / columnar payload normalization、`INN-51` multi-session continuity / gap fail-closed、`INN-64` offline HTF M5 / M15 / H1 deterministic aggregation policy、nested metadata guard、manifest containment / symlink guard、multi-symbol / multi-timeframe JSON / CSV hydration、session rollover、data quality fail-closed | fixture source、manifest metadata、resolved path containment、UTC timestamp、OHLC、closedness、symbol / timeframe、session timezone、session continuity、watermark、HTF bucket completeness、future leakage、`CandleSeries` source tags |
-| snapshot | `python -m pytest tests/acceptance/test_m1_unicorn_detector_snapshot_gate.py tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py tests/acceptance/test_m1_offline_htf_multitimeframe_fixture_gate.py` | `MarketStructureEvent` projection、`MarketStateSnapshot` refs、recent candles、latest price from local / recorded `CandleSeries`、`INN-51` multi-session snapshot hydration、`INN-64` M1 / M5 / M15 / H1 recent_candles hydration without contract changes | snapshot builder、fixture evidence refs、recent candle hydration、latest price、build warnings、snapshot-visible ref resolution |
-| plan / narrative | `python -m pytest tests/unit/adapters/test_llm_provider_preflight.py tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/planning tests/acceptance/test_m1_structured_narrative_plan_gate.py tests/acceptance/test_m1_fake_recorded_llm_narrative_boundary_gate.py` | deterministic profile input、`INN-40` fake / recorded LLM multi-response envelope、`INN-45` offline prompt / response orchestration harness、`INN-50` offline provider preflight / redaction sentinel、stable rejection taxonomy、`MarketNarrative`、`TradingPlanBuildResult` accepted / rejected、rejected-plan no-flow guard、DOL ref validation | provider request schema、redaction sentinel、forbidden provider field suppression、prompt / response envelope schema、offline response order、profile input、taxonomy code、builder rejection reasons、snapshot-visible DOL |
-| setup | `python -m pytest tests/unit/trading_flow tests/acceptance/test_m1_unicorn_full_flow_replay_gate.py tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py` | Unicorn / OTE `SetupDecision` and `TradeCandidate` | setup fail-closed conditions、evidence refs、allowed setup |
-| risk | `python -m pytest tests/unit/trading_flow tests/acceptance/test_m1_paper_sim_execution_gate.py` | `RiskDecision.approved` / `rejected` and no-order guard | `RiskBudget`、account equity、open positions、daily loss inputs |
-| order | `python -m pytest tests/unit/trading_flow tests/acceptance/test_m1_unicorn_full_flow_replay_gate.py tests/acceptance/test_m1_paper_sim_execution_gate.py` | `OrderIntent.ready` only after approved risk; rejected risk produces no submitted order | `RiskDecision` traceability、order factory guard |
-| execution | `python -m pytest tests/unit/trade_manager/test_paper_sim_execution.py tests/unit/trade_manager/test_fake_broker_projection.py tests/acceptance/test_m1_paper_sim_execution_gate.py tests/acceptance/test_m1_fake_broker_projection_gate.py` | deterministic `ExecutionReport(source="paper_sim")` fill / reject, `INN-42` fake broker `ExecutionReport(source="broker")` projection, `INN-47` fake command request / accepted / rejected lifecycle projection, `INN-52` duplicate fill idempotency / out-of-order terminal command guard, non-fill lifecycle, single-report partial guard, status / kind mismatch guard, and leak guard | `ExecutionReport` contract、paper-sim executor、broker projection helper、fake command evidence、filled vs non-fill status、duplicate report key、out-of-order terminal evidence、`raw_ref.context`、partial quantity |
-| position | `python -m pytest tests/unit/trade_manager tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py tests/acceptance/test_m1_paper_sim_execution_gate.py tests/acceptance/test_m1_fake_broker_projection_gate.py` | `PositionState` planned / submitted / open / partial / closed / invalidated / cancelled, execution-driven open guard, duplicate fill idempotency, out-of-order cancel / reject no-open guard, non-fill report no-open guard, fake command accepted / rejected no-open guard | lifecycle helper、execution report ref、open guard、partial quantity、duplicate lifecycle ref、non-fill status、terminal command lifecycle status |
-| review | `python -m pytest tests/unit/trade_manager tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py tests/acceptance/test_m1_paper_sim_execution_gate.py tests/acceptance/test_m1_fake_broker_projection_gate.py` | `TradeReview` skeleton traceability to plan / setup / candidate / risk / order / execution / position, including broker `execution_report` lifecycle refs, duplicate / terminal evidence refs and fake command projection refs | review builder、position -> order link、execution report link、command evidence ref、idempotent lifecycle refs、missing refs |
-| observability | `python -m pytest tests/acceptance/test_m1_replay_observability_gate.py` | `ReplayAuditSummary` stable stage summaries and trace ids | summary builder、stage status vs subject status |
+| data | `python -m pytest tests/unit/data_pipeline/test_local_historical_bar_stream.py tests/unit/data_pipeline/test_offline_htf_aggregation_policy.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_offline_htf_multitimeframe_fixture_gate.py` | local historical closed-bar stream、`INN-55` user NQ real-data small slice、`INN-64` offline HTF M5 / M15 / H1 deterministic aggregation policy、closedness、strict ordering、bucket completeness、future leakage、H4 / D1 no-go | fixture source、manifest metadata、UTC timestamp、OHLC、closedness、symbol / timeframe、watermark、HTF bucket completeness、future leakage、`CandleSeries` source tags |
+| snapshot | `python -m pytest tests/unit/replay/test_bar_driven_runner.py tests/acceptance/test_m1_offline_htf_multitimeframe_fixture_gate.py` | `MarketStateSnapshot` refs、M1 / M5 / M15 / H1 `recent_candles` / `timeframe_states` hydration、missing / stale / open / future-leaking / duplicate / unsorted / wrong-symbol / wrong-timeframe fail-closed before plan provider | snapshot builder、fixture evidence refs、required timeframe hydration、`TimeframeState.last_closed_candle_at` alignment、build warnings、snapshot-visible ref resolution |
+| plan / narrative | `python -m pytest tests/unit/planning/test_builder.py tests/unit/replay/test_bar_driven_runner.py` | deterministic profile input、structured `MarketNarrative`、`TradingPlanBuildResult` accepted / rejected、runner plan provider with `narrative_id`、empty directions / no-trade / missing / unresolved / non-confirmed / wrong-family DOL fail closed before setup | profile input、builder rejection reasons、snapshot-visible DOL、plan provider boundary |
+| setup | `python -m pytest tests/unit/trading_flow/test_unicorn_flow.py tests/unit/trading_flow/test_ote_flow.py tests/unit/replay/test_bar_driven_runner.py` | Unicorn / OTE `SetupDecision` and `TradeCandidate`; runner stops before risk / order when setup is not applicable | setup fail-closed conditions、evidence refs、allowed setup |
+| risk | `python -m pytest tests/unit/trading_flow/test_unicorn_flow.py tests/unit/trading_flow/test_ote_flow.py tests/unit/replay/test_bar_driven_runner.py` | `RiskDecision.approved` / `rejected` and no-open guard | `RiskBudget`、account equity、open positions、daily loss inputs |
+| order | `python -m pytest tests/unit/trading_flow/test_unicorn_flow.py tests/unit/trading_flow/test_ote_flow.py tests/unit/replay/test_bar_driven_runner.py` | `OrderIntent.ready` only after approved risk; rejected / non-ready order cannot produce filled execution or open position | `RiskDecision` traceability、order factory guard |
+| execution | `python -m pytest tests/unit/trade_manager/test_paper_sim_execution.py tests/unit/replay/test_bar_driven_runner.py` | deterministic `ExecutionReport(source="paper_sim")` fill / reject / expire; runner executor errors and non-fill statuses localize to `[execution]` | `ExecutionReport` contract、paper-sim executor、filled vs non-fill status |
+| position | `python -m pytest tests/unit/trade_manager/test_lifecycle.py tests/unit/replay/test_bar_driven_runner.py` | `PositionState` planned / submitted / open / partial / closed / invalidated / cancelled; execution-driven open guard | lifecycle helper、execution report ref、open guard、partial quantity、non-fill status |
+| review | `python -m pytest tests/unit/trade_manager/test_lifecycle.py tests/unit/replay/test_bar_driven_runner.py` | `TradeReview` skeleton traceability to plan / setup / candidate / risk / order / execution / position | review builder、position -> order link、execution report link、missing refs |
+| observability | `python -m pytest tests/unit/replay/test_bar_driven_runner.py tests/acceptance/test_m1_replay_observability_gate.py` | `ReplayAuditSummary` stable stage summaries and trace ids; runner `failure_stage` / `skip_reason` remain authoritative for fail-closed localization | summary builder、stage status vs subject status、runner localization fields |
 
 Broker projection readiness is a contract / ADR review gate under `INN-32` / `CCR-0003`.
 It has no live broker runtime command in M1. `INN-37` is the first allowed fake / local
@@ -194,10 +217,13 @@ vendor accounts, broker accounts, trading permissions or real orders.
 | Gate | Issue | Local command | Required offline evidence |
 | --- | --- | --- | --- |
 | offline HTF aggregation policy | `INN-64` | `python -m pytest tests/unit/data_pipeline/test_offline_htf_aggregation_policy.py tests/acceptance/test_m1_offline_htf_multitimeframe_fixture_gate.py` | Synthetic local M1 closed bars deterministically aggregate only to complete M5 / M15 / H1 buckets; H4 / D1 stay no-go without accepted calendar policy or recorded fixture; mixed symbol / timeframe, duplicate, ordering, gap, partial bucket and future leakage fail closed at `[data]` |
+| runner multi-timeframe fail-closed gates | `INN-66` | `python -m pytest tests/unit/replay/test_bar_driven_runner.py` | Required snapshot timeframes, stale / malformed HTF candles and plan DOL guards fail closed before setup; valid structured profile plan can run through deterministic paper-sim / position / review |
+| eleventh-batch regression readiness | `INN-67` | `python -m pytest tests/unit/data_pipeline/test_local_historical_bar_stream.py tests/unit/data_pipeline/test_offline_htf_aggregation_policy.py tests/unit/replay/test_bar_driven_runner.py tests/unit/planning/test_builder.py tests/unit/trading_flow/test_unicorn_flow.py tests/unit/trading_flow/test_ote_flow.py tests/unit/trade_manager/test_paper_sim_execution.py tests/unit/trade_manager/test_lifecycle.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_offline_htf_multitimeframe_fixture_gate.py tests/acceptance/test_m1_replay_observability_gate.py` | Final readiness matrix covers data, snapshot, plan, setup, risk, order, execution, position, review and observability surfaces while preserving M1-only / offline HTF fixture / true HTF context distinctions |
 
-`INN-64` is a fixture / replay data policy gate only. It does not authorize setup, detector, risk,
-order, execution, position, review or runner semantics changes, and it does not authorize live feed,
-broker, external API, external LLM, credentials, accounts, trading permissions or real orders.
+`INN-64` is a fixture / replay data policy gate only. `INN-67` is the final readiness matrix on top
+of `INN-64` / `INN-66`; it does not authorize setup, detector, risk, order, execution, position,
+review or runner semantics changes, and it does not authorize live feed, broker, external API,
+external LLM, credentials, accounts, trading permissions or real orders.
 
 ### 2.1 Sixth-Batch Go / No-Go
 
@@ -369,6 +395,39 @@ No-go remains:
 - real orders
 - 把 `INN-50` / `INN-51` / `INN-52` 的 fake / recorded / local gate 写成真实外部依赖已接入
 
+### 2.1.4 Eleventh-Batch HTF Bar-Driven Offline Readiness
+
+`INN-64` / `INN-66` 完成后，`INN-67` 只收口最终 readiness matrix。它不引入新的 production
+semantics，不替代 future HTF context contract，也不授权真实外部依赖。
+
+Eleventh-batch activation guard for `INN-67`:
+
+- `INN-64` offline HTF fixture policy gate 已完成并合入主分支。
+- `INN-65` snapshot / plan wiring review 无 CCR / blocker。
+- `INN-66` runner multi-timeframe fail-closed gates 已完成并合入主分支。
+- 开始 QA 前必须重新确认当前时间、latest main、open CCR state、write scope 和 forbidden scope。
+
+Go:
+
+- 可以把 M1 bar-driven replay 作为 offline / deterministic orchestration baseline 使用。
+- 可以在后续单独 issue 中继续扩展 offline HTF fixture，但默认只允许 M5 / M15 / H1 来自完整、
+  连续、closed local M1 buckets。
+- 可以继续用 `M1BarDrivenRunner.required_snapshot_timeframes` 验证 snapshot / plan / setup /
+  risk / order / execution / position / review fail-closed localization。
+- 后续若需要新增 `CandleSeries`、`MarketStateSnapshot`、`TimeframeState`、`MarketNarrative`、
+  `TradingPlan` 或 runner result 字段，先提交 CCR。
+
+No-go remains:
+
+- H4 / D1 deterministic aggregation，除非先接受 session / calendar policy 或 versioned recorded
+  HTF fixture。
+- true HTF bias、true HTF narrative、DOL readiness、H1 / H4 orderflow readiness、full backtest
+  readiness 或 live market context readiness。
+- live feed、MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API、
+  external database、external LLM、credentials、broker account、trading permission 或真实订单。
+- 把 synthetic HTF fixture、small local real-data slice 或 recorded payload 写成 live capability。
+- 用 production semantic change 绕过 failing regression matrix。
+
 ### 2.2 Individual Gate Commands
 
 Unicorn detector -> snapshot gate:
@@ -466,6 +525,18 @@ Bar-driven runner readiness gate:
 python -m pytest tests/unit/data_pipeline/test_local_historical_bar_stream.py tests/unit/replay/test_bar_driven_runner.py
 ```
 
+Offline HTF / multi-timeframe fixture policy gate:
+
+```bash
+python -m pytest tests/unit/data_pipeline/test_offline_htf_aggregation_policy.py tests/acceptance/test_m1_offline_htf_multitimeframe_fixture_gate.py
+```
+
+Eleventh-batch HTF bar-driven final readiness gate:
+
+```bash
+python -m pytest tests/unit/data_pipeline/test_local_historical_bar_stream.py tests/unit/data_pipeline/test_offline_htf_aggregation_policy.py tests/unit/replay/test_bar_driven_runner.py tests/unit/planning/test_builder.py tests/unit/trading_flow/test_unicorn_flow.py tests/unit/trading_flow/test_ote_flow.py tests/unit/trade_manager/test_paper_sim_execution.py tests/unit/trade_manager/test_lifecycle.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_offline_htf_multitimeframe_fixture_gate.py tests/acceptance/test_m1_replay_observability_gate.py
+```
+
 Recorded external market data import gate:
 
 ```bash
@@ -518,10 +589,10 @@ Replay acceptance 的断言消息必须带阶段前缀，便于定位责任边�
 
 | Prefix | 负责定位 |
 | --- | --- |
-| `[data]` | 本地 replay data source、recorded external / recorded vendor matrix、fixture hydration、manifest containment、session continuity、duplicate timestamp、watermark、`Candle` / `CandleSeries` 输入是否确定性可复现。 |
+| `[data]` | 本地 replay data source、recorded external / recorded vendor matrix、offline HTF fixture hydration、manifest containment、session continuity、duplicate timestamp、watermark、HTF bucket completeness、future leakage、`Candle` / `CandleSeries` 输入是否确定性可复现。 |
 | `[projection]` | detector output 是否投影成 contract-visible `MarketStructureEvent`。当前只用于 Unicorn detector gate。 |
-| `[snapshot]` | replay fixture、`MarketStateSnapshot` build warning、recent candles hydration、latest price、snapshot-visible refs、required evidence。 |
-| `[plan]` | recorded LLM prompt / response envelope、offline provider preflight、redaction sentinel、forbidden provider field suppression、offline orchestration response order、multi-response rejection taxonomy、`TradingPlanBuildResult.status`、`MarketNarrative`、`TradingPlan` 是否存在，方向、setup allow-list、session、`draw_on_liquidity` 是否可解析。 |
+| `[snapshot]` | replay fixture、`MarketStateSnapshot` build warning、recent candles hydration、required M1 / M5 / M15 / H1 `timeframe_states`、latest price、snapshot-visible refs、required evidence。 |
+| `[plan]` | recorded LLM prompt / response envelope、offline provider preflight、redaction sentinel、forbidden provider field suppression、offline orchestration response order、multi-response rejection taxonomy、`TradingPlanBuildResult.status`、`MarketNarrative`、`TradingPlan` 是否存在，方向、setup allow-list、session、`draw_on_liquidity` 是否可解析、confirmed 且来自 liquidity / key_level evidence。 |
 | `[setup]` | `SetupDecision` 是否 fail-closed 或 confirmed，evidence refs 是否可解析。 |
 | `[risk]` | `RiskDecision` 状态、rejection reasons、position sizing。 |
 | `[order]` | `OrderIntent` 是否只在 approved risk 后进入 `ready` / `submitted`。 |
@@ -531,9 +602,9 @@ Replay acceptance 的断言消息必须带阶段前缀，便于定位责任边�
 
 定位原则：
 
-- `[data]` 失败先检查 deterministic fixture source、recorded manifest / payload、vendor alias normalization、session continuity、watermark、resolved path containment 和 source tags，不接外部数据源临时补洞。
-- `[snapshot]` 失败先检查 `tests/fixtures/`、recent candles、latest price 和 snapshot-visible refs，不要读取 legacy detector 私有结构补洞。
-- `[plan]` 失败先检查 recorded prompt / response envelope、provider preflight request、redaction sentinel、offline orchestration response order、taxonomy code、deterministic profile / narrative builder、`TradingPlanBuildResult.rejection_reasons` 或 fixture 的 `TradingPlan` 输入，不让 setup 直接读取 narrative 文本。
+- `[data]` 失败先检查 deterministic fixture source、recorded manifest / payload、offline HTF bucket completeness、vendor alias normalization、session continuity、watermark、resolved path containment 和 source tags，不接外部数据源临时补洞。
+- `[snapshot]` 失败先检查 `tests/fixtures/`、recent candles、required timeframe state、latest price 和 snapshot-visible refs，不要读取 legacy detector 私有结构补洞。
+- `[plan]` 失败先检查 recorded prompt / response envelope、provider preflight request、redaction sentinel、offline orchestration response order、taxonomy code、deterministic profile / narrative builder、`TradingPlanBuildResult.rejection_reasons`、DOL ref 或 fixture 的 `TradingPlan` 输入，不让 setup 直接读取 narrative 文本。
 - `[setup]` 失败先检查 `setup_engine` 的 fail-closed 条件和 evidence refs。
 - `[risk]` 失败先检查 `RiskBudget`、account equity、open positions 和 daily loss 输入。
 - `[order]` 失败先检查 `RiskDecision` 与 `OrderIntent` traceability，不绕过 risk 生成 order。
@@ -968,6 +1039,31 @@ readiness command。该完成态只允许继续推进 fake / recorded / local ev
 - 任一第九批之后 issue 需要新增 narrative / plan / data / snapshot / broker / position /
   review contract 字段，或 native broker state、multi-fill ledger、replace / OCO / bracket
   lifecycle、account sync / reconciliation，但没有先提交 CCR。
+
+### 8.8 Eleventh-batch completion guard
+
+第十一批完成态只允许继续推进 offline / deterministic HTF bar-driven readiness，不是 true HTF
+context、live data、broker 或 external LLM 授权。
+
+第十一批完成态应满足：
+
+1. `INN-64`: M5 / M15 / H1 offline HTF fixture policy 仍只来自完整、连续、closed local M1
+   buckets；H4 / D1 no-go 继续有效。
+2. `INN-66`: `M1BarDrivenRunner.required_snapshot_timeframes` 对 snapshot / plan contract
+   failure 保持 fail closed，且不改变 `SnapshotProvider`、`PlanProvider`、result envelope 或
+   core contracts。
+3. `INN-67`: focused readiness command 最后运行，并明确区分 M1-only orchestration readiness、
+   offline HTF fixture readiness 和 true HTF context no-go。
+
+保持 `backlog` / blocked 的条件：
+
+- 任一后续 issue 需要 H4 / D1、session / calendar HTF policy、true HTF bias / narrative /
+  DOL、H1 / H4 orderflow 或 full backtest readiness，但没有单独 contract / fixture acceptance。
+- 任一后续 issue 需要 live feed、MCP realtime、broker feed、external API、external LLM、
+  credentials、account、trading permission 或真实订单作为 acceptance 条件。
+- 任一后续 issue 试图把 synthetic HTF fixture、small local real-data slice 或 recorded payload
+  relabel 成 live capability。
+- 任一后续 issue 需要新增 core contract 字段，但没有先提交 CCR。
 
 ## 9. Issue 启动与恢复
 
