@@ -185,8 +185,9 @@ Runtime：
 - `INN-39` 已完成第七批规划并合入 `main@39ae85efc6774df39827d748191b0ab3d9f06fa2`。
 - `INN-40` 已完成 fake / recorded LLM multi-response fixture 与 rejection taxonomy，并合入 `main@e532e06dd3fee65140a12a9366ec1899cee81dff`。
 - `INN-41` 已完成 recorded market data multi-symbol / timeframe / session manifest gate，并合入 `main@970c3b0572cb11daf096f2e92a942c36da1f61e7`。
-- `INN-42` 已由 `Main Session Codex` 激活给 `ict-trading-flow`，status `in_progress`，run `ca0068b7-ab07-4510-861c-3a9696293e28`，agent 确认时间 `2026-05-03 12:19:22 CST / 2026-05-03T04:19:22Z`。
-- `INN-43` 仍为 backlog；必须等待 `INN-42` review / merged / done 后再由 `Main Session Codex` 激活。
+- `INN-42` 已完成 fake broker non-fill lifecycle、single-report partial guard 与 `raw_ref` leak guard，并合入 `main@e541835e370cfdef401fb3ecb9a8cbe0517e7cb8`。
+- `INN-43` 已完成第七批 focused regression matrix 与 offline activation runbook，并合入 `main@b17cd4cfadc93fced434a72069999dbf7c22c05e`。
+- 第七批最终 readiness：`python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance -q` -> 171 passed，保留 1 个既有 `asyncio_mode` warning。
 - `INN-16` 继续作为 Lead 工作台账历史记录；后续以具体 Lead issue 和 session break 同步恢复上下文。
 
 ## 9. 你的职责
@@ -297,11 +298,11 @@ docs/m1/architecture_lead_memory.md
 4. `INN-38`：第六批 focused regression matrix 与 activation runbook，PR #29 merged，readiness command 146 passed。
 5. PR #30 第六批 completion handoff 和 PR #31 next-batch start handoff 已 merged；当前 `origin/main@ad65688d8619c8044498a42e59f4748b986190bd`。
 
-第七批 backlog：
+第七批已经完成：
 
 1. `INN-40`：扩展 fake / recorded LLM multi-response fixture、provider-agnostic envelope 和 rejection taxonomy；仍不调用真实 external LLM。
 2. `INN-41`：扩展 recorded market data multi-symbol / multi-timeframe / session manifest matrix；仍不接 live / network feed。
 3. `INN-42`：扩展 fake broker non-fill lifecycle、single-report partial fill guard 和 `raw_ref` leak guard；仍不接 TV paper broker、Tradovate、live broker 或真实订单。
-4. `INN-43`：第七批 focused regression matrix 与 offline activation runbook；最后启动。
+4. `INN-43`：第七批 focused regression matrix 与 offline activation runbook；readiness command 171 passed，保留既有 `asyncio_mode` warning。
 
-第七批仍禁止真实 external LLM、TV paper broker、Tradovate、live broker、external API、live feed、broker feed、外部数据库、token、secret 和真实订单。后续任何真实外部依赖仍需单独 issue、明确 branch、用户批准、`Main Session Codex` activation，并遵守 `CCR-0003`；若需要改变 broker projection、market data 或 narrative contract，必须先走 CCR。
+第七批完成态仍不授权真实 external LLM、TV paper broker、Tradovate、live broker、external API、live feed、broker feed、外部数据库、token、secret 和真实订单。后续任何真实外部依赖仍需单独 issue、明确 branch、用户批准、`Main Session Codex` activation，并遵守 `CCR-0003`；若需要改变 broker projection、market data 或 narrative contract，必须先走 CCR。
