@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v16 through `INN-55`; user NQ real-data slice fixture added
+Status: Draft v17 through `INN-61`; tenth-batch bar-driven replay readiness added
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -79,6 +79,26 @@ Boundary and data policy:
 - 该 fixture 不代表 live feed、broker feed、MCP realtime、external API、paper broker、
   broker account、trading permission 或真实订单接入。
 - 真实数据 window 必须避免跨越已知缺口；验收断言 strict 1m continuity，不能静默补齐缺口。
+
+`INN-61` tenth-batch bar-driven replay focused check:
+
+```bash
+python -m pytest tests/unit/data_pipeline/test_local_historical_bar_stream.py tests/unit/replay/test_bar_driven_runner.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_replay_observability_gate.py
+```
+
+该 check 覆盖：
+
+- local historical closed-bar stream -> `M1BarDrivenRunner` -> existing snapshot / plan / setup /
+  risk / order / deterministic paper-sim execution / position / review / audit。
+- `[data]`、`[snapshot]`、`[plan]`、`[setup]`、`[risk]`、`[order]`、`[execution]`、
+  `[position]`、`[review]` focused failure-stage localization。
+- `M1BarDrivenCandleResult.failure_stage` / `skip_reason` 与 `ReplayAuditSummary` 的职责差异：
+  runner fields 是 fail-closed localization；summary 只记录 object presence / `subject_status`
+  / trace ids。
+
+该 check 仍只使用本地版本化 fixture 和 deterministic paper-sim，不授权 live feed、MCP
+realtime、broker feed、TV paper broker、Tradovate、external API、token、secret、broker account、
+trading permission 或真实订单。
 
 第九批 focused regression matrix：
 
@@ -413,6 +433,12 @@ Local historical data ingestion gate:
 python -m pytest tests/acceptance/test_m1_local_historical_data_ingestion_gate.py
 ```
 
+Bar-driven runner readiness gate:
+
+```bash
+python -m pytest tests/unit/data_pipeline/test_local_historical_bar_stream.py tests/unit/replay/test_bar_driven_runner.py
+```
+
 Recorded external market data import gate:
 
 ```bash
@@ -509,6 +535,31 @@ Replay acceptance 的断言消息必须带阶段前缀，便于定位责任边�
 注意：`ReplayStageSummary.status` 只说明 observability summary 是否捕获阶段；真实业务状态在
 `subject_status`。例如 `[risk]` 阶段可以被捕获为 `pass`，同时
 `subject_status="rejected"`，这代表风控拒绝被正确追踪，不代表风控通过。
+
+### 3.2 M1BarDrivenRunner Failure Localization
+
+`M1BarDrivenRunner` 的每根 bar 输出 `M1BarDrivenCandleResult`。排障时先看：
+
+- `failure_stage`: runner 判定的 fail-closed 阶段，值域与 acceptance prefix 一致。
+- `skip_reason`: 面向 QA 的阶段前缀说明，例如 `[snapshot] MarketStateSnapshot.symbol must
+  match processed Candle.symbol`。
+- `audit_summary`: artifact-friendly trace summary，继续按 object presence、object status 和
+  trace ids 汇总。
+
+不要只用 `ReplayAuditSummary.stage(...).status` 推断 runner 失败阶段。`ReplayAuditSummary`
+可能已经捕获到对象，因此 stage summary 为 `pass`，但 runner 仍因 contract guard fail closed。
+典型例子：
+
+- snapshot 对象存在且无 `build_warnings`，summary 的 `[snapshot]` 为 `pass`；如果该
+  `MarketStateSnapshot.symbol` 与当前 `Candle.symbol` 不一致，runner 必须返回
+  `failure_stage="snapshot"` 和 `[snapshot]` `skip_reason`。
+- `RiskDecision.rejected` 被正确生成时，summary 的 `[risk]` 为 `pass` 且
+  `subject_status="rejected"`；runner 的 `failure_stage` 才说明该 bar 是否停止在 `[risk]`。
+- paper-sim executor 抛错时，runner 返回 `failure_stage="execution"`；此时没有
+  `ExecutionReport` 对象，summary 的 `[execution]` 可以是 `not_applicable`。
+
+因此 INN-61 之后的 bar-driven regression 必须同时断言 runner localization fields 和
+summary trace surface，避免把“对象被捕获”误读为“该阶段业务通过”。
 
 ## 4. Deterministic Replay Data Source
 

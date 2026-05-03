@@ -6,6 +6,9 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Callable
 
+import pytest
+
+import ict_trader.replay.runner as runner_module
 from ict_trader.core import SetupModel
 from ict_trader.data_pipeline.models import Candle
 from ict_trader.execution_engine.models import ExecutionReportStatus
@@ -25,8 +28,13 @@ from ict_trader.risk_engine.models import RiskDecisionStatus
 from ict_trader.setup_engine.models import SetupDecisionStatus
 from ict_trader.trade_manager.models import PositionStatus
 from tests.fixtures.m1_ote_replay import M1OTEReplayFixture, m1_ote_bullish_replay_fixture
+from tests.fixtures.m1_replay_data import (
+    load_m1_local_historical_bar_stream,
+    load_m1_local_historical_dataset,
+)
 from tests.fixtures.m1_unicorn_replay import (
     M1UnicornReplayFixture,
+    SCENARIO_ID as UNICORN_SCENARIO_ID,
     m1_unicorn_bullish_replay_fixture,
 )
 
@@ -137,6 +145,85 @@ def test_ote_closed_bar_uses_same_runner_entrypoint() -> None:
     assert result.execution_report.status == ExecutionReportStatus.FILLED
     assert result.position_state is not None
     assert result.position_state.status == PositionStatus.OPEN
+
+
+def test_local_historical_bar_stream_drives_runner_to_review_audit() -> None:
+    dataset = load_m1_local_historical_dataset(UNICORN_SCENARIO_ID)
+    stream = load_m1_local_historical_bar_stream(UNICORN_SCENARIO_ID)
+    fixture = m1_unicorn_bullish_replay_fixture(dataset)
+    snapshot = fixture.build_snapshot()
+    final_candle = fixture.candle_series.candles[-1]
+
+    def snapshot_provider(
+        candle: Candle,
+        closed_candles: tuple[Candle, ...],
+    ) -> MarketStateSnapshot | None:
+        assert closed_candles[-1] == candle
+        if candle.ts_utc != final_candle.ts_utc:
+            return None
+        assert tuple(bar.ts_utc for bar in closed_candles) == tuple(
+            bar.ts_utc for bar in fixture.candle_series.candles
+        )
+        return snapshot
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=snapshot_provider,
+        plan_provider=fixture.build_trading_plan,
+        replay_metadata=_metadata(fixture),
+        setup_model=SetupModel.UNICORN,
+    )
+
+    run_result = runner.run(stream.iter_candles())
+    result = run_result.last_result
+
+    assert len(run_result.results) == len(fixture.candle_series.candles)
+    assert all(prior.failure_stage == ReplayStage.SNAPSHOT for prior in run_result.results[:-1])
+    assert result is not None
+    assert result.failure_stage is None
+    assert result.skip_reason is None
+    assert result.execution_report is not None
+    assert result.execution_report.status == ExecutionReportStatus.FILLED
+    assert result.position_state is not None
+    assert result.position_state.status == PositionStatus.OPEN
+    assert result.trade_review is not None
+    assert result.audit_summary.stage_statuses() == {
+        "data": "pass",
+        "snapshot": "pass",
+        "plan": "pass",
+        "setup": "pass",
+        "risk": "pass",
+        "order": "pass",
+        "execution": "pass",
+        "position": "pass",
+        "review": "pass",
+    }
+
+
+def test_snapshot_contract_failure_stage_is_not_inferred_from_summary_presence() -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+    final_candle = fixture.candle_series.candles[-1]
+    wrong_symbol_snapshot = fixture.build_snapshot().model_copy(update={"symbol": "ES"})
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=lambda candle, closed_candles: wrong_symbol_snapshot,
+        plan_provider=fixture.build_trading_plan,
+        replay_metadata=_metadata(fixture),
+    )
+
+    result = runner.process_candle(
+        final_candle,
+        history=fixture.candle_series.candles[:-1],
+    )
+
+    assert result.failure_stage == ReplayStage.SNAPSHOT
+    assert (
+        result.skip_reason
+        == "[snapshot] MarketStateSnapshot.symbol must match processed Candle.symbol"
+    )
+    assert result.snapshot == wrong_symbol_snapshot
+    assert result.setup_decision is None
+    assert result.audit_summary.stage("snapshot").status == ReplayStageStatus.PASS
+    assert result.audit_summary.stage("setup").status == ReplayStageStatus.MISSING
 
 
 def test_no_plan_fails_closed_before_setup_order_or_execution() -> None:
@@ -253,6 +340,93 @@ def test_order_reject_produces_rejected_execution_without_open_position() -> Non
     assert result.position_state is not None
     assert result.position_state.status == PositionStatus.INVALIDATED
     assert result.position_state.opened_at is None
+
+
+def test_execution_provider_error_reports_execution_stage_without_a_summary_object() -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+    snapshot = fixture.build_snapshot()
+    final_candle = fixture.candle_series.candles[-1]
+
+    class RaisingPaperExecutor:
+        def execute(self, *args: object, **kwargs: object) -> object:
+            raise RuntimeError("paper sim unavailable")
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=lambda candle, closed_candles: snapshot,
+        plan_provider=fixture.build_trading_plan,
+        replay_metadata=_metadata(fixture),
+        paper_executor=RaisingPaperExecutor(),  # type: ignore[arg-type]
+    )
+
+    result = runner.process_candle(
+        final_candle,
+        history=fixture.candle_series.candles[:-1],
+    )
+
+    assert result.failure_stage == ReplayStage.EXECUTION
+    assert (
+        result.skip_reason
+        == "[execution] paper-sim raised RuntimeError: paper sim unavailable"
+    )
+    assert result.order_intent is not None
+    assert result.execution_report is None
+    assert result.position_state is None
+    assert result.trade_review is None
+    assert result.audit_summary.stage("order").status == ReplayStageStatus.PASS
+    assert result.audit_summary.stage("execution").status == ReplayStageStatus.NOT_APPLICABLE
+    assert result.audit_summary.stage("position").status == ReplayStageStatus.MISSING
+
+
+def test_position_lifecycle_error_reports_position_stage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+
+    def raise_position_error(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("position lifecycle unavailable")
+
+    monkeypatch.setattr(
+        runner_module,
+        "build_position_state_from_execution_report",
+        raise_position_error,
+    )
+
+    result = _run_fixture(fixture, SetupModel.UNICORN)
+
+    assert result.failure_stage == ReplayStage.POSITION
+    assert (
+        result.skip_reason
+        == "[position] position lifecycle raised RuntimeError: position lifecycle unavailable"
+    )
+    assert result.execution_report is not None
+    assert result.execution_report.status == ExecutionReportStatus.FILLED
+    assert result.position_state is None
+    assert result.trade_review is None
+    assert result.audit_summary.stage("execution").status == ReplayStageStatus.PASS
+    assert result.audit_summary.stage("position").status == ReplayStageStatus.MISSING
+
+
+def test_review_builder_error_reports_review_stage(monkeypatch: pytest.MonkeyPatch) -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+
+    def raise_review_error(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("review builder unavailable")
+
+    monkeypatch.setattr(runner_module, "build_trade_review_skeleton", raise_review_error)
+
+    result = _run_fixture(fixture, SetupModel.UNICORN)
+
+    assert result.failure_stage == ReplayStage.REVIEW
+    assert (
+        result.skip_reason
+        == "[review] trade review raised RuntimeError: review builder unavailable"
+    )
+    assert result.execution_report is not None
+    assert result.position_state is not None
+    assert result.position_state.status == PositionStatus.OPEN
+    assert result.trade_review is None
+    assert result.audit_summary.stage("position").status == ReplayStageStatus.PASS
+    assert result.audit_summary.stage("review").status == ReplayStageStatus.MISSING
 
 
 def _run_fixture(

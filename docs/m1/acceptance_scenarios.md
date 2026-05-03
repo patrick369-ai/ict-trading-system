@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v16 through `INN-55`; user NQ real-data slice fixture added
+Status: Draft v17 through `INN-61`; tenth-batch bar-driven replay readiness added
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -1604,3 +1604,90 @@ Required assertions:
   `source="local_historical:m1-local-historical-candles-v1:m1-user-nq-06-26-1m-realdata-slice"`.
 - First / last OHLCV values and closed-bar flags match the committed slice.
 - No production trading flow, detector, risk, order, position or review semantics are changed.
+
+### M1-RP-029 Tenth-Batch Bar-Driven Replay Readiness Gate
+
+Related issue: `INN-61`
+
+Purpose:
+
+在 `INN-58` local historical bar stream、`INN-59` `M1BarDrivenRunner` 和 `INN-60`
+snapshot / detector boundary review 完成后，收口第十批本地、确定性、bar-driven replay
+acceptance。该 gate 验证版本化 local historical closed bars 可以逐根进入 runner，并继续复用
+existing snapshot / plan / setup / risk / order / execution / position / review / audit 链路。
+
+Activation guard:
+
+- `INN-57` governance ledger merged as `main@fb9782c`.
+- `INN-58` local historical bar stream merged as `main@299fb04`.
+- `INN-59` `M1BarDrivenRunner` merged as `main@6c15ce0`.
+- `INN-60` read-only snapshot / detector boundary review complete, no CCR.
+- `Main Session Codex` rechecked current working tree, forbidden scope and open CCR state before
+  moving `INN-61` to `todo`.
+
+Focused command:
+
+```bash
+python -m pytest tests/unit/data_pipeline/test_local_historical_bar_stream.py tests/unit/replay/test_bar_driven_runner.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_replay_observability_gate.py
+```
+
+Target flow:
+
+```text
+LocalHistoricalBarStream
+  -> closed Candle stream
+  -> M1BarDrivenRunner
+  -> injected contract-visible MarketStateSnapshot
+  -> TradingPlan
+  -> SetupDecision / TradeCandidate
+  -> RiskDecision
+  -> OrderIntent
+  -> deterministic paper-sim ExecutionReport
+  -> PositionState
+  -> TradeReview
+  -> ReplayAuditSummary
+```
+
+Required coverage:
+
+- `[data]`: local historical manifest、closed-bar policy、strict timestamp ordering、duplicate
+  guard、watermark and source traceability.
+- `[snapshot]`: provider `None` / exception / contract mismatch, snapshot symbol / timeframe
+  guard and `build_warnings` fail-closed.
+- `[plan]`: missing plan and plan / snapshot symbol mismatch fail before setup.
+- `[setup]`: `SetupDecision.not_applicable` or missing `TradeCandidate` stops before risk / order.
+- `[risk]`: `RiskDecision.rejected` keeps order / execution / position fail-closed and traceable.
+- `[order]`: non-ready `OrderIntent` cannot produce filled execution or open position.
+- `[execution]`: deterministic paper-sim is the only allowed execution path in this runner gate;
+  executor errors or non-fill statuses localize to `[execution]`.
+- `[position]`: `PositionState` lifecycle builder errors or non-open / non-partial / non-closed
+  states localize to `[position]`.
+- `[review]`: `TradeReview` skeleton builder errors or broken traceability localize to `[review]`.
+- `observability`: `ReplayAuditSummary` remains stable and artifact-friendly.
+
+Runner / audit localization rule:
+
+`M1BarDrivenCandleResult.failure_stage` and `skip_reason` are the authoritative fail-closed
+localization fields for runner orchestration. `ReplayAuditSummary` remains an observability
+summary based on object presence and each object's own `subject_status`; it does not infer all
+runner contract failures. Therefore a runner failure can have a captured summary stage, for
+example a snapshot object whose summary status is `pass` while `failure_stage="snapshot"` because
+the runner detected a symbol mismatch. Conversely a rejected risk path can have
+`summary.stage("risk").status="pass"` and `subject_status="rejected"` because the rejection object
+was correctly captured. Tests must assert both surfaces when ambiguity is possible.
+
+Forbidden:
+
+- 不接 live feed、MCP realtime、broker feed、TV paper broker、Tradovate、external API、
+  external database、external LLM、credentials、broker account、trading permission 或真实订单。
+- 不修改 production trading semantics、domain naming 或 cross-context contract 字段来让测试通过。
+- 不从 raw local bars 直接生成 order；必须经过 `MarketStateSnapshot`、`TradingPlan`、
+  `SetupDecision`、`RiskDecision` 和 `OrderIntent`。
+- 不把 fake / recorded / local deterministic evidence 写成 live capability。
+
+Go / no-go:
+
+- Go: 若 focused command 通过且无 open CCR，第十批 bar-driven replay 可作为下一阶段
+  offline / deterministic readiness baseline。
+- No-go: 任何 live market data、broker、external API、token、secret、account permission 或
+  real order 工作仍需要单独 issue、明确 user approval、activation guard 和 contract review。
