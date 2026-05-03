@@ -2,7 +2,7 @@
 
 Date: 2026-05-03
 
-Status: Draft v13 through `INN-45` / `INN-46` activation; eighth-batch offline work orders created by `Main Session Codex`
+Status: Draft v14 through `INN-48`; eighth-batch offline work orders complete
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -20,7 +20,8 @@ Update 2026-05-03:
 - `INN-39` 已由 `ict-architecture-lead` 于 2026-05-03 11:39:56 CST 确认最新时间后启动，核对 PR #26 through #31 均 merged，当前 `origin/main@ad65688d8619c8044498a42e59f4748b986190bd`。
 - 第七批 `INN-40` LLM multi-response fixture / rejection taxonomy、`INN-41` recorded market data matrix、`INN-42` fake broker lifecycle guards、`INN-43` seventh-batch regression readiness 已完成并合入 main。第七批 completion handoff 为 `main@9f99a5038788339f9966040cd73718fa92debb1e`；主会话阶段存档 PR #39 后最新 review baseline 为 `main@7a91f78b687b32982bb701f78d39a020c8559ae5`，readiness baseline 为 `171 passed`，保留 1 个既有 `asyncio_mode` warning。
 - `INN-44` 由 `ict-architecture-lead` 于 2026-05-03 12:58:11 CST 启动，负责收口第七批完成态并规划第八批 offline candidate work orders。`INN-44` 不创建或启动实现类 issue，只给出建议的 `INN-45` / `INN-46` / `INN-47` / `INN-48` 列表，等待 `Main Session Codex` 后续 review / activation。
-- `INN-44` 已由 `Main Session Codex` review / merge as PR #40, `main@b4db3047a255f658c6b99fdcb8d1584245b02f2f`。主会话于 2026-05-03 13:17:58 CST 创建第八批 `INN-45` / `INN-46` / `INN-47` / `INN-48`，并于 13:20:05 CST 只激活可并行且写域不重叠的 `INN-45` / `INN-46`。
+- `INN-44` 已由 `Main Session Codex` review / merge as PR #40, `main@b4db3047a255f658c6b99fdcb8d1584245b02f2f`。主会话于 2026-05-03 13:17:58 CST 创建第八批 `INN-45` / `INN-46` / `INN-47` / `INN-48`，并按写域顺序激活、review、merge。
+- 第八批 `INN-45` offline LLM orchestration、`INN-46` recorded vendor normalization、`INN-47` fake broker command lifecycle、`INN-48` focused regression readiness 已全部完成并合入 `main@35fb613bb59170797069bed12c205836e2720773`。主线 readiness baseline 为 `186 passed`，保留 1 个既有 `asyncio_mode` warning。
 
 ## 1. Branch Rules
 
@@ -62,6 +63,10 @@ m1-inn-41-recorded-market-data-matrix
 m1-inn-42-fake-broker-lifecycle-guards
 m1-inn-43-seventh-batch-regression-readiness
 m1-inn-44-eighth-batch-planning
+m1-inn-45-offline-llm-orchestration-harness
+m1-inn-46-recorded-vendor-data-normalization
+m1-inn-47-fake-broker-command-lifecycle
+m1-inn-48-eighth-batch-regression-readiness
 ```
 
 如果远端和本地 Git ref namespace 明确支持目录型分支，也可以使用 `m1/inn-15-contracts` 这种形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。
@@ -387,28 +392,34 @@ Branch: `m1-inn-12-ccr`
 5. `INN-43`：由 `ict-qa-replay` 完成第七批 focused regression matrix、offline activation runbook 和下一阶段 go / no-go；PR #37 merged as `main@b17cd4cfadc93fced434a72069999dbf7c22c05e`。
 6. 第七批 completion handoff 已合入 `main@9f99a5038788339f9966040cd73718fa92debb1e`；主会话 pre-eighth-batch stage archive PR #39 已合入 `main@7a91f78b687b32982bb701f78d39a020c8559ae5`。当前 readiness baseline：`python -m pytest tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance -q` -> `171 passed`，保留 1 个既有 `asyncio_mode` warning。
 
-第八批候选规划状态：
+第八批完成状态：
 
-1. `INN-44`：由 `ict-architecture-lead` 收口第七批完成态，并规划第八批 offline candidate work orders；不改 production code，不创建实现类 issue。
-2. 建议 `INN-45`：offline LLM prompt / response orchestration harness，只使用 fake / recorded local payload，不调用 provider。
-3. 建议 `INN-46`：recorded vendor market data payload normalization / manifest hardening，只使用版本化本地 payload，不接 live / network feed。
-4. 建议 `INN-47`：fake broker command / lifecycle projection hardening，只使用 fake adapter-local evidence，不接 TV paper broker、Tradovate、live broker 或真实订单。
-5. 建议 `INN-48`：第八批 focused regression matrix 与 offline activation runbook，最后收口 `INN-45` / `INN-46` / `INN-47` 的本地证据。
+1. `INN-44`：由 `ict-architecture-lead` 收口第七批完成态并规划第八批 offline candidate work orders；PR #40 merged as `main@b4db3047a255f658c6b99fdcb8d1584245b02f2f`。
+2. `INN-45`：由 `ict-trading-flow` 完成 offline LLM prompt / response orchestration harness，只使用 fake / recorded local payload，不调用 provider；PR #42 merged as `main@a5ee5098761948025687d893807fdc2e7c7f0907`。
+3. `INN-46`：由 `ict-qa-replay` 完成 recorded vendor market data payload normalization / manifest hardening，只使用版本化本地 payload，不接 live / network feed；PR #43 merged as `main@61ac636de77f65db1c642f8ebca954d1bae1ec1c`。
+4. `INN-47`：由 `ict-trading-flow` 完成 fake broker command / lifecycle projection hardening，只使用 fake adapter-local evidence，不接 TV paper broker、Tradovate、live broker 或真实订单；PR #44 merged as `main@fd07875de2df7ba9cf79c1190e34c6c8f443407a`。
+5. `INN-48`：由 `ict-qa-replay` 完成第八批 focused regression matrix 与 offline activation runbook，最后收口 `INN-45` / `INN-46` / `INN-47` 的本地证据；PR #46 merged as `main@35fb613bb59170797069bed12c205836e2720773`。
 
-第八批建议启动顺序：`INN-45` 与 `INN-46` 可并行准备；`INN-47` 应在 `ict-trading-flow` 空闲且 `CCR-0003` / ADR-007 边界复核后启动；`INN-48` 最后启动，依赖 `INN-45` / `INN-46` / `INN-47` 完成并进入 review / merged。以上均只是建议 issue 列表，尚未由 `INN-44` 自动创建或触发。
+第八批 readiness command：
+
+```bash
+python -m pytest tests/unit/adapters/test_llm_offline_orchestration.py tests/unit/adapters/test_llm_recorded_response.py tests/unit/data_pipeline tests/unit/planning tests/unit/trading_flow tests/unit/trade_manager tests/acceptance -q
+```
+
+主线 post-merge result：`186 passed, 1 warning`。保留 warning 是既有 `PytestConfigWarning: Unknown config option: asyncio_mode`。
 
 第八批仍未授权真实 external LLM、live / network market data、MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API / feed、token、secret、broker account、captcha、交易权限或真实订单。当前不需要新增 CCR；若任何下一批 issue 需要新增 `ProfileNarrativeInput`、`MarketNarrative`、`TradingPlan`、`CandleSeries`、`MarketStateSnapshot`、`ExecutionReport`、`PositionState` 或 `TradeReview` 字段，或改变状态语义，必须先提交 CCR。
 
-第八批创建 / 激活状态：
+第八批 issue 状态：
 
 | Issue | Issue ID | Owner | Branch | Current Status |
 | --- | --- | --- | --- | --- |
-| `INN-45` | `b545b716-09cd-410d-8e69-6d1c7bbfe0d9` | `ict-trading-flow` | `m1-inn-45-offline-llm-orchestration-harness` | `todo`; activated 2026-05-03 13:20:05 CST |
-| `INN-46` | `84b605d4-9729-40e8-bc61-2388ca51bc5f` | `ict-qa-replay` | `m1-inn-46-recorded-vendor-data-normalization` | `todo`; activated 2026-05-03 13:20:05 CST |
-| `INN-47` | `7be4be65-65db-4c04-8295-1ccbd05d6836` | `ict-trading-flow` | `m1-inn-47-fake-broker-command-lifecycle` | `backlog`; wait for `ict-trading-flow` to finish `INN-45` |
-| `INN-48` | `88f9ead5-1165-427c-985d-224d0f1628eb` | `ict-qa-replay` | `m1-inn-48-eighth-batch-regression-readiness` | `backlog`; final QA issue after `INN-45` / `INN-46` / `INN-47` merge |
+| `INN-45` | `b545b716-09cd-410d-8e69-6d1c7bbfe0d9` | `ict-trading-flow` | `m1-inn-45-offline-llm-orchestration-harness` | `done`; PR #42 merged |
+| `INN-46` | `84b605d4-9729-40e8-bc61-2388ca51bc5f` | `ict-qa-replay` | `m1-inn-46-recorded-vendor-data-normalization` | `done`; PR #43 merged |
+| `INN-47` | `7be4be65-65db-4c04-8295-1ccbd05d6836` | `ict-trading-flow` | `m1-inn-47-fake-broker-command-lifecycle` | `done`; PR #44 merged |
+| `INN-48` | `88f9ead5-1165-427c-985d-224d0f1628eb` | `ict-qa-replay` | `m1-inn-48-eighth-batch-regression-readiness` | `done`; PR #46 merged |
 
-Parallel guard for `INN-45` / `INN-46`: `Main Session Codex` narrowed write scopes during activation. `INN-45` owns LLM / planning harness code and focused unit tests only. `INN-46` owns recorded data pipeline / replay fixtures and focused unit tests only. Shared runbook, acceptance matrix, work order and workspace documents are reserved for `INN-48` or main-session ledger updates.
+Parallel guard for `INN-45` / `INN-46` was enforced by `Main Session Codex`: `INN-45` owned LLM / planning harness code and focused unit tests only; `INN-46` owned recorded data pipeline / replay fixtures and focused unit tests only. Shared runbook, acceptance matrix, work order and workspace documents were reserved for `INN-48` or main-session ledger updates.
 
 ## 10. Work Order INN-17
 
@@ -1839,7 +1850,7 @@ Owner: `ict-architecture-lead`
 
 Issue ID: `271b90dd-c990-48ce-9376-75b8094207b5`
 
-Status: planning-only handoff prepared; no implementation issue created by this work order
+Status: done; PR #40 merged as `main@b4db3047a255f658c6b99fdcb8d1584245b02f2f`
 
 Branch: `m1-inn-44-eighth-batch-planning`
 
@@ -1874,20 +1885,20 @@ Current task time confirmed: 2026-05-03 12:58:11 CST / `2026-05-03T12:58:11+08:0
 - 当前判断第八批无需立即新增 CCR；若后续需要 contract 字段或状态语义变更，必须先提交 CCR。
 - 在 `INN-44` 留中文结果评论并切到 review。
 
-## 38. Suggested Eighth-Batch Candidate Work Orders
+## 38. Eighth-Batch Candidate and Completion Work Orders
 
 Activity Actor: `ict-architecture-lead`
 
-Planning status: suggested only. `INN-44` does not create these Multica issues and does not trigger execution agents. Suggested identifiers assume `INN-45` through `INN-48` remain available.
+Planning status: completed by `INN-44`, then activated and merged by `Main Session Codex`. `INN-44` itself did not create or trigger execution agents; the main session created `INN-45` through `INN-48`, assigned owners, narrowed write scopes and merged PRs after review.
 
-Suggested Multica issue list:
+Eighth-batch Multica issue list:
 
-| Suggested Issue | Title | Intended Owner | Branch |
-| --- | --- | --- | --- |
-| `INN-45` | `[M1][NARRATIVE] 建立 offline LLM prompt/response orchestration harness` | `ict-trading-flow` | `m1-inn-45-offline-llm-orchestration-harness` |
-| `INN-46` | `[M1][DATA] 强化 recorded vendor payload normalization 与 manifest guard` | `ict-qa-replay` + `ict-market-structure` review | `m1-inn-46-recorded-vendor-data-normalization` |
-| `INN-47` | `[M1][EXECUTION] 强化 fake broker command lifecycle projection` | `ict-trading-flow` | `m1-inn-47-fake-broker-command-lifecycle` |
-| `INN-48` | `[M1][QA] 建立第八批 focused regression matrix 与 offline activation runbook` | `ict-qa-replay` | `m1-inn-48-eighth-batch-regression-readiness` |
+| Issue | Title | Owner | Branch | Result |
+| --- | --- | --- | --- | --- |
+| `INN-45` | `[M1][NARRATIVE] 建立 offline LLM prompt/response orchestration harness` | `ict-trading-flow` | `m1-inn-45-offline-llm-orchestration-harness` | PR #42, `main@a5ee5098761948025687d893807fdc2e7c7f0907` |
+| `INN-46` | `[M1][DATA] 强化 recorded vendor payload normalization 与 manifest guard` | `ict-qa-replay` | `m1-inn-46-recorded-vendor-data-normalization` | PR #43, `main@61ac636de77f65db1c642f8ebca954d1bae1ec1c` |
+| `INN-47` | `[M1][EXECUTION] 强化 fake broker command lifecycle projection` | `ict-trading-flow` | `m1-inn-47-fake-broker-command-lifecycle` | PR #44, `main@fd07875de2df7ba9cf79c1190e34c6c8f443407a` |
+| `INN-48` | `[M1][QA] 建立第八批 focused regression matrix 与 offline activation runbook` | `ict-qa-replay` | `m1-inn-48-eighth-batch-regression-readiness` | PR #46, `main@35fb613bb59170797069bed12c205836e2720773` |
 
 ### 38.1 Suggested Issue INN-45
 
@@ -1896,6 +1907,8 @@ Title: `[M1][NARRATIVE] 建立 offline LLM prompt/response orchestration harness
 Owner: `ict-trading-flow`，Architecture Lead review narrative / plan contract boundary
 
 Branch: `m1-inn-45-offline-llm-orchestration-harness`
+
+Status: done; PR #42 merged as `main@a5ee5098761948025687d893807fdc2e7c7f0907`
 
 Write Scope:
 
@@ -1944,6 +1957,8 @@ Owner: `ict-qa-replay`，必要时由 `ict-market-structure` review detector / s
 
 Branch: `m1-inn-46-recorded-vendor-data-normalization`
 
+Status: done; PR #43 merged as `main@61ac636de77f65db1c642f8ebca954d1bae1ec1c`
+
 Write Scope:
 
 - `src/ict_trader/data_pipeline/`
@@ -1990,6 +2005,8 @@ Title: `[M1][EXECUTION] 强化 fake broker command lifecycle projection`
 Owner: `ict-trading-flow`，Architecture Lead review `CCR-0003` / ADR-007 compliance
 
 Branch: `m1-inn-47-fake-broker-command-lifecycle`
+
+Status: done; PR #44 merged as `main@fd07875de2df7ba9cf79c1190e34c6c8f443407a`
 
 Write Scope:
 
@@ -2039,6 +2056,8 @@ Title: `[M1][QA] 建立第八批 focused regression matrix 与 offline activatio
 Owner: `ict-qa-replay`
 
 Branch: `m1-inn-48-eighth-batch-regression-readiness`
+
+Status: done; PR #46 merged as `main@35fb613bb59170797069bed12c205836e2720773`
 
 Write Scope:
 
