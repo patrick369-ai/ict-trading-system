@@ -1,0 +1,36 @@
+{
+  "external_source": "tradingview_recorded_export",
+  "source_schema": "tradingview_ohlcv_v1",
+  "symbol": "ES",
+  "interval": "5",
+  "timezone": "UTC",
+  "bars": [
+    {
+      "time": "2026-05-02T03:55:00+00:00",
+      "open": "5210.00",
+      "high": "5213.25",
+      "low": "5208.50",
+      "close": "5212.00",
+      "Volume": "250",
+      "closed": true
+    },
+    {
+      "time": "2026-05-02T04:00:00+00:00",
+      "open": "5212.00",
+      "high": "5215.50",
+      "low": "5210.75",
+      "close": "5214.25",
+      "Volume": "275",
+      "closed": true
+    },
+    {
+      "time": "2026-05-02T04:05:00+00:00",
+      "open": "5214.25",
+      "high": "5218.00",
+      "low": "5213.25",
+      "close": "5217.50",
+      "Volume": "300",
+      "closed": true
+    }
+  ]
+}
