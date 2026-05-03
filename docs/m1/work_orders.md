@@ -2999,3 +2999,72 @@ Next recommended batch:
 - Connect user-provided historical slices into a controlled replay provider where contract-compatible.
 - Design a read-only realtime candle ingestion adapter separately, with cloud/container deployment in mind.
 - Expand negative / failure-stage fixtures for `[data]`, `[snapshot]`, `[plan]`, `[setup]`, `[risk]`, `[order]`, `[execution]`, `[position]`, and `[review]`.
+
+## 48. Real Historical Setup Validation Work Orders
+
+Activity Actor: Main Session Codex for orchestration / review / merge; Multica agents as listed below.
+
+Approved By: User
+
+Current main before `INN-77` activation: `4d3fdd8` (`Add real historical entry setup smoke source`)
+
+Goal:
+
+- 把用户 NQ 真实历史 M1 K 线的 sanitized repo slice 纳入 controlled local historical setup
+  validation acceptance。
+- 保持 `local_historical` replay provider、fixture/manual snapshot source、fixture/manual plan
+  source 和 detector-generated snapshot / plan 的边界清晰。
+- 记录当前真实 K 线 setup validation 只证明 data ingress + fail-closed localization，不证明
+  realtime production setup generation。
+
+Issue status:
+
+| Issue | Owner | Responsibility | Status / evidence |
+| --- | --- | --- | --- |
+| `INN-74` | `ict-qa-replay` | 用户 Windows Downloads 原始文件 read-only profile，repo 内只保留 sanitized real-data slice / manifest | `done`; full raw file not committed |
+| `INN-75` | `ict-market-structure` | 审查真实 M1 candles alone 是否可生成 detector-backed `MarketStateSnapshot` / `TradingPlan` | `done`; conditional go, current answer is no |
+| `INN-76` | `ict-trading-flow` | `entry_setup_smoke` 支持 `--replay-source local_historical` 并输出 provenance / fail-closed summary | `done`; merged as `main@4d3fdd8` |
+| `INN-77` | `ict-qa-replay` | real historical setup validation acceptance gate、runbook 和 scenario 收口 | active on `agent/ict-qa-replay/f110da03` |
+
+Focused acceptance:
+
+```bash
+python -m pytest tests/acceptance/test_m1_real_historical_setup_validation_gate.py
+python -m pytest tests/acceptance/test_m1_entry_setup_smoke_gate.py tests/acceptance/test_m1_real_historical_setup_validation_gate.py
+```
+
+Manual CLI probes:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source fixture --plan-source none --compact
+```
+
+Current expected evidence:
+
+- Repo-local Unicorn / OTE fixture smoke remains happy path and reaches `TradeReview`.
+- Default `local_historical` real-data run returns exit code `1` with
+  `failure_stage="snapshot"` and `skip_reason="[snapshot] snapshot provider returned None"`.
+- Explicit fixture/manual snapshot with no plan returns exit code `1` with
+  `failure_stage="plan"` and `skip_reason="[plan] TradingPlan is required"`.
+- Summary surfaces `replay_source_kind`, `replay_provider`, `replay_source_id`, `manifest_path`,
+  `data_slice_id`, `data_slice_paths`, `snapshot_source` and `plan_source`.
+
+No-go:
+
+- Do not describe the current real-data slice as realtime feed, Databento, live market data,
+  full backtest, broker readiness or production setup generation.
+- Do not use fixture/manual snapshot or plan source as if it were detector-generated.
+- Do not implement detector, snapshot generator, setup flow, broker, external API / LLM,
+  credentials, account permission or real orders in this batch.
+- Do not change `M1BarDrivenRunner`, `MarketStateSnapshot`, `TradingPlan`, `SetupDecision` or
+  shared result contract to make acceptance pass. If those contracts are insufficient, submit CCR.
+
+Realtime adapter remaining gap:
+
+- Define candle adapter contract for closedness, sequencing, watermark, reconnect, duplicate,
+  gap and session calendar behavior.
+- Implement detector-backed snapshot hydration from closed real candles through accepted
+  `MarketStateSnapshot` contract.
+- Add accepted `TradingPlan` / narrative provider path; raw candles cannot directly create plan.
+- Keep broker / execution / account permissions behind separate user approval, issue and guards.

@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v20 through `INN-72`; entry setup smoke acceptance added
+Status: Draft v21 through `INN-77`; real historical setup validation acceptance added
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -1926,3 +1926,71 @@ Forbidden:
 - 不伪造 success：若 fixture 导致 execution expired 或 fail-closed，必须保留真实
   `failure_stage` / `skip_reason`。
 - 不新增 cross-context contract 字段；字段不足先提交 Contract Change Request。
+
+### M1-RP-033 Real Historical Setup Validation Acceptance Gate
+
+Related issue: `INN-77`
+
+Purpose:
+
+在 `INN-74` sanitized real-data slice、`INN-75` boundary review 和 `INN-76`
+`entry_setup_smoke --replay-source local_historical` wiring 合入后，验证真实历史 M1 K 线只能作为
+controlled local historical replay provider 输入进入 gate。当前缺 detector-backed
+`MarketStateSnapshot` generator 和 `TradingPlan` generator 时，默认必须 fail closed，不能把
+真实 K 线读取成功描述成 setup generation 或 realtime readiness。
+
+Focused commands:
+
+```bash
+python -m pytest tests/acceptance/test_m1_real_historical_setup_validation_gate.py
+python -m pytest tests/acceptance/test_m1_entry_setup_smoke_gate.py tests/acceptance/test_m1_real_historical_setup_validation_gate.py
+```
+
+Manual CLI probes:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source fixture --plan-source none --compact
+```
+
+Both manual `local_historical` probes are expected to exit `1`; the JSON summary is the acceptance
+surface. A passing command exit would be wrong unless a separate detector-backed snapshot and plan
+contract is implemented, tested and accepted.
+
+Required evidence:
+
+- Existing repo-local Unicorn / OTE fixture smoke still reaches `TradeReview` with
+  `failure_stage=null`.
+- Real-data source metadata is surfaced: `replay_source_kind="local_historical"`,
+  `replay_provider="ict_trader.data_pipeline.LocalHistoricalCandleSource.load_bar_stream"`,
+  `replay_source_id="m1-local-historical-candles-v1"`, versioned manifest path, dataset id and
+  sanitized slice path.
+- Default real-data setup validation fails at `failure_stage="snapshot"` with
+  `skip_reason="[snapshot] snapshot provider returned None"`.
+- If a fixture/manual snapshot source is explicitly used without a plan, the same real-data replay
+  fails at `failure_stage="plan"` with `skip_reason="[plan] TradingPlan is required"`.
+- `audit_stage_subject_statuses["data"]="local_historical"` distinguishes the local historical
+  replay provider from repo-local fixture smoke and from realtime feed.
+
+Boundary requirements:
+
+- User-provided historical input profile remains distinct from the repo sanitized fixture slice:
+  repo stores only `tests/fixtures/replay_data/local_historical_nq_06_26_1m_realdata_slice.csv`
+  plus manifest metadata, not the full raw user file.
+- `local_historical` is a local replay provider, not realtime feed, Databento, TradingView realtime,
+  broker feed or backtest engine.
+- `snapshot_source="none"` / `plan_source="none"` is the default real-data acceptance state.
+  `snapshot_source="fixture"` is explicit fixture/manual snapshot evidence only; it is not a
+  detector-generated snapshot.
+- Detector-generated `MarketStateSnapshot` and executable `TradingPlan` from raw real M1 candles
+  are not included in this gate unless separately implemented and tested through accepted
+  contracts.
+
+Forbidden:
+
+- 不把 local historical candle ingestion 写成 realtime production setup generation。
+- 不接 live feed、Databento、broker、external API、external LLM、credentials、account、
+  trading permission 或真实订单。
+- 不修改 `M1BarDrivenRunner`、`MarketStateSnapshot`、`TradingPlan`、`SetupDecision` 或 shared
+  result contract 来让 real-data gate pass。
+- 不用 fixture/manual snapshot 或 plan source 冒充 detector-backed snapshot / plan。
