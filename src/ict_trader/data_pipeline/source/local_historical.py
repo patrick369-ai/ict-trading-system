@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import csv
 import json
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Literal
-from uuid import NAMESPACE_URL, uuid5
+from typing import Any, Literal, TypeAlias
+from uuid import NAMESPACE_URL, UUID, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
@@ -51,6 +51,137 @@ class LocalHistoricalCandleDataset:
     session_name: str
     session_timezone: str
     series: CandleSeries
+
+
+LocalHistoricalClosedBarPolicy: TypeAlias = Literal["fail", "skip"]
+
+
+@dataclass(frozen=True)
+class LocalHistoricalReplayBar:
+    """One deterministic local historical replay step.
+
+    ``data_watermark`` advances with the emitted candle, not the full dataset,
+    so bar-driven replay consumers cannot observe future bars through metadata.
+    """
+
+    sequence: int
+    candle: Candle
+    source_id: str
+    source_path: Path | None
+    dataset_id: str
+    series_id: UUID
+    series_source_id: str
+    data_watermark: datetime
+
+
+@dataclass(frozen=True)
+class LocalHistoricalBarStream:
+    """Closed-bar-only deterministic stream over a local historical ``CandleSeries``."""
+
+    source_id: str
+    source_path: Path | None
+    dataset_id: str
+    as_of: datetime
+    final_data_watermark: datetime
+    series: CandleSeries
+    closed_bar_policy: LocalHistoricalClosedBarPolicy = "fail"
+
+    def __post_init__(self) -> None:
+        if self.closed_bar_policy not in ("fail", "skip"):
+            raise LocalHistoricalDataError(
+                f"unsupported local historical closed_bar_policy {self.closed_bar_policy!r}"
+            )
+        if not self.source_id.strip():
+            raise LocalHistoricalDataError("local historical bar stream source_id is required")
+        if not self.dataset_id.strip():
+            raise LocalHistoricalDataError("local historical bar stream dataset_id is required")
+        _require_utc_stream_datetime(self.as_of, "as_of")
+        _require_utc_stream_datetime(self.final_data_watermark, "final_data_watermark")
+        if self.final_data_watermark > self.as_of:
+            raise LocalHistoricalDataError(
+                "local historical bar stream final_data_watermark cannot be later than as_of"
+            )
+        if self.final_data_watermark < self.series.candles[-1].ts_utc:
+            raise LocalHistoricalDataError(
+                "local historical bar stream final_data_watermark cannot be earlier than "
+                "latest candle timestamp"
+            )
+
+    @classmethod
+    def from_dataset(
+        cls,
+        dataset: LocalHistoricalCandleDataset,
+        *,
+        closed_bar_policy: LocalHistoricalClosedBarPolicy = "fail",
+    ) -> LocalHistoricalBarStream:
+        return cls(
+            source_id=dataset.source_id,
+            source_path=dataset.source_path,
+            dataset_id=dataset.dataset_id,
+            as_of=dataset.as_of,
+            final_data_watermark=dataset.data_watermark,
+            series=dataset.series,
+            closed_bar_policy=closed_bar_policy,
+        )
+
+    @classmethod
+    def from_series(
+        cls,
+        series: CandleSeries,
+        *,
+        source_id: str | None = None,
+        dataset_id: str | None = None,
+        as_of: datetime | None = None,
+        final_data_watermark: datetime | None = None,
+        source_path: Path | None = None,
+        closed_bar_policy: LocalHistoricalClosedBarPolicy = "fail",
+    ) -> LocalHistoricalBarStream:
+        watermark = final_data_watermark or series.candles[-1].ts_utc
+        return cls(
+            source_id=source_id or series.source_id,
+            source_path=source_path,
+            dataset_id=dataset_id or series.source_id,
+            as_of=as_of or watermark,
+            final_data_watermark=watermark,
+            series=series,
+            closed_bar_policy=closed_bar_policy,
+        )
+
+    def __iter__(self) -> Iterator[LocalHistoricalReplayBar]:
+        return self.iter_bars()
+
+    def iter_bars(self) -> Iterator[LocalHistoricalReplayBar]:
+        previous_ts: datetime | None = None
+        seen_ts: set[datetime] = set()
+        sequence = 0
+        for candle in self.series.candles:
+            _validate_stream_candle(self, candle, previous_ts, seen_ts)
+            previous_ts = candle.ts_utc
+            seen_ts.add(candle.ts_utc)
+
+            if not candle.is_closed:
+                if self.closed_bar_policy == "skip":
+                    continue
+                raise LocalHistoricalDataError(
+                    "local historical bar stream encountered open candle at "
+                    f"{candle.ts_utc.isoformat()} for dataset {self.dataset_id!r}"
+                )
+
+            yield LocalHistoricalReplayBar(
+                sequence=sequence,
+                candle=candle,
+                source_id=self.source_id,
+                source_path=self.source_path,
+                dataset_id=self.dataset_id,
+                series_id=self.series.id,
+                series_source_id=self.series.source_id,
+                data_watermark=candle.ts_utc,
+            )
+            sequence += 1
+
+    def iter_candles(self) -> Iterator[Candle]:
+        for bar in self.iter_bars():
+            yield bar.candle
 
 
 class LocalHistoricalCandleSource:
@@ -105,6 +236,17 @@ class LocalHistoricalCandleSource:
             session_name=dataset.session.name,
             session_timezone=dataset.session.timezone,
             series=series,
+        )
+
+    def load_bar_stream(
+        self,
+        dataset_id: str | None = None,
+        *,
+        closed_bar_policy: LocalHistoricalClosedBarPolicy = "fail",
+    ) -> LocalHistoricalBarStream:
+        return LocalHistoricalBarStream.from_dataset(
+            self.load_dataset(dataset_id),
+            closed_bar_policy=closed_bar_policy,
         )
 
     async def get_historical_ohlcv(self, query: OHLCVQuery) -> list[Candle]:
@@ -511,9 +653,56 @@ def _build_candle_series(
         ) from exc
 
 
+def _require_utc_stream_datetime(value: datetime, field_name: str) -> None:
+    if value.tzinfo is None or value.utcoffset() != timedelta(0):
+        raise LocalHistoricalDataError(
+            f"local historical bar stream {field_name} must be timezone-aware UTC"
+        )
+
+
+def _validate_stream_candle(
+    stream: LocalHistoricalBarStream,
+    candle: Candle,
+    previous_ts: datetime | None,
+    seen_ts: set[datetime],
+) -> None:
+    if candle.symbol != stream.series.symbol:
+        raise LocalHistoricalDataError(
+            "local historical bar stream candle symbol "
+            f"{candle.symbol!r} does not match series symbol {stream.series.symbol!r}"
+        )
+    if candle.timeframe != stream.series.timeframe:
+        raise LocalHistoricalDataError(
+            "local historical bar stream candle timeframe "
+            f"{candle.timeframe.value!r} does not match series timeframe "
+            f"{stream.series.timeframe.value!r}"
+        )
+    if candle.ts_utc.tzinfo is None or candle.ts_utc.utcoffset() != timedelta(0):
+        raise LocalHistoricalDataError(
+            "local historical bar stream candle timestamp must be timezone-aware UTC"
+        )
+    if candle.ts_utc in seen_ts:
+        raise LocalHistoricalDataError(
+            "local historical bar stream duplicate candle timestamp "
+            f"{candle.ts_utc.isoformat()}"
+        )
+    if previous_ts is not None and candle.ts_utc <= previous_ts:
+        raise LocalHistoricalDataError(
+            "local historical bar stream candles must be strictly increasing by ts_utc"
+        )
+    if candle.ts_utc > stream.final_data_watermark:
+        raise LocalHistoricalDataError(
+            "local historical bar stream candle timestamp cannot be later than "
+            "final_data_watermark"
+        )
+
+
 __all__ = [
+    "LocalHistoricalBarStream",
     "LocalHistoricalCandleDataset",
     "LocalHistoricalCandleSource",
+    "LocalHistoricalClosedBarPolicy",
     "LocalHistoricalDatasetNotFoundError",
     "LocalHistoricalDataError",
+    "LocalHistoricalReplayBar",
 ]

@@ -2,10 +2,13 @@
 
 from .base import DataSource, DataSourceConnectionError, DataSourceDataError, DataSourceError
 from .local_historical import (
+    LocalHistoricalBarStream,
     LocalHistoricalCandleDataset,
     LocalHistoricalCandleSource,
+    LocalHistoricalClosedBarPolicy,
     LocalHistoricalDataError,
     LocalHistoricalDatasetNotFoundError,
+    LocalHistoricalReplayBar,
 )
 from .replay_fixture import (
     LocalReplayCandleFixtureSource,
@@ -26,10 +29,13 @@ __all__ = [
     "DataSourceConnectionError",
     "DataSourceDataError",
     "DataSourceError",
+    "LocalHistoricalBarStream",
     "LocalHistoricalCandleDataset",
     "LocalHistoricalCandleSource",
+    "LocalHistoricalClosedBarPolicy",
     "LocalHistoricalDataError",
     "LocalHistoricalDatasetNotFoundError",
+    "LocalHistoricalReplayBar",
     "LocalReplayCandleFixtureSource",
     "RealtimePollConfig",
     "RecordedExternalCandleDataset",

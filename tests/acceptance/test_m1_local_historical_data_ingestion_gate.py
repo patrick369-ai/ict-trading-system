@@ -47,6 +47,7 @@ from tests.fixtures.m1_ote_replay import m1_ote_bullish_replay_fixture
 from tests.fixtures.m1_replay_data import (
     M1_LOCAL_HISTORICAL_MANIFEST_PATH,
     M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID,
+    load_m1_local_historical_bar_stream,
 )
 from tests.fixtures.m1_unicorn_replay import SCENARIO_ID as UNICORN_SCENARIO_ID
 from tests.fixtures.m1_unicorn_replay import m1_unicorn_bullish_replay_fixture
@@ -172,6 +173,41 @@ def test_user_nq_realdata_slice_hydrates_canonical_candle_series() -> None:
         _fail("data", "NQ real-data slice must contain only closed bars")
     if any(candle.raw.get("dataset_id") != dataset.dataset_id for candle in candles):
         _fail("data", "NQ real-data candle raw metadata lost dataset_id traceability")
+
+
+def test_user_nq_realdata_slice_streams_closed_bars_deterministically() -> None:
+    stream = load_m1_local_historical_bar_stream(M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID)
+    bars = list(stream.iter_bars())
+    candles = [bar.candle for bar in bars]
+
+    expected_first_ts = datetime(2026, 3, 20, 13, 30, tzinfo=UTC)
+    expected_last_ts = datetime(2026, 3, 20, 13, 49, tzinfo=UTC)
+
+    if stream.source_id != "m1-local-historical-candles-v1":
+        _fail("data", "NQ real-data stream source_id mismatch")
+    if stream.dataset_id != M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID:
+        _fail("data", "NQ real-data stream dataset_id mismatch")
+    if stream.series.symbol != "NQ 06-26" or stream.series.timeframe != Timeframe.M1:
+        _fail("data", "NQ real-data stream symbol / timeframe mismatch")
+    if len(bars) != 20:
+        _fail("data", f"NQ real-data stream expected 20 bars, got {len(bars)}")
+    if [bar.sequence for bar in bars] != list(range(20)):
+        _fail("data", "NQ real-data stream sequence must be deterministic")
+    if candles[0].ts_utc != expected_first_ts or candles[-1].ts_utc != expected_last_ts:
+        _fail("data", "NQ real-data stream first / last timestamp mismatch")
+    if tuple(candle.ts_utc for candle in candles) != tuple(
+        expected_first_ts + timedelta(minutes=index) for index in range(20)
+    ):
+        _fail("data", "NQ real-data stream must emit strict 1m UTC open-time order")
+    if any(not candle.is_closed for candle in candles):
+        _fail("data", "NQ real-data stream must only emit closed bars")
+    expected_source = f"local_historical:{stream.source_id}:{stream.dataset_id}"
+    if any(candle.source != expected_source for candle in candles):
+        _fail("data", "NQ real-data stream lost candle source traceability")
+    if [bar.data_watermark for bar in bars] != [candle.ts_utc for candle in candles]:
+        _fail("data", "NQ real-data stream data_watermark must advance one bar at a time")
+    if stream.final_data_watermark != expected_last_ts:
+        _fail("data", "NQ real-data stream final_data_watermark mismatch")
 
 
 @pytest.mark.parametrize(

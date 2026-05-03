@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ict_trader.data_pipeline import (
+    LocalHistoricalBarStream,
     LocalHistoricalCandleDataset,
     LocalHistoricalCandleSource,
     LocalReplayCandleFixtureSource,
@@ -32,6 +33,12 @@ def load_m1_local_historical_dataset(dataset_id: str) -> LocalHistoricalCandleDa
     return LocalHistoricalCandleSource(M1_LOCAL_HISTORICAL_MANIFEST_PATH).load_dataset(dataset_id)
 
 
+def load_m1_local_historical_bar_stream(dataset_id: str) -> LocalHistoricalBarStream:
+    return LocalHistoricalCandleSource(M1_LOCAL_HISTORICAL_MANIFEST_PATH).load_bar_stream(
+        dataset_id
+    )
+
+
 def load_m1_recorded_external_dataset(dataset_id: str) -> RecordedExternalCandleDataset:
     return RecordedExternalCandleSource(M1_RECORDED_EXTERNAL_MARKET_DATA_MANIFEST_PATH).load_dataset(
         dataset_id
@@ -50,6 +57,7 @@ __all__ = [
     "M1_REPLAY_CANDLE_FIXTURE_PATH",
     "M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID",
     "candle_series_ref",
+    "load_m1_local_historical_bar_stream",
     "load_m1_local_historical_dataset",
     "load_m1_recorded_external_dataset",
     "load_m1_replay_candle_fixture",
