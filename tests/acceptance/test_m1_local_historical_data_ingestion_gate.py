@@ -52,8 +52,10 @@ from tests.fixtures.m1_ote_replay import SCENARIO_ID as OTE_SCENARIO_ID
 from tests.fixtures.m1_ote_replay import m1_ote_bullish_replay_fixture
 from tests.fixtures.m1_replay_data import (
     M1_LOCAL_HISTORICAL_MANIFEST_PATH,
+    M1_USER_ES_06_26_REALDATA_SMOKE_SLICE_DATASET_ID,
     M1_USER_NQ_06_26_BEARISH_MSS_REALDATA_SLICE_DATASET_ID,
     M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID,
+    M1_USER_YM_06_26_REALDATA_SMOKE_SLICE_DATASET_ID,
     load_m1_local_historical_bar_stream,
 )
 from tests.fixtures.m1_unicorn_replay import SCENARIO_ID as UNICORN_SCENARIO_ID
@@ -215,6 +217,151 @@ def test_user_nq_realdata_slice_streams_closed_bars_deterministically() -> None:
         _fail("data", "NQ real-data stream data_watermark must advance one bar at a time")
     if stream.final_data_watermark != expected_last_ts:
         _fail("data", "NQ real-data stream final_data_watermark mismatch")
+
+
+@pytest.mark.parametrize(
+    (
+        "dataset_id",
+        "symbol",
+        "first_ohlcv",
+        "last_ohlcv",
+    ),
+    (
+        (
+            M1_USER_ES_06_26_REALDATA_SMOKE_SLICE_DATASET_ID,
+            "ES 06-26",
+            (
+                Decimal("6642.75"),
+                Decimal("6642.75"),
+                Decimal("6634.25"),
+                Decimal("6634.75"),
+                Decimal("14607"),
+            ),
+            (
+                Decimal("6636"),
+                Decimal("6637"),
+                Decimal("6630.75"),
+                Decimal("6631.75"),
+                Decimal("3927"),
+            ),
+        ),
+        (
+            M1_USER_YM_06_26_REALDATA_SMOKE_SLICE_DATASET_ID,
+            "YM 06-26",
+            (
+                Decimal("46192"),
+                Decimal("46279"),
+                Decimal("46174"),
+                Decimal("46251"),
+                Decimal("2405"),
+            ),
+            (
+                Decimal("46318"),
+                Decimal("46328"),
+                Decimal("46277"),
+                Decimal("46288"),
+                Decimal("403"),
+            ),
+        ),
+    ),
+)
+def test_user_es_ym_realdata_smoke_slices_hydrate_closed_bars_and_detector_snapshot(
+    dataset_id: str,
+    symbol: str,
+    first_ohlcv: tuple[Decimal, Decimal, Decimal, Decimal, Decimal],
+    last_ohlcv: tuple[Decimal, Decimal, Decimal, Decimal, Decimal],
+) -> None:
+    source = LocalHistoricalCandleSource(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
+    dataset = source.load_dataset(dataset_id)
+    stream = source.load_bar_stream(dataset_id)
+    bars = list(stream.iter_bars())
+    candles = [bar.candle for bar in bars]
+
+    expected_first_ts = datetime(2026, 3, 20, 13, 30, tzinfo=UTC)
+    expected_last_ts = datetime(2026, 3, 20, 13, 49, tzinfo=UTC)
+    expected_ts = tuple(expected_first_ts + timedelta(minutes=index) for index in range(20))
+
+    if dataset.source_path != M1_LOCAL_HISTORICAL_MANIFEST_PATH:
+        _fail("data", f"{symbol} smoke slice did not come from the versioned manifest")
+    if dataset.dataset_id != dataset_id:
+        _fail("data", f"{symbol} dataset_id mismatch")
+    if dataset.series.symbol != symbol:
+        _fail("data", f"{symbol} smoke slice symbol did not hydrate into CandleSeries")
+    if dataset.series.timeframe != Timeframe.M1:
+        _fail("data", f"{symbol} smoke slice timeframe did not hydrate into CandleSeries")
+    if dataset.session_name != "CME_GLOBEX_ET_DISPLAY_CLOSE_LABEL":
+        _fail("data", f"{symbol} session name did not hydrate from manifest")
+    if dataset.session_timezone != "America/New_York":
+        _fail("data", f"{symbol} session timezone did not hydrate from manifest")
+    if dataset.as_of != datetime(2026, 3, 20, 13, 50, tzinfo=UTC):
+        _fail("data", f"{symbol} as_of mismatch")
+    if dataset.data_watermark != expected_last_ts:
+        _fail("data", f"{symbol} data_watermark must equal latest closed candle")
+    if len(candles) != 20:
+        _fail("data", f"{symbol} smoke slice expected 20 candles, got {len(candles)}")
+    if tuple(candle.ts_utc for candle in candles) != expected_ts:
+        _fail("data", f"{symbol} smoke slice must preserve strict 1m UTC open-time order")
+    if [bar.sequence for bar in bars] != list(range(20)):
+        _fail("data", f"{symbol} stream sequence must be deterministic")
+    if [bar.data_watermark for bar in bars] != [candle.ts_utc for candle in candles]:
+        _fail("data", f"{symbol} stream data_watermark must advance one bar at a time")
+
+    first_close_label = (candles[0].ts_utc + timedelta(minutes=1)).astimezone(
+        ZoneInfo(dataset.session_timezone)
+    )
+    last_close_label = (candles[-1].ts_utc + timedelta(minutes=1)).astimezone(
+        ZoneInfo(dataset.session_timezone)
+    )
+    if first_close_label.isoformat() != "2026-03-20T09:31:00-04:00":
+        _fail("data", f"{symbol} first close-label mapping mismatch")
+    if last_close_label.isoformat() != "2026-03-20T09:50:00-04:00":
+        _fail("data", f"{symbol} last close-label mapping mismatch")
+
+    first = candles[0]
+    last = candles[-1]
+    if (
+        first.open,
+        first.high,
+        first.low,
+        first.close,
+        first.volume,
+    ) != first_ohlcv:
+        _fail("data", f"{symbol} first candle OHLCV mismatch")
+    if (
+        last.open,
+        last.high,
+        last.low,
+        last.close,
+        last.volume,
+    ) != last_ohlcv:
+        _fail("data", f"{symbol} last candle OHLCV mismatch")
+
+    expected_source = f"local_historical:{dataset.source_id}:{dataset.dataset_id}"
+    if dataset.series.source_id != f"{dataset.source_id}:{dataset.dataset_id}":
+        _fail("data", f"{symbol} CandleSeries.source_id mismatch")
+    if any(candle.source != expected_source for candle in candles):
+        _fail("data", f"{symbol} candles lost source traceability")
+    if any(not candle.is_closed for candle in candles):
+        _fail("data", f"{symbol} smoke slice must contain only closed bars")
+    if any(_candle_dataset_id(candle) != dataset.dataset_id for candle in candles):
+        _fail("data", f"{symbol} candle raw metadata lost dataset_id traceability")
+
+    snapshot = build_detector_backed_snapshot(tuple(candles))
+    if snapshot.build_warnings:
+        _fail("snapshot", f"{symbol} snapshot warnings must be empty: {snapshot.build_warnings}")
+    if snapshot.symbol != symbol:
+        _fail("snapshot", f"{symbol} detector snapshot symbol mismatch")
+    if snapshot.recent_candles != dataset.series.as_recent_candles():
+        _fail("snapshot", f"{symbol} snapshot recent_candles must come from CandleSeries")
+    if snapshot.latest_price != dataset.series.candles[-1].close:
+        _fail("snapshot", f"{symbol} latest_price did not hydrate from candles")
+    unresolved = [
+        f"{path} -> {ref.context}:{ref.kind}:{ref.id}"
+        for path, ref in iter_snapshot_visible_refs(snapshot)
+        if snapshot.resolve_ref(ref) is None
+    ]
+    if unresolved:
+        _fail("snapshot", f"{symbol} snapshot-visible refs do not resolve: {unresolved}")
 
 
 def test_user_nq_bearish_mss_realdata_slice_hydrates_directional_snapshot() -> None:

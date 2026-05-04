@@ -38,9 +38,14 @@ from .projections import project_legacy_events
 
 @dataclass(frozen=True)
 class M1DetectorStackConfig:
-    """Knobs for the repo-local M1 detector stack."""
+    """Knobs for the repo-local M1 detector stack.
+
+    ``require_contiguous_timestamps=False`` is only for closed-bar streams whose
+    gaps were already accepted by the data/session-calendar boundary.
+    """
 
     tick_size: Decimal | None = None
+    require_contiguous_timestamps: bool = True
     liquidity_swing_length: int = 3
     structure_swing_length: int = 10
     displacement_lookback_bars: int = 60
@@ -60,7 +65,10 @@ class M1DetectorStack:
     def scan_closed_bars(self, bars: list[Candle]) -> list[MarketStructureEvent]:
         """Scan one closed candle series and return contract-visible events."""
 
-        _validate_closed_series(bars)
+        _validate_closed_series(
+            bars,
+            require_contiguous_timestamps=self._config.require_contiguous_timestamps,
+        )
         if not bars:
             return []
 
@@ -147,7 +155,11 @@ def infer_tick_size(bars: Iterable[Candle]) -> Decimal:
     return min(diffs) if diffs else Decimal("0.25")
 
 
-def _validate_closed_series(bars: list[Candle]) -> None:
+def _validate_closed_series(
+    bars: list[Candle],
+    *,
+    require_contiguous_timestamps: bool,
+) -> None:
     if not bars:
         return
     symbol = bars[0].symbol
@@ -177,7 +189,11 @@ def _validate_closed_series(bars: list[Candle]) -> None:
             )
         if previous_ts is not None and candle.ts_utc < previous_ts:
             raise MarketStructureInputError("bars must be sorted by ts_utc ascending")
-        if previous_ts is not None and candle.ts_utc - previous_ts != expected_step:
+        if (
+            require_contiguous_timestamps
+            and previous_ts is not None
+            and candle.ts_utc - previous_ts != expected_step
+        ):
             raise MarketStructureInputError(
                 "timestamp continuity gap between "
                 f"{previous_ts.isoformat()} and {candle.ts_utc.isoformat()}; "

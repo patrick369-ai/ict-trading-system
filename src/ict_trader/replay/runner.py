@@ -54,7 +54,7 @@ class SnapshotProvider(Protocol):
 class PlanProvider(Protocol):
     """Return the current public ``TradingPlan`` for a snapshot."""
 
-    def __call__(self, snapshot: MarketStateSnapshot) -> TradingPlan | None: ...
+    def __call__(self, snapshot: MarketStateSnapshot, /) -> TradingPlan | None: ...
 
 
 class TradingFlowRunner(Protocol):
@@ -90,6 +90,24 @@ class M1BarDrivenReplayMetadata(BaseModel):
         if not stripped:
             raise ValueError("bar-driven replay metadata fields must be non-empty")
         return stripped
+
+
+class M1ClosedBarInput(BaseModel):
+    """Pseudo-live closed-bar input envelope for one runner step."""
+
+    model_config = ConfigDict(frozen=True)
+
+    sequence: int = Field(ge=0)
+    candle: Candle
+    data_watermark: datetime
+    as_of: datetime
+
+    @field_validator("as_of", "data_watermark")
+    @classmethod
+    def _require_aware_datetime(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("M1ClosedBarInput datetime fields must be timezone-aware")
+        return value
 
 
 class M1BarDrivenCandleResult(BaseModel):
@@ -160,8 +178,57 @@ class M1BarDrivenRunner:
         for candle in candles:
             result = self.process_candle(candle, history=tuple(closed_history))
             results.append(result)
-            if candle.is_closed:
+            if candle.is_closed and result.failure_stage != ReplayStage.DATA:
                 closed_history.append(candle)
+        return M1BarDrivenRunResult(results=tuple(results))
+
+    def run_pseudo_live(self, steps: Iterable[M1ClosedBarInput]) -> M1BarDrivenRunResult:
+        """Process explicit pseudo-live closed-bar steps without future leakage."""
+
+        closed_history: list[Candle] = []
+        seen_keys: set[tuple[str, Timeframe, datetime]] = set()
+        expected_sequence = 0
+        results: list[M1BarDrivenCandleResult] = []
+        for step in steps:
+            step_error = _closed_bar_input_contract_error(step, expected_sequence)
+            if step_error is not None:
+                results.append(
+                    self._build_result(
+                        candle=step.candle,
+                        failure_stage=ReplayStage.DATA,
+                        skip_reason=_skip_reason(ReplayStage.DATA, step_error),
+                    )
+                )
+                continue
+
+            key = _candle_key(step.candle)
+            if key in seen_keys:
+                results.append(
+                    self._build_result(
+                        candle=step.candle,
+                        failure_stage=ReplayStage.DATA,
+                        skip_reason=_skip_reason(
+                            ReplayStage.DATA,
+                            (
+                                "duplicate closed Candle timestamp "
+                                f"{step.candle.ts_utc.isoformat()}"
+                            ),
+                        ),
+                    )
+                )
+                continue
+
+            result = self.process_candle(
+                step.candle,
+                history=tuple(closed_history),
+                expected_data_watermark=step.data_watermark,
+                expected_as_of=step.as_of,
+            )
+            results.append(result)
+            if step.candle.is_closed and result.failure_stage != ReplayStage.DATA:
+                closed_history.append(step.candle)
+                seen_keys.add(key)
+                expected_sequence += 1
         return M1BarDrivenRunResult(results=tuple(results))
 
     def process_candle(
@@ -169,6 +236,8 @@ class M1BarDrivenRunner:
         candle: Candle,
         *,
         history: tuple[Candle, ...] = (),
+        expected_data_watermark: datetime | None = None,
+        expected_as_of: datetime | None = None,
     ) -> M1BarDrivenCandleResult:
         """Process one candle and return a traceable result envelope."""
 
@@ -210,6 +279,8 @@ class M1BarDrivenRunner:
             snapshot,
             candle,
             required_timeframes=self.required_snapshot_timeframes,
+            expected_data_watermark=expected_data_watermark,
+            expected_as_of=expected_as_of,
         )
         if snapshot_error is not None:
             return self._build_result(
@@ -509,11 +580,25 @@ def _snapshot_contract_error(
     candle: Candle,
     *,
     required_timeframes: tuple[Timeframe, ...],
+    expected_data_watermark: datetime | None,
+    expected_as_of: datetime | None,
 ) -> str | None:
     if snapshot.symbol != candle.symbol:
         return "MarketStateSnapshot.symbol must match processed Candle.symbol"
     if snapshot.base_timeframe != candle.timeframe:
         return "MarketStateSnapshot.base_timeframe must match processed Candle.timeframe"
+    if expected_data_watermark is not None and snapshot.data_watermark != expected_data_watermark:
+        return (
+            "MarketStateSnapshot.data_watermark must equal current closed-bar "
+            f"watermark {expected_data_watermark.isoformat()}"
+        )
+    if expected_as_of is not None and snapshot.as_of < expected_as_of:
+        return (
+            "MarketStateSnapshot.as_of must be at or after processed Candle close "
+            f"{expected_as_of.isoformat()}"
+        )
+    if snapshot.data_watermark > snapshot.as_of:
+        return "MarketStateSnapshot.data_watermark cannot be later than MarketStateSnapshot.as_of"
     if snapshot.build_warnings:
         return "MarketStateSnapshot.build_warnings must be empty"
     for timeframe in _unique_timeframes(required_timeframes):
@@ -525,6 +610,7 @@ def _snapshot_contract_error(
 
 def _history_contract_error(history: tuple[Candle, ...], candle: Candle) -> str | None:
     previous_ts: datetime | None = None
+    seen_history: set[datetime] = set()
     for prior in history:
         if not prior.is_closed:
             return "history contains non-closed Candle"
@@ -532,10 +618,13 @@ def _history_contract_error(history: tuple[Candle, ...], candle: Candle) -> str 
             return "history Candle.symbol must match processed Candle.symbol"
         if prior.timeframe != candle.timeframe:
             return "history Candle.timeframe must match processed Candle.timeframe"
+        if prior.ts_utc in seen_history:
+            return f"history has duplicate Candle timestamp {prior.ts_utc.isoformat()}"
         if previous_ts is not None and prior.ts_utc < previous_ts:
             return "history candles must be sorted by ts_utc ascending"
         if prior.ts_utc >= candle.ts_utc:
             return "history candles must be older than processed Candle"
+        seen_history.add(prior.ts_utc)
         previous_ts = prior.ts_utc
     return None
 
@@ -672,6 +761,35 @@ def _candle_close_at(candle: Candle) -> datetime:
     return candle.ts_utc + timedelta(seconds=candle.timeframe.seconds())
 
 
+def _candle_key(candle: Candle) -> tuple[str, Timeframe, datetime]:
+    return (candle.symbol, candle.timeframe, candle.ts_utc)
+
+
+def _closed_bar_input_contract_error(
+    step: M1ClosedBarInput,
+    expected_sequence: int,
+) -> str | None:
+    if step.sequence < expected_sequence:
+        return (
+            "closed-bar input sequence is stale or duplicate: "
+            f"expected {expected_sequence}, got {step.sequence}"
+        )
+    if step.sequence > expected_sequence:
+        return (
+            "closed-bar input sequence must advance by one: "
+            f"expected {expected_sequence}, got {step.sequence}"
+        )
+    if step.data_watermark != step.candle.ts_utc:
+        return (
+            "closed-bar input data_watermark must equal Candle.ts_utc "
+            f"{step.candle.ts_utc.isoformat()}"
+        )
+    close_at = _candle_close_at(step.candle)
+    if step.as_of < close_at:
+        return "closed-bar input as_of must be at or after Candle close " f"{close_at.isoformat()}"
+    return None
+
+
 def _unique_timeframes(timeframes: Iterable[Timeframe]) -> tuple[Timeframe, ...]:
     out: list[Timeframe] = []
     seen: set[Timeframe] = set()
@@ -758,6 +876,7 @@ def _join_reasons(reasons: Iterable[str], *, fallback: str) -> str:
 
 __all__ = [
     "M1BarDrivenCandleResult",
+    "M1ClosedBarInput",
     "M1BarDrivenReplayMetadata",
     "M1BarDrivenRunResult",
     "M1BarDrivenRunner",

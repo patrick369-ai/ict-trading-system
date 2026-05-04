@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v30 through `INN-93` seventeenth-batch setup-specific evidence planning
+Status: Draft v31 through `INN-97` eighteenth-batch multi-instrument closed-bar / pseudo-live planning
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -43,6 +43,8 @@ Update 2026-05-03:
 - `INN-89` / `INN-90` 是第十六批前置并行 issue：`INN-89` 只读 profile 原始 NQ 文件并提交最小 sanitized directional candidate slice；`INN-90` 在 existing public contract 内从 closed candles / detector output hydrate `MarketStateSnapshot.structure_map.current_direction` 或明确 blocker。`INN-91` 等 `INN-89` / `INN-90` review / merge 或 blocker 后串联 Unicorn / OTE real-data smoke；`INN-92` 等 `INN-91` 后收口 acceptance / runbook / regression。
 - `INN-89` through `INN-91` 已由 Main Session Codex review / merge；最新执行 baseline 为 `de89691` (`Lock real K-line directional setup boundary`)。第十六批新增显式 dataset `m1-user-nq-06-26-1m-realdata-bearish-mss-slice`，默认 20-row dataset 仍保持 fifteenth-batch known boundary。`INN-92` 收口 acceptance / runbook / regression，当前真实 K 线链路最远 stage 仍是 setup：新 directional dataset 已推进过 `current_direction is not directional`，但 Unicorn 缺 `confirmed bullish/bearish fvg` 与 `confirmed prior liquidity_sweep`，OTE 缺 `confirmed ote_zone` 与 `confirmed fvg or order_block overlapping ote_zone`；下游 candidate / risk / order / execution / position / review 均不产生。
 - `INN-93` 由 `ict-architecture-lead` 于 2026-05-04 20:17:13 CST / `2026-05-04T20:17:13+08:00` 确认当前时间后启动，负责第十七批 setup-specific evidence 链路 governance。第十七批已由 Main Session Codex 创建并激活 `INN-94` / `INN-95` / `INN-96`，分别覆盖真实 NQ setup evidence window、snapshot-visible FVG / liquidity_sweep / order_block / OTE evidence、以及 Unicorn / OTE setup evaluator evidence contract 与后续 candidate / risk / order 边界。当前无 open CCR；若需要新增 contract-facing 字段、状态、provider signature 或 overlap 语义，必须先 blocker / CCR。
+- `INN-94` through `INN-96` 已完成并由 Main Session Codex review / merge；最新主线为 `origin/main@a696c67` (`Add real K-line setup evidence slices`)。第十七批新增 explicit opt-in NQ real-data setup evidence datasets，Unicorn / OTE 已可经 `local_historical -> detector snapshot -> structured plan -> setup confirmed -> candidate/risk/order/execution/position/review`，但该能力仍是离线 closed M1 historical replay，不代表 realtime / live / broker readiness。
+- `INN-97` 由 `ict-architecture-lead` 于 2026-05-04 20:57:29 CST / `2026-05-04T20:57:29+08:00` 确认当前时间后启动，负责第十八批多品种 closed-bar 数据面与 pseudo-live closed-bar runner contract 路线规划。Main Session Codex 已创建第十八批 `INN-98` / `INN-99` / `INN-100` / `INN-101`：先用 `INN-98` 收口第十七批 QA/runbook，再推进 ES/YM sanitized smoke slices、Structure 多品种兼容审查和 Trading Flow pseudo-live closed-bar harness。当前无 open CCR；tick data 暂不作为 M1 blocker，只保留 future ADR / contract 风险点。
 
 ## 1. Branch Rules
 
@@ -124,6 +126,15 @@ m1-inn-89-real-directional-window-profile
 m1-inn-90-real-current-direction-evidence
 m1-inn-91-real-direction-setup-flow
 m1-inn-92-real-direction-setup-acceptance
+m1-inn-93-setup-specific-evidence-planning
+m1-inn-94-real-setup-evidence-window
+m1-inn-95-real-setup-evidence-snapshot
+m1-inn-96-setup-evidence-contract
+m1-inn-97-multisymbol-pseudolive-planning
+m1-inn-98-real-setup-evidence-qa-runbook
+m1-inn-99-es-ym-realdata-slices
+m1-inn-100-multisymbol-detector-snapshot-review
+m1-inn-101-pseudolive-closed-bar-runner
 ```
 
 如果远端和本地 Git ref namespace 明确支持目录型分支，也可以使用 `m1/inn-15-contracts` 这种形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。
@@ -3747,3 +3758,153 @@ Submit blocker / CCR before implementation if any issue needs:
 - 不使用 fixture/manual snapshot、manual plan、hard-coded FVG、hard-coded sweep、hard-coded OTE
   zone、hard-coded DOL、hard-coded direction 或 fallback provider 绕过 `[data]` / `[snapshot]` /
   `[plan]` / `[setup]` blocker。
+
+## 54. Work Order INN-97
+
+Title: `[M1][LEAD] 第十八批多品种closed-bar与准实时路线规划`
+
+Activity Actor: `ict-architecture-lead`
+
+Approved By: User
+
+Owner: `ict-architecture-lead`
+
+Issue ID: `12c57d22-2dae-4abc-be11-c67840e1c206`
+
+Status: governance sync authored; pending Main Session Codex review / merge
+
+Branch: `agent/ict-architecture-lead/f4e02466`
+
+Current task time confirmed: 2026-05-04 20:57:29 CST / `2026-05-04T20:57:29+08:00`
+
+Current main at checkout: `a696c67` (`Add real K-line setup evidence slices`)
+
+### 54.1 Goal
+
+第十八批不改变 M1 主链路，不实现 production code。目标是在第十七批真实 NQ setup evidence
+已能跑到 review 后，把能力边界从单一 explicit NQ dataset 推进到两个治理方向：
+
+```text
+第十七批 QA / runbook closure
+  -> 多品种 closed M1 historical data surface
+  -> pseudo-live closed-bar runner contract
+  -> future tick / realtime / broker ADR backlog only
+```
+
+第十八批需要明确：
+
+- 第十七批新增的 NQ Unicorn / OTE setup evidence datasets 仍是 explicit opt-in datasets，不能静默
+  替换默认 dataset，也不能写成 realtime / live / broker readiness。
+- 初期 universe 需要按 `NQ`, `MNQ`, `ES`, `MES`, `YM`, `MYM`, `GC`, `MGC`, `SI`,
+  `SIL`, `CL`, `MCL` 规划，但本批只授权 ES / YM 用户原始 M1 文件的只读 profile 与最小
+  sanitized smoke slices；其他 symbols 不通过 ES / YM 结果外推。
+- pseudo-live 在本批只表示“按已收盘 1m candle 逐根推进并锁住 lookahead / dedupe / watermark
+  语义”，不是 realtime feed，不接 tick，不接 broker，不下单。
+- tick data / intrabar momentum / quote / DOM 可作为 future ADR / contract 风险点记录，但不是
+  M1 current blocker；任何 tick-facing contract、tick aggregation、instrument tick metadata 或
+  broker orderflow 需求都必须单独 issue / CCR。
+
+### 54.2 Execution Issues And Boundaries
+
+| Issue | Owner | Must do | Must not do | Activation / dependency |
+| --- | --- | --- | --- | --- |
+| `INN-98` (`e42fadbb-8d3e-4f95-8be6-4c2e7e1dab3b`) | `ict-qa-replay` | 收口第十七批 QA / runbook / acceptance；记录 NQ Unicorn / OTE explicit datasets 的运行命令、review reachability、旧 default / bearish MSS negative boundary 和 no-go | 不修改 detector、setup engine、TradingPlan、risk / order / position、broker / live / realtime adapter；不改变 dataset 默认选择；不把 explicit NQ datasets 写成 live readiness | 第十八批 baseline gate；`INN-99` / `INN-100` / `INN-101` 可做 focused work，但第十八批完成态必须引用 `INN-98` review 或 blocker |
+| `INN-99` (`c358072e-8405-4b3b-abc4-4bb212c19e67`) | `ict-qa-replay` | 对 `/mnt/c/Users/Patrick/Downloads/ES_06-26_1M.csv` 和 `/mnt/c/Users/Patrick/Downloads/YM_06-26_1M.csv` 做只读 profile；记录 schema、行数、时间范围、timezone / close-label 判断、连续性和数据质量；如可行提交 explicit opt-in 最小 sanitized smoke slices、manifest 与 local_historical ingest / detector-backed snapshot smoke | 不复制完整 raw CSV 入库；不修改 detector、setup、planning、risk / order / position、broker / live feed；不为了 setup 通过伪造 evidence；不把 ES / YM 结果外推到其他 universe symbols | 可与 `INN-100` 并行；如果原始 schema / timezone / session continuity 无法确定，必须 blocker，不做猜测转换 |
+| `INN-100` (`98fa4bee-9e5a-4872-b5db-2a33493cfecb`) | `ict-market-structure` | 审查 detector stack / `MarketStateSnapshot` hydration 的 symbol / timeframe / tick size / point value / session 假设；找出 NQ hard-code 或 implicit assumptions；在 Structure 范围内做最小兼容修正和 focused tests，或提交 blocker / CCR | 不实现 data source / fixture、setup evaluator、TradingPlan provider、risk / order / broker / live adapter；不加入 tick 数据逻辑；不硬编码 ES / YM fixture 结果 | 可与 `INN-99` 并行；若需要 instrument registry、session calendar、tick metadata 或 contract-facing fields，先 blocker / CCR |
+| `INN-101` (`6d77d8ac-55ce-4491-9005-03f8953d82cb`) | `ict-trading-flow` | 审查 / 最小实现 pseudo-live closed-bar harness：只消费 closed 1m candle，按 bar-by-bar 推进 `M1BarDrivenRunner` / entry setup smoke；锁住 `as_of`、watermark、dedupe、未收盘 bar fail-closed、最终结果与 batch replay 一致或差异可解释 | 不实现 external realtime data provider、Databento、TradingView、broker adapter、tick aggregation、credentials；不读取 detector 私有数据；不为 ES / YM 数据改 detector 或 fixture；不绕过 `RiskDecision` | 依赖现有 closed candle stream contract；若需要新 runner result field、provider signature、watermark model 或 realtime adapter state，先 blocker / CCR |
+
+Issue dependency order:
+
+```text
+INN-98 baseline closure
+  -> INN-99 data profile / sanitized slices
+  -> INN-100 structure compatibility review
+  -> INN-101 pseudo-live closed-bar runner contract
+  -> optional QA closure issue only after Main Session Codex activation
+```
+
+`INN-99` and `INN-100` may run in parallel because QA owns data / fixture facts and Structure owns
+detector / snapshot compatibility. `INN-101` can prepare runner guards against existing NQ datasets,
+but any ES / YM capability statement must wait for `INN-99` / `INN-100` evidence or blocker.
+
+### 54.3 Acceptance口径
+
+第十八批完成判断以 capability boundary 和 fail-closed contract 为准：
+
+- `INN-98` 必须证明第十七批 NQ Unicorn / OTE explicit datasets 的 runbook / acceptance 已收口，
+  且旧 default 20-row dataset 与 bearish MSS dataset 的 negative boundary 仍可解释。
+- ES / YM profile 必须写明实际读取路径、header / schema、row count、timestamp range、
+  timezone / close-label assumption、OHLCV quality、duplicate / ordering / gap observations；不能把
+  未确认 timezone / session calendar 写成事实。
+- ES / YM repo-local data 只允许最小 sanitized slices / manifests，dataset id 必须 explicit opt-in；
+  完整 raw CSV 不进入 repo，不能被复制、移动、改写或作为 fixture 提交。
+- Multi-instrument acceptance 只证明 `local_historical` closed M1 data pipeline 与 detector-backed
+  snapshot smoke 可以消费相应 symbol；不要求 ES / YM 找到 setup evidence，更不要求推进到 review。
+- Structure acceptance 必须列出真实 symbol / timeframe / tick size / point value / session 依赖；
+  NQ-specific assumptions 若属于 Structure 写域可最小修正，否则必须 blocker / CCR。
+- Pseudo-live acceptance 至少锁住：未收盘 bar 不进入 core M1；重复 `(symbol, timeframe, ts_utc)`
+  不重复推进；per-bar `data_watermark` / `as_of` 不向未来泄漏；最终 boundary 与 batch
+  `local_historical` replay 一致，或差异通过 contract-visible summary 解释。
+- `TradeCandidate`、`RiskDecision`、`OrderIntent`、`ExecutionReport`、`PositionState` 和
+  `TradeReview` 仍只能由 existing setup / risk / paper-sim contract 产生；pseudo-live harness
+  不新增下单语义。
+- Summary / runbook 不得声称 realtime / live / broker / tick / production / full backtest readiness。
+
+Target command shape after focused deliveries:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id <explicit-dataset-id> --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --dataset-id <explicit-dataset-id> --snapshot-source detector --plan-source structured --compact
+```
+
+Any ES / YM smoke command must pass `--dataset-id <explicit-es-or-ym-dataset-id>` or equivalent
+explicit config. Dataset selection must not be implicit.
+
+### 54.4 CCR / ADR Decision
+
+At planning time, no CCR is required if `INN-98` through `INN-101` reuse existing public contracts:
+`Candle`, `CandleSeries`, closed candle stream semantics, `MarketStructureEvent`,
+`MarketStateSnapshot`, `TradingPlan`, `SetupDecision`, `TradeCandidate`, `RiskDecision`,
+`OrderIntent`, `ExecutionReport`, `PositionState`, `TradeReview`, `M1BarDrivenRunner`,
+`M1BarDrivenCandleResult`, `EntrySetupSmokeSummary` and `ReplayAuditSummary`.
+
+Submit blocker / CCR before implementation if any issue needs:
+
+- new or changed contract-facing fields / statuses on `Candle`, `CandleSeries`,
+  `MarketStructureEvent`, `MarketStateSnapshot`, `StructureMap`, `TradingPlan`,
+  `M1BarDrivenCandleResult`, `EntrySetupSmokeSummary` or `ReplayAuditSummary`;
+- instrument registry, instrument family mapping, mini / micro equivalence, tick size, point value,
+  contract month / rollover, session calendar or holiday / maintenance-break semantics as core
+  M1 contract rather than local fixture metadata;
+- realtime adapter state, recorded-live capture state, reconnect checkpoint, correction / revision
+  model, sequence checkpoint, alternate watermark semantics or partial/open bar handling beyond the
+  current closed candle stream clarification;
+- tick, quote, DOM, intrabar momentum, broker fill, account, portfolio correlation or risk sizing
+  evidence to cross into core M1 contracts.
+
+Tick data decision:
+
+- Tick data is not a current M1 blocker for 第十八批。
+- If future setup quality, intrabar displacement, liquidity sweep confirmation or pseudo-live latency
+  requires tick data, create a separate ADR / contract planning issue first.
+- No execution Agent should implement tick ingestion, tick aggregation, tick replay, broker orderflow
+  or tick-facing setup evidence in 第十八批。
+
+### 54.5 No-Go
+
+- 不接 realtime feed、Databento implementation、TradingView realtime、MCP realtime、broker feed、
+  TV paper broker、Tradovate、live broker、external API / LLM、credentials、account permission、
+  trading permission 或真实订单。
+- 不接 tick data、quote、DOM、intrabar stream、broker orderflow 或 tick aggregation；tick 只作为 future
+  ADR / contract backlog。
+- 不读取、复制、移动、改写或提交完整 ES / YM / NQ raw user CSV；只允许只读 profile 原始文件，并提交
+  repo-local sanitized minimal slices / manifests。
+- 不把 `local_historical` / pseudo-live closed-bar validation 写成 realtime、recorded-live、
+  full backtest、production readiness、broker readiness 或 order readiness。
+- 不从 raw candles、instrument name、dataset id、fixture id、test name、plan direction 或 setup
+  allow-list 直接生成 detector evidence、`TradingPlan`、`SetupDecision`、`TradeCandidate`、
+  `RiskDecision`、`OrderIntent`、`ExecutionReport`、`PositionState` 或 `TradeReview`。
+- 不默认认为 mini / micro contracts 可互换，不默认任何 point value / tick size / session calendar；
+  缺少 instrument registry 或 session policy 时必须 fail closed 或 blocker / CCR。
+- 不通过 issue comment 中的 agent mention 启动额外 agent run；后续 closure issue 需要
+  Main Session Codex 显式创建 / 激活。

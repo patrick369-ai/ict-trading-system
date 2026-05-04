@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v0 for `INN-15`; plan input boundary extended by `INN-21`; execution boundary extended by `INN-26` / `CCR-0002`; broker projection boundary extended by `INN-32` / `CCR-0003`; closed candle stream semantics clarified by `INN-78`; Unicorn / OTE setup evidence clarified by `INN-96`
+Status: Draft v0 for `INN-15`; plan input boundary extended by `INN-21`; execution boundary extended by `INN-26` / `CCR-0002`; broker projection boundary extended by `INN-32` / `CCR-0003`; closed candle stream semantics clarified by `INN-78`; Unicorn / OTE setup evidence clarified by `INN-96`; pseudo-live closed-bar runner clarified by `INN-101`
 
 本文定义 M1 阶段跨 bounded context 传递的第一版 contract。代码实现可以分阶段迁移，但 Agent 讨论、replay fixture、验收断言和 contract change request 必须以本文为事实来源。
 
@@ -170,6 +170,28 @@ Duplicate and reconnect:
   bars.
 - Conflicting duplicates, revised closed bars, out-of-order bars or ambiguous reconnect state fail
   closed at `[data]` unless a future accepted CCR defines correction semantics.
+
+Pseudo-live runner input:
+
+- `M1BarDrivenRunner.run_pseudo_live()` consumes `M1ClosedBarInput` steps:
+
+```text
+M1ClosedBarInput
+  sequence: int
+  candle: Candle
+  data_watermark: datetime
+  as_of: datetime
+```
+
+- `sequence` advances only when a closed bar is accepted into runner history. Forming bars,
+  duplicate closed bars and malformed step metadata fail closed at `[data]` and do not advance
+  history.
+- `data_watermark` must equal the current closed `Candle.ts_utc`. A snapshot whose
+  `data_watermark` points to a later bar is lookahead and must stop before `TradingPlan`.
+- `as_of` must be at or after `Candle.ts_utc + timeframe.seconds()`. A snapshot observed before
+  the current candle close is not contract-visible.
+- For a clean finite historical slice, the final pseudo-live boundary must match direct batch replay
+  of the same current bar and closed history, excluding generated object ids.
 
 Gap and session calendar:
 

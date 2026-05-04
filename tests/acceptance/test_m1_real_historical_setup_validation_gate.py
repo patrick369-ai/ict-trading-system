@@ -18,16 +18,26 @@ from ict_trader.replay.runner import M1BarDrivenReplayMetadata, M1BarDrivenRunne
 from ict_trader.setup_engine.models import SetupDecisionStatus
 from tests.fixtures.m1_replay_data import (
     M1_LOCAL_HISTORICAL_MANIFEST_PATH,
+    M1_USER_ES_06_26_REALDATA_SMOKE_SLICE_DATASET_ID,
     M1_USER_NQ_06_26_BEARISH_MSS_REALDATA_SLICE_DATASET_ID,
     M1_USER_NQ_06_26_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
     M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID,
     M1_USER_NQ_06_26_UNICORN_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
+    M1_USER_YM_06_26_REALDATA_SMOKE_SLICE_DATASET_ID,
 )
 from tests.fixtures.m1_unicorn_replay import m1_unicorn_bullish_replay_fixture
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REALDATA_SLICE_PATH = (
     M1_LOCAL_HISTORICAL_MANIFEST_PATH.parent / "local_historical_nq_06_26_1m_realdata_slice.csv"
+)
+ES_REALDATA_SMOKE_SLICE_PATH = (
+    M1_LOCAL_HISTORICAL_MANIFEST_PATH.parent
+    / "local_historical_es_06_26_1m_realdata_smoke_slice.csv"
+)
+YM_REALDATA_SMOKE_SLICE_PATH = (
+    M1_LOCAL_HISTORICAL_MANIFEST_PATH.parent
+    / "local_historical_ym_06_26_1m_realdata_smoke_slice.csv"
 )
 BEARISH_MSS_REALDATA_SLICE_PATH = (
     M1_LOCAL_HISTORICAL_MANIFEST_PATH.parent
@@ -219,6 +229,70 @@ def test_real_historical_replay_hydrates_detector_snapshot_and_fails_closed_at_p
 
     audit_statuses = _audit_stage_statuses(summary)
     assert audit_statuses["data"] == "pass", "[data] real-data slice must load"
+    assert audit_statuses["snapshot"] == "pass", "[snapshot] detector snapshot must load"
+    assert audit_statuses["plan"] == "missing", "[plan] plan remains unavailable"
+    audit_subject_statuses = _audit_stage_subject_statuses(summary)
+    assert audit_subject_statuses["data"] == "local_historical"
+    assert audit_subject_statuses["snapshot"] == "ready"
+    _assert_no_live_readiness_claims(summary)
+
+
+@pytest.mark.parametrize(
+    ("dataset_id", "symbol", "expected_path"),
+    (
+        (
+            M1_USER_ES_06_26_REALDATA_SMOKE_SLICE_DATASET_ID,
+            "ES 06-26",
+            ES_REALDATA_SMOKE_SLICE_PATH,
+        ),
+        (
+            M1_USER_YM_06_26_REALDATA_SMOKE_SLICE_DATASET_ID,
+            "YM 06-26",
+            YM_REALDATA_SMOKE_SLICE_PATH,
+        ),
+    ),
+)
+def test_es_ym_real_historical_smoke_datasets_hydrate_detector_snapshot_and_stop_at_plan(
+    dataset_id: str,
+    symbol: str,
+    expected_path: Path,
+) -> None:
+    completed = _run_cli(
+        "--setup",
+        "unicorn",
+        "--replay-source",
+        "local_historical",
+        "--dataset-id",
+        dataset_id,
+        "--snapshot-source",
+        "detector",
+        "--compact",
+        expected_returncode=1,
+    )
+    summary = _load_single_json_object(completed.stdout)
+
+    _assert_index_smoke_realdata_source_metadata(summary, dataset_id, symbol, expected_path)
+    assert summary["snapshot_source"] == "detector", "[snapshot] real-data source is detector"
+    assert (
+        summary["snapshot_provider"] == "ict_trader.market_state.build_detector_backed_snapshot"
+    ), "[snapshot] detector-backed snapshot provider must be wired"
+    assert summary["snapshot_source_id"] == dataset_id
+    assert summary["snapshot_source_path"] == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
+    assert summary["plan_source"] == "none", "[plan] default ES/YM smoke plan source is none"
+    assert summary["plan_provider"] is None, "[plan] no manual TradingPlan provider is wired"
+    assert summary["as_of"] == "2026-03-20T13:50:00Z"
+    assert summary["failure_stage"] == "plan", "[plan] expected fail-closed stage"
+    assert summary["skip_reason"] == "[plan] TradingPlan is required"
+    assert summary["setup_decision_status"] is None, "[setup] setup must not run without plan"
+    assert summary["candidate_id"] is None, "[setup] candidate must not exist without plan"
+    assert summary["risk_status"] is None, "[risk] risk must not run without plan"
+    assert summary["order_status"] is None, "[order] order must not run without plan"
+    assert summary["execution_status"] is None, "[execution] execution must not run"
+    assert summary["position_status"] is None, "[position] position must not open"
+    assert summary["review_id"] is None, "[review] review must not be created"
+
+    audit_statuses = _audit_stage_statuses(summary)
+    assert audit_statuses["data"] == "pass", "[data] ES/YM smoke slice must load"
     assert audit_statuses["snapshot"] == "pass", "[snapshot] detector snapshot must load"
     assert audit_statuses["plan"] == "missing", "[plan] plan remains unavailable"
     audit_subject_statuses = _audit_stage_subject_statuses(summary)
@@ -597,6 +671,25 @@ def _assert_setup_evidence_realdata_source_metadata(
     assert summary["data_slice_id"] == dataset_id
     assert summary["data_slice_paths"] == [str(expected_path)]
     assert summary["symbol"] == "NQ 06-26"
+
+
+def _assert_index_smoke_realdata_source_metadata(
+    summary: dict[str, object],
+    dataset_id: str,
+    symbol: str,
+    expected_path: Path,
+) -> None:
+    assert summary["replay_source_kind"] == "local_historical"
+    assert (
+        summary["replay_provider"]
+        == "ict_trader.data_pipeline.LocalHistoricalCandleSource.load_bar_stream"
+    )
+    assert summary["replay_source_id"] == "m1-local-historical-candles-v1"
+    assert summary["replay_source_path"] == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
+    assert summary["manifest_path"] == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
+    assert summary["data_slice_id"] == dataset_id
+    assert summary["data_slice_paths"] == [str(expected_path)]
+    assert summary["symbol"] == symbol
 
 
 def _assert_downstream_not_run(summary: dict[str, object]) -> None:

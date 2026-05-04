@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v26 through `INN-92`; sixteenth-batch real K-line direction evidence acceptance closed
+Status: Draft v27 through `INN-98`; seventeenth-batch real setup evidence acceptance closed
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -2095,16 +2095,18 @@ Forbidden:
 - 不硬编码 DOL，不把 fixture/manual snapshot、manual plan 或 fallback provider 冒充真实
   detector-backed setup readiness。
 
-### M1-RP-035 Real Historical Direction Evidence To Setup Flow Gate
+### M1-RP-035 Real Historical Direction And Setup Evidence To Review Gate
 
-Related issues: `INN-88`, `INN-89`, `INN-90`, `INN-91`, `INN-92`, `INN-94`
+Related issues: `INN-88`, `INN-89`, `INN-90`, `INN-91`, `INN-92`, `INN-94`, `INN-95`,
+`INN-96`, `INN-98`
 
 Purpose:
 
 第十六批的 acceptance 目标是在 `M1-RP-034` 当前边界基础上，验证真实 closed candles 产生的
-public directional structure 是否能进入 `MarketStateSnapshot.structure_map.current_direction`，
-并继续推进 Unicorn / OTE setup flow，或明确证明仍停留在 data / snapshot / plan / setup 的
-更具体原因。
+public directional structure 是否能进入 `MarketStateSnapshot.structure_map.current_direction`。
+第十七批在该边界上继续验证 explicit setup evidence datasets 是否能经 detector-backed
+snapshot + structured plan 推进到 `TradeReview`，同时保留默认 20-row dataset 和旧 bearish MSS
+slice 的 negative boundary。
 
 Current starting boundary:
 
@@ -2143,7 +2145,7 @@ PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --r
 PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --dataset-id m1-user-nq-06-26-1m-realdata-bearish-mss-slice --snapshot-source detector --plan-source structured --compact
 ```
 
-Setup evidence dataset smoke probes after `INN-94`:
+Setup evidence dataset smoke probes after `INN-94` / `INN-95` / `INN-96`:
 
 ```bash
 PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id m1-user-nq-06-26-1m-realdata-unicorn-setup-evidence-slice --snapshot-source detector --plan-source structured --compact
@@ -2170,7 +2172,14 @@ fixture `ts_utc` stores close label minus one minute, converted to UTC open time
   OTE with bearish `current_direction`, confirmed bearish `ote_zone`, overlapping bearish `fvg`,
   confirmed bearish `mss`, and bearish `ssl` DOL.
 
-Required evidence after `INN-92`:
+Focused closure regression after `INN-98`:
+
+```bash
+python -m pytest tests/unit/replay/test_entry_setup_smoke.py tests/acceptance/test_m1_entry_setup_smoke_gate.py tests/acceptance/test_m1_real_historical_setup_validation_gate.py
+python -m pytest tests/acceptance/test_m1_entry_setup_smoke_gate.py tests/acceptance/test_m1_real_historical_setup_validation_gate.py
+```
+
+Required evidence after `INN-98`:
 
 - Existing repo-local Unicorn / OTE fixture smoke still reaches `TradeReview`.
 - The fifteenth-batch 20-row real-data dataset known boundary remains explainable unless
@@ -2207,6 +2216,15 @@ Boundary requirements:
 - `INN-91` must not implement detector or plan provider behavior; it only wires reviewed data /
   snapshot capabilities into the existing smoke path and reports the farthest reached stage.
 - `INN-92` must not modify production semantics to make acceptance pass.
+- `INN-94` must only provide sanitized setup evidence slices / manifest / focused acceptance and
+  must not modify detector, snapshot, setup, planning, risk, order, position or broker semantics.
+- `INN-95` must only expose detector / snapshot public evidence path and must not implement setup
+  evaluator, plan provider, runner, risk / order / position or hard-coded fixture outcomes.
+- `INN-96` must consume only public `MarketStateSnapshot` evidence plus `TradingPlan`; it must not
+  read detector private state, infer setup from raw candles / fixture id / test name, or bypass
+  `RiskDecision`.
+- `INN-98` only closes QA acceptance / runbook / regression. It must not change production
+  semantics, contract, or dataset default selection.
 
 Forbidden:
 
@@ -2216,5 +2234,6 @@ Forbidden:
 - 不读取、移动、改写或提交 full raw user CSV。
 - 不硬编码 direction、DOL、MSS / BOS、setup allow-list、risk decision、order intent 或 downstream
   lifecycle。
+- 不用 explicit setup evidence datasets 静默替换 default 20-row dataset。
 - 不把 fixture/manual snapshot、manual plan、plan direction 或 fallback provider 冒充真实
   detector-backed directional setup readiness。

@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v7; `INN-78` closed candle stream governance documented, no open CCR
+Status: Draft v8; `INN-78` closed candle stream governance documented; open CCR: `CCR-0004`
 
 本文集中记录 M1 contract 的变更请求。任何影响 `docs/m1/contracts.md` 的字段、状态、边界、对象关系或跨 context 数据流的修改，都必须先进入本文件。
 
@@ -71,8 +71,9 @@ Accepted / Rejected / Deferred，附理由。
 | `CCR-0001` | Solidify plan input boundary | Accepted | `INN-21`, `INN-22`, `INN-23` | 将 `MarketNarrative.weekly_profile`、`daily_profile`、`session_state`、`market_regime` 收敛为结构化 contract input；新增 `build_trading_plan_from_narrative` fail-closed 边界，并要求 DOL ref 在 snapshot 内可解析。 |
 | `CCR-0002` | Define ExecutionReport and paper-sim fill boundary | Accepted | `INN-26`, `INN-27`, `INN-28` | 主架构师于 2026-05-01 裁决接受最小 `ExecutionReport` contract；`INN-27` 已按该 contract 完成 paper-sim execution，`INN-28` 已完成 observability gate。 |
 | `CCR-0003` | Broker adapter projection into ExecutionReport | Accepted | `INN-32`, future broker adapter issue | 接受最小 broker projection contract：现有 `ExecutionReport.source="broker"` 足够；不新增字段；raw broker payload 只能留在 adapter-local evidence，通过 `raw_ref` 引用。 |
+| `CCR-0004` | Instrument registry and session calendar for multi-symbol detector defaults | Proposed | `INN-100` | 多品种 detector 默认 `tick_size`、session gap、rollover / holiday gap 不能由 Structure layer 猜测；需要 contract-facing registry/calendar 输入。 |
 
-当前 open CCR：无。`INN-32` 已接受 `CCR-0003`；第七批至第十三批已在现有 contract 内作为 fake / recorded / local / local historical evidence gate 完成。`INN-78` 对 `local_historical` / future `recorded-live` / future realtime candle adapter 的 closed candle stream 语义做 contract clarification，不新增字段、状态、对象或跨 context 数据流，因此不需要新 CCR。
+当前 open CCR：`CCR-0004`。`INN-32` 已接受 `CCR-0003`；第七批至第十三批已在现有 contract 内作为 fake / recorded / local / local historical evidence gate 完成。`INN-78` 对 `local_historical` / future `recorded-live` / future realtime candle adapter 的 closed candle stream 语义做 contract clarification，不新增字段、状态、对象或跨 context 数据流，因此不需要新 CCR。
 
 第九批的 CCR 触发条件：
 
@@ -445,7 +446,97 @@ Accepted by Architecture Lead on 2026-05-02 for user / `Main Session Codex` revi
 - Future broker adapter implementation issue 仍保持独立 activation gate；本 CCR 不授权接 TV paper broker、Tradovate、live broker、外部 API、token、secret 或真实订单。
 - 若 future implementation 需要更细状态或多笔成交 ledger，必须提交新的 CCR，不能在 adapter issue 中私加字段。
 
-## 7. Deferred Questions
+## 7. CCR-0004: Instrument registry and session calendar for multi-symbol detector defaults
+
+Status: Proposed
+
+Owner: Architecture Lead / `ict-architecture-lead`
+
+Related Issues: `INN-100`
+
+### Request
+
+为多品种 closed-bar detector / snapshot path 定义 contract-facing instrument registry 与 session calendar 输入边界，使 `tick_size`、session gap、holiday gap、maintenance break 和 contract rollover boundary 不再由 Market Structure layer 使用 price heuristics 或 timestamp heuristics 猜测。
+
+本 CCR 不要求 Structure layer 实现 data source、raw CSV fixture、risk/order/broker/live adapter，也不要求接入 tick/intrabar 数据。
+
+### Reason
+
+`INN-100` 审查发现当前 Structure stack 没有 NQ/MNQ symbol hard-code，也不使用 point value；但存在两个 contract 缺口：
+
+- `M1DetectorStackConfig.tick_size` 若未显式传入，会从 observed OHLC price increments 推断。该推断对 NQ/ES/MNQ/MES 等常见 0.25 tick 数据通常可用，但对 `YM/MYM`、`GC/MGC`、`SI/SIL`、`CL/MCL` 或低波动切片可能过宽或过窄。
+- 合法 session / holiday / maintenance / rollover gap 与缺失 bar gap 在 detector 输入中形态相同。Structure layer 只能检查单 symbol/timeframe、closed、UTC、排序、去重，不能自行判断哪个 gap 合法。
+
+如果没有 registry/calendar contract，Structure layer 只能保留 fail-closed 默认，或要求调用方显式传入 local detector config；这不足以成为多品种默认行为。
+
+### Impact
+
+影响 bounded contexts:
+
+- Market Data
+- Market Structure Detector
+- Market State
+- QA / Replay
+
+影响文件和测试:
+
+- `docs/m1/contracts.md`
+- `docs/m1/work_orders.md`
+- `docs/m1/acceptance_scenarios.md`
+- future data/session calendar provider
+- future detector-backed snapshot provider tests
+- future ES/YM/GC/SI/CL replay gates
+
+影响不变量:
+
+- Market Structure 继续只输出客观 detector events，不生成 setup / plan / risk / order。
+- `Candle` / `CandleSeries` 是否新增字段需要由 Architecture Lead 裁决；Structure Agent 不私加。
+- Unknown timestamp gap 继续 fail closed，除非 data/session boundary 已经用 contract-visible metadata 解释。
+
+### Proposed Change
+
+新增或裁决一个最小 contract-facing metadata source，至少能表达：
+
+```text
+InstrumentMetadata
+  symbol: str
+  root_symbol: str | None
+  tick_size: Decimal
+  point_value: Decimal | None
+  exchange: str | None
+  session_calendar_id: str | None
+
+SessionCalendar
+  id: str
+  name: str
+  timezone: str
+  valid_gap_reasons: list["session_boundary" | "holiday" | "maintenance" | "rollover"]
+```
+
+具体形态可以是 registry provider、manifest extension、snapshot hydration config 或 Architecture Lead 裁决的等价 contract。Market Structure 只需要读取 `tick_size` 和已验证 gap policy；`point_value` 供 Risk / Order 使用，不应进入 Structure detector 计算。
+
+### Compatibility
+
+向后兼容当前 M1：
+
+- 现有 `M1DetectorStackConfig.tick_size` 继续可作为 local explicit override。
+- 默认 `require_contiguous_timestamps=True` 继续 fail closed unknown gaps。
+- 本 CCR 未被接受前，Structure layer 不应把 symbol root parsing、exchange calendar 或 point value 逻辑硬编码到 detector。
+
+### Test Plan
+
+若 CCR 被接受，需要新增：
+
+- registry/provider unit tests：覆盖 `NQ`, `MNQ`, `ES`, `MES`, `YM`, `MYM`, `GC`, `MGC`, `SI`, `SIL`, `CL`, `MCL` 的 `tick_size`。
+- session calendar tests：合法 session / holiday / maintenance / rollover gap 通过，缺失 active-session bar 失败。
+- detector-backed snapshot tests：多品种 closed-bar 输入不依赖 symbol substring parsing，不硬编码 ES/YM fixture outcome。
+- fail-closed tests：缺 registry 或未知 gap reason 时不进入 setup/risk/order。
+
+### Decision
+
+Pending Architecture Lead / user decision.
+
+## 8. Deferred Questions
 
 以下问题不是已提出的变更，只是后续实现可能触发 CCR 的观察点：
 

@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v26 through `INN-92`; sixteenth-batch real K-line direction evidence boundary closed
+Status: Draft v27 through `INN-98`; seventeenth-batch real setup evidence QA closure closed
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -136,6 +136,44 @@ silently replaced. Passing `audit_stage_statuses["setup"]="pass"` still means Se
 capture only; business failure is expressed by `failure_stage`, `skip_reason`,
 `flow_rejection_reasons`, `audit_stage_subject_statuses["setup"]="not_applicable"` and missing
 downstream objects.
+
+第十七批 `INN-98` setup evidence QA closure focused commands:
+
+```bash
+python -m pytest tests/unit/replay/test_entry_setup_smoke.py tests/acceptance/test_m1_entry_setup_smoke_gate.py tests/acceptance/test_m1_real_historical_setup_validation_gate.py
+python -m pytest tests/acceptance/test_m1_entry_setup_smoke_gate.py tests/acceptance/test_m1_real_historical_setup_validation_gate.py
+```
+
+Latest `INN-98` local verification on 2026-05-04 21:02 CST /
+2026-05-04T21:02:00+08:00: the first command passed with `34 passed, 1 warning`. The warning is
+the existing `PytestConfigWarning: Unknown config option: asyncio_mode`.
+
+Manual CLI recovery probes for the explicit opt-in setup evidence datasets:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id m1-user-nq-06-26-1m-realdata-unicorn-setup-evidence-slice --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --dataset-id m1-user-nq-06-26-1m-realdata-ote-setup-evidence-slice --snapshot-source detector --plan-source structured --compact
+```
+
+Both setup evidence probes are expected to return exit code `0` with `failure_stage=null`,
+`setup_decision_status="confirmed"`, `risk_status="approved"`, `order_status="ready"`,
+`execution_status="filled"`, `position_status="open"` and a `review_id`.
+
+Regression probes that must keep the old negative boundaries explicit:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id m1-user-nq-06-26-1m-realdata-bearish-mss-slice --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --dataset-id m1-user-nq-06-26-1m-realdata-bearish-mss-slice --snapshot-source detector --plan-source structured --compact
+```
+
+The default 20-row dataset still returns exit code `1` at `[setup]` with
+`MarketStateSnapshot.structure_map.current_direction is not directional`. The old explicit
+bearish MSS dataset still returns exit code `1` at `[setup]`: Unicorn lacks confirmed FVG plus
+prior `liquidity_sweep`; OTE lacks confirmed `ote_zone` plus overlapping FVG / `order_block`.
+These negative boundaries are part of the acceptance surface and must not be hidden by switching
+the default dataset.
 
 第九批 historical readiness 的默认本地回归命令：
 
@@ -824,8 +862,8 @@ local historical sanitized real-data slice
 | `replay_source_kind` | `local_historical`，说明 candle 来自 local historical replay provider，不是 repo fixture 或 realtime feed。 |
 | `replay_provider` | `ict_trader.data_pipeline.LocalHistoricalCandleSource.load_bar_stream`。 |
 | `manifest_path` | Versioned repo manifest: `tests/fixtures/replay_data/local_historical_manifest.json`。 |
-| `data_slice_id` | `m1-user-nq-06-26-1m-realdata-slice`，repo sanitized real-data slice id。 |
-| `data_slice_paths` | Repo sanitized 20-row slice path；不是 full raw user CSV。 |
+| `data_slice_id` | 默认仍是 `m1-user-nq-06-26-1m-realdata-slice`；setup evidence / bearish MSS datasets 必须通过 explicit `--dataset-id` opt in。 |
+| `data_slice_paths` | Repo sanitized small-slice path；不是 full raw user CSV。 |
 | `snapshot_source` | 默认 `detector`；`none` 是显式 snapshot-negative probe；`fixture` 只表示显式 fixture/manual snapshot source。 |
 | `snapshot_provider` | 默认 `ict_trader.market_state.build_detector_backed_snapshot`。 |
 | `plan_source` | 默认 `none`；`structured` 是 public deterministic provider path，不是 LLM 或 manual fixture。 |
@@ -960,6 +998,49 @@ No-go for this batch:
 - no plan direction or fixture/manual snapshot pretending to be detector-backed directional setup
   readiness;
 - no contract changes without blocker / CCR.
+
+### 3.7 Seventeenth-Batch Real Setup Evidence QA Closure Summary
+
+`INN-98` closes the seventeenth-batch acceptance / runbook boundary after `INN-94` / `INN-95` /
+`INN-96` moved two explicit real-data setup evidence datasets past `[setup]`:
+
+```text
+explicit local_historical setup evidence dataset
+  -> closed Candle stream
+  -> detector-backed MarketStateSnapshot
+  -> snapshot-visible DOL + directional + setup evidence
+  -> structured TradingPlan accepted
+  -> SetupDecision confirmed
+  -> TradeCandidate
+  -> RiskDecision approved
+  -> OrderIntent ready
+  -> paper-sim ExecutionReport filled
+  -> PositionState open
+  -> TradeReview skeleton
+```
+
+Recovery point:
+
+- Unicorn dataset id:
+  `m1-user-nq-06-26-1m-realdata-unicorn-setup-evidence-slice`
+  (`tests/fixtures/replay_data/local_historical_nq_06_26_1m_realdata_unicorn_setup_evidence_slice.csv`),
+  `as_of=2026-03-20T01:26:00Z`.
+- OTE dataset id:
+  `m1-user-nq-06-26-1m-realdata-ote-setup-evidence-slice`
+  (`tests/fixtures/replay_data/local_historical_nq_06_26_1m_realdata_ote_setup_evidence_slice.csv`),
+  `as_of=2026-03-20T02:09:00Z`.
+- Both datasets are explicit opt-in `local_historical` manifest entries. They do not replace the
+  default 20-row dataset and do not change the old bearish MSS negative boundary.
+
+Observed acceptance surface after `INN-98`:
+
+- repo-local Unicorn / OTE fixture smoke still reaches `TradeReview`;
+- explicit setup evidence datasets reach review through detector snapshot plus structured plan;
+- default 20-row real-data dataset remains `[setup] current_direction is not directional`;
+- explicit bearish MSS dataset remains `[setup]` evidence-gap negative boundary for both Unicorn
+  and OTE;
+- no realtime feed, Databento, broker, external API / LLM, credentials, account permission,
+  trading permission, full backtest or real order readiness is implied.
 
 ## 4. Deterministic Replay Data Source
 
@@ -1520,4 +1601,8 @@ contract；应提交 CCR 或在 issue 评论中说明 blocker。
 - `INN-90` 不得从 plan、setup 期望、fixture id 或测试名称倒推 `current_direction`；direction 必须来自 closed candles 和 public detector / snapshot evidence。
 - `INN-91` 不得实现 detector / snapshot hydration / plan provider，不得用 plan direction 覆盖 snapshot direction，不得绕过 `RiskDecision`。
 - `INN-92` 不得为了 acceptance 修改 production semantics，也不得把 local historical validation 写成 realtime / live / broker / production readiness。
+- `INN-94` 不得修改 detector、snapshot builder、setup engine、TradingPlan、risk、order、position、broker 或 production semantics；只能提交 sanitized setup evidence slices / manifest / focused acceptance。
+- `INN-95` 不得实现 setup evaluator、TradingPlan provider、risk / order / position、runner 或 hard-coded fixture outcome；只处理 detector / snapshot public evidence path。
+- `INN-96` 不得读取 detector private state，不得从 raw candles、plan direction、fixture id 或测试名称倒推 setup，不得绕过 `RiskDecision`。
+- `INN-98` 不得为了 closure 修改生产语义或 dataset 默认选择；只记录 acceptance、runbook、handoff 和 regression 结果。
 - 不在 wrap-up、感谢或普通回复中使用 agent mention，避免触发无意义循环。

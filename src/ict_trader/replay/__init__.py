@@ -13,8 +13,9 @@ from .observability import (
 from .runner import (
     M1BarDrivenCandleResult,
     M1BarDrivenReplayMetadata,
-    M1BarDrivenRunResult,
     M1BarDrivenRunner,
+    M1BarDrivenRunResult,
+    M1ClosedBarInput,
 )
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
@@ -40,6 +41,7 @@ __all__ = [
     "M1BarDrivenReplayMetadata",
     "M1BarDrivenRunResult",
     "M1BarDrivenRunner",
+    "M1ClosedBarInput",
     "ReplayAuditSummary",
     "ReplayStage",
     "ReplayStageStatus",

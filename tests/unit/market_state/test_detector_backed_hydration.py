@@ -149,15 +149,52 @@ def test_detector_backed_hydration_rejects_unknown_timestamp_gap() -> None:
         build_detector_backed_snapshot(gapped)
 
 
+def test_detector_backed_hydration_accepts_configured_data_verified_gap() -> None:
+    candles = [
+        _bar(0, "100", "101", "99", "100", symbol="YM 06-26"),
+        _bar(1, "100", "102", "100", "101", symbol="YM 06-26"),
+        _bar(2, "101", "103", "101", "102", symbol="YM 06-26"),
+        _bar(40, "110", "112", "110", "111", symbol="YM 06-26"),
+        _bar(41, "111", "113", "111", "112", symbol="YM 06-26"),
+        _bar(42, "112", "114", "112", "113", symbol="YM 06-26"),
+    ]
+
+    snapshot = build_detector_backed_snapshot(
+        candles,
+        config=DetectorBackedSnapshotConfig(
+            detector_config=M1DetectorStackConfig(
+                tick_size=Decimal("1"),
+                require_contiguous_timestamps=False,
+            )
+        ),
+    )
+
+    assert snapshot.symbol == "YM 06-26"
+    assert snapshot.latest_price == Decimal("113")
+    assert snapshot.recent_candles[Timeframe.M1] == candles
+    opening_gap = next(
+        event
+        for event in [*snapshot.active_events, *snapshot.recent_events]
+        if event.event_type == "opening_gap"
+    )
+    assert opening_gap.symbol == "YM 06-26"
+    assert opening_gap.quality_flags["gap_type"] == "ndog"
+    assert opening_gap.price_zone is not None
+    assert opening_gap.price_zone.top == Decimal("110")
+    assert opening_gap.price_zone.bottom == Decimal("102")
+
+
 def _bar(
     minute: int,
     open_: str,
     high: str,
     low: str,
     close: str,
+    *,
+    symbol: str = "MNQ",
 ) -> Candle:
     return Candle(
-        symbol="MNQ",
+        symbol=symbol,
         timeframe=Timeframe.M1,
         ts_utc=_T0 + timedelta(minutes=minute),
         open=Decimal(open_),
