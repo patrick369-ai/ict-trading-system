@@ -17,10 +17,13 @@ from ict_trader.market_structure import (
     Direction,
     EventStatus,
     M1DetectorStackConfig,
+    MarketStructureEvent,
     MarketStructureInputError,
 )
 from tests.fixtures.m1_replay_data import (
+    M1_USER_ES_06_26_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
     M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID,
+    M1_USER_YM_06_26_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
     load_m1_local_historical_dataset,
 )
 
@@ -135,6 +138,85 @@ def test_detector_backed_hydration_keeps_direction_empty_without_mss_or_bos() ->
     assert snapshot.structure_map.last_continuation is None
 
 
+@pytest.mark.parametrize(
+    ("dataset_id", "symbol", "expected_as_of", "expected_target_ssl", "expected_ote_bottom"),
+    (
+        (
+            M1_USER_ES_06_26_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
+            "ES 06-26",
+            datetime(2025, 12, 18, 2, 5, tzinfo=UTC),
+            Decimal("6832.5"),
+            Decimal("6838.080"),
+        ),
+        (
+            M1_USER_YM_06_26_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
+            "YM 06-26",
+            datetime(2025, 12, 18, 2, 41, tzinfo=UTC),
+            Decimal("48517"),
+            Decimal("48550.04"),
+        ),
+    ),
+)
+def test_detector_backed_hydration_exposes_es_ym_setup_evidence_slices(
+    dataset_id: str,
+    symbol: str,
+    expected_as_of: datetime,
+    expected_target_ssl: Decimal,
+    expected_ote_bottom: Decimal,
+) -> None:
+    dataset = load_m1_local_historical_dataset(dataset_id)
+
+    snapshot = build_detector_backed_snapshot(dataset.series.candles)
+
+    assert snapshot.symbol == symbol
+    assert snapshot.as_of == expected_as_of
+    assert snapshot.data_watermark == expected_as_of - timedelta(minutes=1)
+    assert snapshot.build_warnings == []
+    assert find_unresolved_snapshot_refs(snapshot) == []
+    assert snapshot.structure_map.current_direction == Direction.BEARISH
+
+    visible_events = [*snapshot.active_events, *snapshot.recent_events]
+    shift = _latest_confirmed_event(visible_events, "mss", Direction.BEARISH)
+    displacement = _latest_confirmed_event(visible_events, "displacement", Direction.BEARISH)
+    fvg = _latest_confirmed_event(visible_events, "fvg", Direction.BEARISH)
+    order_block = _latest_confirmed_event(visible_events, "order_block", Direction.BEARISH)
+    sweep = _latest_confirmed_event(visible_events, "liquidity_sweep", Direction.BULLISH)
+    ote_zone = _latest_confirmed_event(visible_events, "ote_zone", Direction.BEARISH)
+    assert snapshot.liquidity_map.nearest_ssl is not None
+    target_ssl = snapshot.resolve_ref(snapshot.liquidity_map.nearest_ssl)
+
+    assert shift is not None
+    assert snapshot.structure_map.last_shift == shift.ref
+    assert shift.price_level is not None
+    assert displacement is not None
+    assert fvg is not None
+    assert fvg.price_zone is not None
+    assert fvg.ref in snapshot.structure_map.active_fvgs
+    assert order_block is not None
+    assert order_block.price_zone is not None
+    assert order_block.ref in snapshot.structure_map.active_order_blocks
+    assert sweep is not None
+    assert sweep.price_level is not None
+    assert sweep.ref in snapshot.liquidity_map.recently_swept
+    assert target_ssl is not None
+    assert target_ssl.event_type == "ssl"
+    assert target_ssl.direction == Direction.BEARISH
+    assert target_ssl.status == EventStatus.CONFIRMED
+    assert target_ssl.price_level == expected_target_ssl
+
+    assert ote_zone is not None
+    assert ote_zone.price_zone is not None
+    assert ote_zone.price_zone.bottom == expected_ote_bottom
+    assert any(
+        event.event_type in {"fvg", "order_block"}
+        and event.direction == Direction.BEARISH
+        and event.status == EventStatus.CONFIRMED
+        and event.price_zone is not None
+        and _zones_overlap(ote_zone, event)
+        for event in visible_events
+    )
+
+
 def test_detector_backed_hydration_requires_closed_candles() -> None:
     with pytest.raises(ValueError, match="closed_candles is required"):
         build_detector_backed_snapshot([])
@@ -240,3 +322,32 @@ def _mss_then_bos_bullish_bars() -> list[Candle]:
         _bar(14, "124", "125", "122", "123"),
         _bar(15, "123", "131", "122", "131"),
     ]
+
+
+def _latest_confirmed_event(
+    events: list[MarketStructureEvent],
+    event_type: str,
+    direction: Direction,
+) -> MarketStructureEvent | None:
+    matches = [
+        event
+        for event in events
+        if event.event_type == event_type
+        and event.direction == direction
+        and event.status == EventStatus.CONFIRMED
+    ]
+    if not matches:
+        return None
+    return max(matches, key=lambda event: event.confirmed_at or event.formed_at)
+
+
+def _zones_overlap(left: MarketStructureEvent, right: MarketStructureEvent) -> bool:
+    if left.price_zone is None or right.price_zone is None:
+        return False
+    return bool(
+        min(left.price_zone.top, right.price_zone.top)
+        > max(
+            left.price_zone.bottom,
+            right.price_zone.bottom,
+        )
+    )
