@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v27 through `INN-98`; seventeenth-batch real setup evidence QA closure closed
+Status: Draft v28 through `INN-107`; nineteenth-batch closed-bar interface QA closure closed
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -22,6 +22,77 @@ Status: Draft v27 through `INN-98`; seventeenth-batch real setup evidence QA clo
 contract 变更，先提交 Contract Change Request。
 
 ## 2. Gate 命令与 Regression Matrix
+
+第十九批 `INN-107` closed-bar interface QA closure focused command:
+
+```bash
+PYTHONPATH=src:. python -m pytest tests/unit/data_pipeline/test_local_historical_bar_stream.py tests/unit/data_pipeline/test_recorded_external_source.py tests/unit/replay/test_bar_driven_runner.py tests/unit/market_structure/test_detector_stack.py tests/unit/market_state/test_detector_backed_hydration.py tests/unit/planning tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_real_historical_setup_validation_gate.py tests/acceptance/test_m1_replay_observability_gate.py -q
+```
+
+Latest `INN-107` local verification on 2026-05-04 22:10 CST /
+2026-05-04T22:10:28+08:00: this command passed with `168 passed, 1 warning`。保留的
+warning 是既有 `PytestConfigWarning: Unknown config option: asyncio_mode`。
+
+该 command 覆盖第十九批 closure surface：
+
+- `ClosedBarSourceStep` / `ClosedBarSourceStream` data-facing envelope，以及映射到
+  runner-facing `M1ClosedBarInput` 的子集：`sequence`、`candle`、`data_watermark`、`as_of`。
+- closed-only、strict sequence、duplicate fail / exact duplicate skip、conflicting duplicate fail、
+  per-bar watermark、`as_of >= Candle close` 和 unknown session gap `[data]` fail-closed。
+- `M1BarDrivenRunner.run_pseudo_live()` 对 NQ explicit Unicorn / OTE setup evidence datasets 的
+  final-boundary equivalence；business boundary 与 direct batch `process_candle()` 一致，
+  只忽略 object ids 等非业务随机字段。
+- pseudo-live malformed step guard：forming bar、duplicate bar、sequence gap、stale
+  `data_watermark`、`as_of` before close 和 snapshot watermark lookahead 均停在 `[data]` 或
+  `[snapshot]`，不会进入 plan / setup / order flow。
+- Structure consumer boundary：unknown timestamp gap 默认 fail closed；若上游显式放开已验证
+  gap，Structure 需要 explicit `tick_size`，不从 gapped OHLC、symbol name、point value、
+  mini / micro relation 或 calendar heuristic 猜测。
+- Planning boundary：structured provider 只消费 explicit `ProfileNarrativeInput` /
+  `MarketNarrative`、snapshot-visible DOL、allowed setup / direction 和 caller-injected session；
+  不从 raw candles、dataset id、fixture id、instrument name 或 Structure private state 反推
+  executable `TradingPlan`。
+- NQ / ES / YM non-regression：NQ explicit setup evidence datasets 可到 `TradeReview`；ES / YM
+  explicit smoke datasets 只证明 `data/snapshot/plan` 可达，并诚实停在
+  `[setup] MarketStateSnapshot.structure_map.current_direction is not directional`。
+
+第十九批 manual CLI probes:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id m1-user-nq-06-26-1m-realdata-unicorn-setup-evidence-slice --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --dataset-id m1-user-nq-06-26-1m-realdata-ote-setup-evidence-slice --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id m1-user-es-06-26-1m-realdata-smoke-slice --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id m1-user-ym-06-26-1m-realdata-smoke-slice --snapshot-source detector --plan-source structured --compact
+```
+
+Expected results:
+
+- NQ Unicorn / OTE explicit setup evidence probes return exit code `0` with
+  `failure_stage=null`、`setup_decision_status="confirmed"`、`risk_status="approved"`、
+  `order_status="ready"`、`execution_status="filled"`、`position_status="open"` and a
+  `review_id`。
+- ES / YM smoke probes return exit code `1` with `data/snapshot/plan` pass and
+  `failure_stage="setup"`；它们 are not setup / review readiness。
+
+第十九批 focused regression matrix:
+
+| Stage | Primary local command | Coverage | Failure owner / first check |
+| --- | --- | --- | --- |
+| data | `python -m pytest tests/unit/data_pipeline/test_local_historical_bar_stream.py tests/unit/data_pipeline/test_recorded_external_source.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py` | `ClosedBarSourceStream` envelope、closed-only、duplicate policy、per-bar watermark、`as_of`、source traceability、unknown session gap fail-closed | source manifest、canonical `CandleSeries`、UTC open timestamp、closedness、identity、watermark、gap policy |
+| replay / pseudo-live | `python -m pytest tests/unit/replay/test_bar_driven_runner.py tests/acceptance/test_m1_replay_observability_gate.py` | `M1ClosedBarInput` subset mapping、sequence guard、no-lookahead、final-boundary equivalence、audit localization | runner input contract、snapshot watermark / `as_of`、failure_stage vs audit summary |
+| snapshot / structure | `python -m pytest tests/unit/market_structure/test_detector_stack.py tests/unit/market_state/test_detector_backed_hydration.py` | default continuity fail-closed、explicit configured gap with explicit `tick_size`、source ref audit、no symbol / calendar guessing | detector stack config、snapshot hydration、public refs、`CCR-0004` boundary |
+| plan | `python -m pytest tests/unit/planning` | no NQ hard-code、no mini/micro equivalence、caller-injected session, DOL / direction / allow-list validation | structured input, snapshot-visible DOL, `TradingPlan.symbol` vs snapshot |
+| setup through review | `python -m pytest tests/acceptance/test_m1_real_historical_setup_validation_gate.py` | NQ setup evidence reaches review; default / bearish MSS negative boundaries preserved; ES / YM smoke stops before downstream trade objects | setup evidence, risk / order / execution / position / review traceability |
+
+`CCR-0004` remains `Proposed` after `INN-107` closure. The accepted current boundary is:
+
+- no authoritative instrument registry / session calendar / rollover production implementation yet;
+- no default multi-symbol tick-size, point-value, mini / micro equivalence, holiday, maintenance or
+  rollover policy beyond explicit local test config;
+- no realtime feed、recorded-live network capture、Databento implementation、TradingView realtime、
+  MCP realtime、broker feed、TV paper broker、Tradovate、external API / LLM、credentials、account
+  permission、trading permission 或真实订单；
+- no full raw NQ / ES / YM CSV in repo; only sanitized minimal local fixtures / manifests。
 
 第十一批 `INN-67` final readiness 的默认本地回归命令：
 

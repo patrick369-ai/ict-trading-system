@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v27 through `INN-98`; seventeenth-batch real setup evidence acceptance closed
+Status: Draft v28 through `INN-107`; nineteenth-batch closed-bar interface acceptance closed
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -2237,3 +2237,98 @@ Forbidden:
 - 不用 explicit setup evidence datasets 静默替换 default 20-row dataset。
 - 不把 fixture/manual snapshot、manual plan、plan direction 或 fallback provider 冒充真实
   detector-backed directional setup readiness。
+
+### M1-RP-036 Closed-Bar Source Envelope / Pseudo-Live Equivalence / Multisymbol Boundary Gate
+
+Related issues: `INN-102`, `INN-103`, `INN-104`, `INN-105`, `INN-106`, `INN-107`
+
+Purpose:
+
+第十九批的 acceptance 目标是在第十八批多品种 closed-bar / pseudo-live baseline 上，收口
+data-facing closed-bar envelope、runner-facing pseudo-live equivalence、Structure / Planning
+consumer boundary、NQ / ES / YM non-regression 和 `CCR-0004` no-go metadata。该 gate 不接
+realtime feed、recorded-live network capture、Databento、broker、credentials 或真实订单。
+
+Target chain:
+
+```text
+local_historical / recorded local closed CandleSeries
+  -> ClosedBarSourceStream / ClosedBarSourceStep
+  -> M1ClosedBarInput subset
+  -> M1BarDrivenRunner.run_pseudo_live()
+  -> MarketStateSnapshot provider
+  -> structured TradingPlan provider
+  -> setup / risk / order / execution / position / review
+```
+
+Focused closure command:
+
+```bash
+PYTHONPATH=src:. python -m pytest tests/unit/data_pipeline/test_local_historical_bar_stream.py tests/unit/data_pipeline/test_recorded_external_source.py tests/unit/replay/test_bar_driven_runner.py tests/unit/market_structure/test_detector_stack.py tests/unit/market_state/test_detector_backed_hydration.py tests/unit/planning tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_recorded_external_market_data_import_gate.py tests/acceptance/test_m1_deterministic_replay_data_hydration_gate.py tests/acceptance/test_m1_real_historical_setup_validation_gate.py tests/acceptance/test_m1_replay_observability_gate.py -q
+```
+
+`INN-107` verification on 2026-05-04 22:10 CST /
+2026-05-04T22:10:28+08:00: this command passed with `168 passed, 1 warning`。保留的
+warning 是既有 `PytestConfigWarning: Unknown config option: asyncio_mode`。
+
+Required evidence:
+
+- `ClosedBarSourceStep` / `ClosedBarSourceStream` is the data-facing envelope. It carries
+  `sequence`, `candle`, `source_id`, `source_path`, `dataset_id`, `series_id`,
+  `series_source_id`, `data_watermark` and `as_of`。`M1ClosedBarInput` consumes only the
+  runner-facing subset: `sequence`, `candle`, `data_watermark`, `as_of`。
+- Closed-bar sources fail closed at `[data]` for open bars by default, conflicting duplicates,
+  non-monotonic sequence, stale / future watermark, `as_of` before bar close and unknown session
+  gaps without an accepted session calendar.
+- Exact duplicate skip is explicit source policy; conflicting duplicates still fail closed.
+- `M1BarDrivenRunner.run_pseudo_live()` accepts only closed bars into history. Forming bars,
+  duplicate bars and malformed step metadata do not advance history.
+- Snapshot watermark and snapshot `as_of` must match the current closed-bar boundary. Lookahead
+  snapshots fail before `TradingPlan` is requested.
+- NQ explicit Unicorn / OTE setup evidence datasets have pseudo-live final-boundary equivalence with
+  direct batch `process_candle()`, ignoring object ids / generated non-business ids only.
+- Structure keeps `require_contiguous_timestamps=True` by default. A gap can only be consumed after
+  the data/session boundary explicitly accepts it; if continuity is relaxed, an explicit
+  `tick_size` is required and Structure still does not infer point value, mini / micro equivalence
+  or session calendar from symbol / timestamps.
+- Planning only builds plans from structured `ProfileNarrativeInput` / `MarketNarrative`,
+  snapshot-visible DOL evidence, caller-injected session and explicit allowed setup / direction.
+  It does not infer executable `TradingPlan` from raw candles, dataset id, fixture id, instrument
+  name or Structure private state.
+- NQ explicit setup evidence datasets may reach `candidate / risk / order / execution / position /
+  review` through detector-backed snapshot plus structured plan. This remains offline local
+  historical closed-bar replay evidence, not production readiness.
+- ES / YM explicit smoke datasets may reach `data/snapshot/plan` and must stop at
+  `[setup] MarketStateSnapshot.structure_map.current_direction is not directional` until separate
+  setup evidence exists. ES / YM smoke is not setup / review readiness.
+- `CCR-0004` remains `Proposed`; registry / calendar production implementation is not accepted by
+  this gate.
+
+Failure stages:
+
+- `[data]`: source envelope construction, open bar, duplicate, sequence, UTC identity, watermark,
+  `as_of`, unknown session gap and source traceability failures.
+- `[snapshot]`: snapshot provider missing, unresolved refs, symbol/timeframe mismatch, stale
+  required timeframe, snapshot watermark lookahead or snapshot `as_of` before current bar close.
+- `[plan]`: missing `TradingPlan`, no-trade plan, unresolved / non-confirmed / wrong-family DOL,
+  empty direction, symbol mismatch, session rejection or structured input rejection.
+- `[setup]`: setup evidence gap, current direction absent, allowed setup mismatch, or ES / YM smoke
+  boundary. Object capture does not mean business success.
+- `[risk]` / `[order]` / `[execution]` / `[position]` / `[review]`: same downstream semantics as
+  `M1-RP-006` / `M1-RP-007`; downstream objects must not exist when upstream stage fails closed.
+
+Forbidden:
+
+- 不接 realtime feed、recorded-live network capture、Databento implementation、TradingView
+  realtime、MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API /
+  LLM、credentials、account permission、trading permission 或真实订单。
+- 不实现 authoritative instrument registry、session calendar、holiday / maintenance / rollover
+  production logic while `CCR-0004` remains `Proposed`。
+- 不默认 NQ / MNQ、ES / MES、YM / MYM 或其他 mini / micro contracts equivalent。
+- 不从 raw candles、instrument name、dataset id、fixture id、test name、plan direction 或 setup
+  allow-list 直接生成 detector evidence、`TradingPlan`、`SetupDecision`、`TradeCandidate`,
+  `RiskDecision`, `OrderIntent`, `ExecutionReport`, `PositionState` or `TradeReview`。
+- 不复制、移动、改写或提交完整 NQ / ES / YM raw user CSV；repo 只保留 sanitized minimal slices /
+  manifests。
+- 不把 ES / YM smoke 写成 setup / review readiness；不把 NQ explicit setup evidence 写成
+  realtime、live、broker、full backtest 或 production readiness。
