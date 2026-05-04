@@ -56,6 +56,31 @@ def test_entry_setup_smoke_uses_runner_and_reaches_trade_review(setup: EntrySetu
 
 
 @pytest.mark.parametrize("setup", (EntrySetup.UNICORN, EntrySetup.OTE))
+def test_entry_setup_smoke_structured_plan_source_uses_public_provider(
+    setup: EntrySetup,
+) -> None:
+    summary = run_entry_setup_smoke(
+        setup,
+        plan_source=EntrySetupPlanSource.STRUCTURED,
+    )
+
+    assert summary.plan_source == EntrySetupPlanSource.STRUCTURED
+    assert summary.plan_provider == "ict_trader.planning.DeterministicTradingPlanProvider"
+    assert summary.plan_source_id == f"{summary.scenario_id}:structured-profile-input:{setup.value}"
+    assert summary.plan_build_status == "accepted"
+    assert summary.plan_rejection_reasons == []
+    assert summary.failure_stage is None
+    assert summary.skip_reason is None
+    assert summary.setup_decision_status == "confirmed"
+    assert summary.candidate_id is not None
+    assert summary.risk_status == "approved"
+    assert summary.order_status == "ready"
+    assert summary.execution_status == "filled"
+    assert summary.position_status == "open"
+    assert summary.review_id is not None
+
+
+@pytest.mark.parametrize("setup", (EntrySetup.UNICORN, EntrySetup.OTE))
 def test_entry_setup_smoke_cli_outputs_machine_readable_json(setup: EntrySetup) -> None:
     completed = subprocess.run(
         [
@@ -126,6 +151,37 @@ def test_entry_setup_smoke_realdata_replay_uses_detector_snapshot_and_fails_with
     assert summary.audit_stage_statuses["snapshot"] == "pass"
     assert summary.audit_stage_statuses["plan"] == "missing"
     assert summary.audit_stage_subject_statuses["snapshot"] == "ready"
+
+
+def test_entry_setup_smoke_realdata_structured_plan_fails_closed_on_public_evidence() -> None:
+    summary = run_entry_setup_smoke(
+        EntrySetup.UNICORN,
+        replay_source=EntrySetupReplaySource.LOCAL_HISTORICAL,
+        plan_source=EntrySetupPlanSource.STRUCTURED,
+    )
+
+    assert summary.replay_source_kind == EntrySetupReplaySource.LOCAL_HISTORICAL
+    assert summary.snapshot_source == EntrySetupSnapshotSource.DETECTOR
+    assert summary.snapshot_provider == "ict_trader.market_state.build_detector_backed_snapshot"
+    assert summary.plan_source == EntrySetupPlanSource.STRUCTURED
+    assert summary.plan_provider == "ict_trader.planning.DeterministicTradingPlanProvider"
+    assert (
+        summary.plan_source_id
+        == f"{M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID}:structured-profile-input:unicorn"
+    )
+    assert summary.plan_build_status == "rejected"
+    assert summary.plan_rejection_reasons == ["MarketNarrative.draw_on_liquidity is required"]
+    assert summary.symbol == "NQ 06-26"
+    assert summary.as_of is not None
+    assert summary.failure_stage == "plan"
+    assert summary.skip_reason == "[plan] MarketNarrative.draw_on_liquidity is required"
+    assert summary.setup_decision_status is None
+    assert summary.candidate_id is None
+    assert summary.risk_status is None
+    assert summary.order_status is None
+    assert summary.audit_stage_statuses["data"] == "pass"
+    assert summary.audit_stage_statuses["snapshot"] == "pass"
+    assert summary.audit_stage_statuses["plan"] == "missing"
 
 
 def test_entry_setup_smoke_realdata_replay_can_disable_detector_snapshot() -> None:

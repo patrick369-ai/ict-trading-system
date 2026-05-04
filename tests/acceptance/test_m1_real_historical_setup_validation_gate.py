@@ -56,6 +56,32 @@ def test_repo_fixture_setup_smoke_still_reaches_review(setup: str) -> None:
     assert all(status == "pass" for status in summary["audit_stage_statuses"].values())
 
 
+@pytest.mark.parametrize("setup", ("unicorn", "ote"))
+def test_repo_fixture_structured_plan_source_reaches_review(setup: str) -> None:
+    completed = _run_cli("--setup", setup, "--plan-source", "structured", "--compact")
+    summary = _load_single_json_object(completed.stdout)
+
+    assert (
+        summary["snapshot_source"] == "fixture"
+    ), "[snapshot] fixture snapshot source remains explicit"
+    assert summary["plan_source"] == "structured", "[plan] structured plan source must be explicit"
+    assert (
+        summary["plan_provider"] == "ict_trader.planning.DeterministicTradingPlanProvider"
+    ), "[plan] deterministic public provider must be wired"
+    assert (
+        summary["plan_build_status"] == "accepted"
+    ), "[plan] structured provider must accept fixture"
+    assert summary["plan_rejection_reasons"] == [], "[plan] accepted plan must have no rejections"
+    assert summary["failure_stage"] is None, "[review] structured fixture smoke must reach review"
+    assert summary["setup_decision_status"] == "confirmed", "[setup] setup must confirm"
+    assert _is_uuid(summary["candidate_id"]), "[setup] candidate_id must be a UUID"
+    assert summary["risk_status"] == "approved", "[risk] risk must approve"
+    assert summary["order_status"] == "ready", "[order] order must be ready"
+    assert summary["execution_status"] == "filled", "[execution] paper sim must fill"
+    assert summary["position_status"] == "open", "[position] position must open"
+    assert _is_uuid(summary["review_id"]), "[review] review_id must be a UUID"
+
+
 def test_real_historical_replay_hydrates_detector_snapshot_and_fails_closed_at_plan() -> None:
     completed = _run_cli(
         "--setup",
@@ -68,7 +94,9 @@ def test_real_historical_replay_hydrates_detector_snapshot_and_fails_closed_at_p
     summary = _load_single_json_object(completed.stdout)
 
     _assert_realdata_source_metadata(summary)
-    assert summary["snapshot_source"] == "detector", "[snapshot] default real-data source is detector"
+    assert (
+        summary["snapshot_source"] == "detector"
+    ), "[snapshot] default real-data source is detector"
     assert (
         summary["snapshot_provider"] == "ict_trader.market_state.build_detector_backed_snapshot"
     ), "[snapshot] detector-backed snapshot provider must be wired"
@@ -93,6 +121,47 @@ def test_real_historical_replay_hydrates_detector_snapshot_and_fails_closed_at_p
     assert audit_statuses["plan"] == "missing", "[plan] plan remains unavailable"
     assert summary["audit_stage_subject_statuses"]["data"] == "local_historical"
     assert summary["audit_stage_subject_statuses"]["snapshot"] == "ready"
+
+
+def test_real_historical_replay_with_structured_plan_fails_closed_on_snapshot_evidence() -> None:
+    completed = _run_cli(
+        "--setup",
+        "unicorn",
+        "--replay-source",
+        "local_historical",
+        "--plan-source",
+        "structured",
+        "--compact",
+        expected_returncode=1,
+    )
+    summary = _load_single_json_object(completed.stdout)
+
+    _assert_realdata_source_metadata(summary)
+    assert summary["snapshot_source"] == "detector", "[snapshot] real-data source is detector"
+    assert (
+        summary["snapshot_provider"] == "ict_trader.market_state.build_detector_backed_snapshot"
+    ), "[snapshot] detector-backed snapshot provider must be wired"
+    assert summary["plan_source"] == "structured", "[plan] structured source must be explicit"
+    assert (
+        summary["plan_provider"] == "ict_trader.planning.DeterministicTradingPlanProvider"
+    ), "[plan] deterministic public provider must be wired"
+    assert summary["plan_build_status"] == "rejected", "[plan] provider must reject missing DOL"
+    assert summary["plan_rejection_reasons"] == [
+        "MarketNarrative.draw_on_liquidity is required"
+    ]
+    assert summary["failure_stage"] == "plan", "[plan] expected fail-closed stage"
+    assert summary["skip_reason"] == "[plan] MarketNarrative.draw_on_liquidity is required"
+    assert (
+        summary["setup_decision_status"] is None
+    ), "[setup] setup must not run after rejected plan"
+    assert summary["candidate_id"] is None, "[setup] candidate must not exist after rejected plan"
+    assert summary["risk_status"] is None, "[risk] risk must not run after rejected plan"
+    assert summary["order_status"] is None, "[order] order must not run after rejected plan"
+
+    audit_statuses = summary["audit_stage_statuses"]
+    assert audit_statuses["data"] == "pass", "[data] real-data slice must load"
+    assert audit_statuses["snapshot"] == "pass", "[snapshot] detector snapshot must load"
+    assert audit_statuses["plan"] == "missing", "[plan] rejected plan remains unavailable"
 
 
 def test_real_historical_fixture_snapshot_fails_closed_at_missing_plan() -> None:

@@ -8,6 +8,7 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
@@ -25,9 +26,21 @@ from ..entry_engine.models import TradeCandidate
 from ..execution_engine.models import ExecutionReport
 from ..market_state import build_detector_backed_snapshot
 from ..market_state.models import MarketStateSnapshot
-from ..market_structure import MarketStructureInputError
+from ..market_structure import Direction, EntityRef, MarketStructureInputError
 from ..order_engine.models import OrderIntent
-from ..planning.models import TradingPlan
+from ..planning import (
+    DailyProfile,
+    DeterministicTradingPlanProvider,
+    MarketRegime,
+    ProfileNarrativeInput,
+    RiskBudget,
+    SessionPermission,
+    SessionState,
+    TradingPlan,
+    TradingPlanProviderResult,
+    TradingPlanSourceKind,
+    WeeklyProfile,
+)
 from ..risk_engine.models import RiskDecision
 from ..setup_engine.models import SetupDecision
 from ..trade_manager.models import PositionState, TradeReview
@@ -67,6 +80,7 @@ class EntrySetupPlanSource(StrEnum):
     """TradingPlan provider sources supported by the local smoke command."""
 
     FIXTURE = "fixture"
+    STRUCTURED = "structured"
     NONE = "none"
 
 
@@ -92,6 +106,8 @@ class EntrySetupSmokeSummary(BaseModel):
     plan_provider: str | None = None
     plan_source_id: str | None = None
     plan_source_path: str | None = None
+    plan_build_status: str | None = None
+    plan_rejection_reasons: list[str] = Field(default_factory=list)
     symbol: str | None = None
     as_of: datetime | None = None
     failure_stage: str | None = None
@@ -143,6 +159,13 @@ class _EntrySetupSmokeContext:
     fixture: _EntrySetupReplayFixture | None = None
 
 
+@dataclass(frozen=True)
+class _EntrySetupSmokeRun:
+    result: M1BarDrivenCandleResult
+    plan_build_status: str | None = None
+    plan_rejection_reasons: tuple[str, ...] = ()
+
+
 def run_entry_setup_smoke(
     setup: EntrySetup | str,
     *,
@@ -181,10 +204,10 @@ def run_entry_setup_smoke(
         )
 
     try:
-        result = _run_context(context)
+        run = _run_context(context)
     except MarketStructureInputError as exc:
         return _build_context_data_failure_summary(context, _data_skip_reason(str(exc)))
-    return _build_summary(context, result)
+    return _build_summary(context, run)
 
 
 def _load_fixture(setup: EntrySetup) -> _EntrySetupReplayFixture:
@@ -254,14 +277,10 @@ def _fixture_context(
         if snapshot_source != EntrySetupSnapshotSource.NONE
         else None,
         plan_source=plan_source,
-        plan_provider=_plan_provider_name(setup)
-        if plan_source == EntrySetupPlanSource.FIXTURE
-        else None,
-        plan_source_id=fixture.replay_scenario_id
-        if plan_source == EntrySetupPlanSource.FIXTURE
-        else None,
+        plan_provider=_plan_provider_name(setup, plan_source),
+        plan_source_id=_plan_source_id(setup, fixture.replay_scenario_id, plan_source),
         plan_source_path=fixture.replay_source_path
-        if plan_source == EntrySetupPlanSource.FIXTURE
+        if plan_source != EntrySetupPlanSource.NONE
         else None,
         candle_series=fixture.candle_series,
         candles=tuple(fixture.candle_series.candles),
@@ -285,10 +304,8 @@ def _local_historical_context(
     candles = tuple(stream.iter_candles())
     fixture = (
         _load_fixture_for_dataset(setup, dataset)
-        if (
-            snapshot_source == EntrySetupSnapshotSource.FIXTURE
-            or plan_source == EntrySetupPlanSource.FIXTURE
-        )
+        if snapshot_source == EntrySetupSnapshotSource.FIXTURE
+        or plan_source == EntrySetupPlanSource.FIXTURE
         else None
     )
     return _EntrySetupSmokeContext(
@@ -306,15 +323,9 @@ def _local_historical_context(
         snapshot_source_id=_snapshot_source_id(dataset, fixture, snapshot_source),
         snapshot_source_path=_snapshot_source_path(dataset, fixture, snapshot_source),
         plan_source=plan_source,
-        plan_provider=_plan_provider_name(setup)
-        if plan_source == EntrySetupPlanSource.FIXTURE
-        else None,
-        plan_source_id=fixture.replay_scenario_id
-        if fixture is not None and plan_source == EntrySetupPlanSource.FIXTURE
-        else None,
-        plan_source_path=fixture.replay_source_path
-        if fixture is not None and plan_source == EntrySetupPlanSource.FIXTURE
-        else None,
+        plan_provider=_plan_provider_name(setup, plan_source),
+        plan_source_id=_plan_source_id(setup, dataset.dataset_id, plan_source),
+        plan_source_path=_plan_source_path(dataset, fixture, plan_source),
         candle_series=stream.series,
         candles=candles,
         fixture=fixture,
@@ -338,7 +349,7 @@ def _load_fixture_for_dataset(
     return m1_ote_bullish_replay_fixture(dataset)
 
 
-def _run_context(context: _EntrySetupSmokeContext) -> M1BarDrivenCandleResult:
+def _run_context(context: _EntrySetupSmokeContext) -> _EntrySetupSmokeRun:
     fixture_snapshot = (
         context.fixture.build_snapshot()
         if (
@@ -364,10 +375,20 @@ def _run_context(context: _EntrySetupSmokeContext) -> M1BarDrivenCandleResult:
             return detector_snapshot
         return fixture_snapshot
 
+    plan_results: list[TradingPlanProviderResult] = []
+
     def plan_provider(current_snapshot: MarketStateSnapshot) -> TradingPlan | None:
-        if context.fixture is None or context.plan_source == EntrySetupPlanSource.NONE:
+        if context.plan_source == EntrySetupPlanSource.NONE:
             return None
-        return context.fixture.build_trading_plan(current_snapshot)
+        if context.plan_source == EntrySetupPlanSource.FIXTURE:
+            if context.fixture is None:
+                return None
+            return context.fixture.build_trading_plan(current_snapshot)
+
+        provider = _structured_plan_provider(context, current_snapshot)
+        provider_result = provider.build(current_snapshot)
+        plan_results.append(provider_result)
+        return provider_result.plan
 
     runner = M1BarDrivenRunner(
         snapshot_provider=snapshot_provider,
@@ -379,7 +400,14 @@ def _run_context(context: _EntrySetupSmokeContext) -> M1BarDrivenCandleResult:
     result = run_result.last_result
     if result is None:
         raise RuntimeError("entry setup smoke fixture did not produce replay results")
-    return result
+    provider_result = plan_results[-1] if plan_results else None
+    return _EntrySetupSmokeRun(
+        result=result,
+        plan_build_status=provider_result.status.value if provider_result is not None else None,
+        plan_rejection_reasons=tuple(
+            provider_result.rejection_reasons if provider_result is not None else ()
+        ),
+    )
 
 
 def _metadata(context: _EntrySetupSmokeContext) -> M1BarDrivenReplayMetadata:
@@ -393,8 +421,9 @@ def _metadata(context: _EntrySetupSmokeContext) -> M1BarDrivenReplayMetadata:
 
 def _build_summary(
     context: _EntrySetupSmokeContext,
-    result: M1BarDrivenCandleResult,
+    run: _EntrySetupSmokeRun,
 ) -> EntrySetupSmokeSummary:
+    result = run.result
     return EntrySetupSmokeSummary(
         setup=context.setup,
         scenario_id=context.scenario_id,
@@ -413,10 +442,16 @@ def _build_summary(
         plan_provider=context.plan_provider,
         plan_source_id=context.plan_source_id,
         plan_source_path=_path_str(context.plan_source_path),
-        symbol=result.snapshot.symbol if result.snapshot is not None else result.processed_candle.symbol,
+        plan_build_status=run.plan_build_status,
+        plan_rejection_reasons=list(run.plan_rejection_reasons),
+        symbol=(
+            result.snapshot.symbol
+            if result.snapshot is not None
+            else result.processed_candle.symbol
+        ),
         as_of=result.snapshot.as_of if result.snapshot is not None else None,
         failure_stage=_stage(result.failure_stage),
-        skip_reason=result.skip_reason,
+        skip_reason=_structured_plan_skip_reason(context, run, result),
         setup_decision_status=_status(result.setup_decision),
         candidate_id=_object_id(result.trade_candidate),
         risk_status=_status(result.risk_decision),
@@ -460,9 +495,9 @@ def _build_data_failure_summary(
         if snapshot_source == EntrySetupSnapshotSource.DETECTOR
         else None,
         plan_source=plan_source,
-        plan_provider=_plan_provider_name(setup)
-        if plan_source == EntrySetupPlanSource.FIXTURE
-        else None,
+        plan_provider=_plan_provider_name(setup, plan_source),
+        plan_source_id=_plan_source_id(setup, data_slice_id, plan_source),
+        plan_source_path=str(manifest) if plan_source != EntrySetupPlanSource.NONE else None,
         failure_stage=ReplayStage.DATA.value,
         skip_reason=_data_skip_reason(skip_reason),
         audit_stage_statuses={
@@ -655,8 +690,137 @@ def _snapshot_provider_name(
     return None
 
 
-def _plan_provider_name(setup: EntrySetup) -> str:
-    return f"{_fixture_provider_name(setup)}.build_trading_plan"
+def _plan_provider_name(
+    setup: EntrySetup,
+    plan_source: EntrySetupPlanSource,
+) -> str | None:
+    if plan_source == EntrySetupPlanSource.FIXTURE:
+        return f"{_fixture_provider_name(setup)}.build_trading_plan"
+    if plan_source == EntrySetupPlanSource.STRUCTURED:
+        return "ict_trader.planning.DeterministicTradingPlanProvider"
+    return None
+
+
+def _plan_source_id(
+    setup: EntrySetup,
+    source_id: str,
+    plan_source: EntrySetupPlanSource,
+) -> str | None:
+    if plan_source == EntrySetupPlanSource.FIXTURE:
+        return source_id
+    if plan_source == EntrySetupPlanSource.STRUCTURED:
+        return f"{source_id}:structured-profile-input:{setup.value}"
+    return None
+
+
+def _plan_source_path(
+    dataset: LocalHistoricalCandleDataset,
+    fixture: _EntrySetupReplayFixture | None,
+    plan_source: EntrySetupPlanSource,
+) -> Path | None:
+    if plan_source == EntrySetupPlanSource.FIXTURE and fixture is not None:
+        return fixture.replay_source_path
+    if plan_source == EntrySetupPlanSource.STRUCTURED:
+        return dataset.source_path
+    return None
+
+
+def _structured_plan_provider(
+    context: _EntrySetupSmokeContext,
+    snapshot: MarketStateSnapshot,
+) -> DeterministicTradingPlanProvider:
+    direction = _structured_direction(snapshot)
+    return DeterministicTradingPlanProvider.from_profile_input(
+        profile_input=_structured_profile_input(snapshot, direction=direction),
+        risk_budget=_structured_risk_budget(),
+        allowed_setups=[context.setup.setup_model],
+        required_setups=[context.setup.setup_model],
+        current_session="NY",
+        allowed_sessions=["NY"],
+        source_kind=TradingPlanSourceKind.PROFILE_NARRATIVE_INPUT,
+        source_id=context.plan_source_id
+        or _plan_source_id(
+            context.setup,
+            context.scenario_id,
+            EntrySetupPlanSource.STRUCTURED,
+        )
+        or context.scenario_id,
+        source_path=_path_str(context.plan_source_path),
+        source_version="entry_setup_smoke.structured.v1",
+    )
+
+
+def _structured_profile_input(
+    snapshot: MarketStateSnapshot,
+    *,
+    direction: Direction,
+) -> ProfileNarrativeInput:
+    return ProfileNarrativeInput(
+        generated_at=snapshot.as_of,
+        directional_bias=direction,
+        draw_on_liquidity=_structured_draw_on_liquidity(snapshot, direction),
+        confidence=0.8,
+        weekly_profile=_structured_weekly_profile(direction),
+        daily_profile=_structured_daily_profile(direction),
+        session_state=SessionState(
+            session="NY",
+            permission=SessionPermission.ALLOWED,
+            direction=direction,
+        ),
+        market_regime=MarketRegime.TRENDING,
+        reasoning="deterministic structured entry setup smoke input",
+    )
+
+
+def _structured_direction(snapshot: MarketStateSnapshot) -> Direction:
+    direction = snapshot.structure_map.current_direction
+    if direction in {Direction.BULLISH, Direction.BEARISH}:
+        return direction
+    return Direction.BULLISH
+
+
+def _structured_draw_on_liquidity(
+    snapshot: MarketStateSnapshot,
+    direction: Direction,
+) -> EntityRef | None:
+    if direction == Direction.BEARISH:
+        return snapshot.liquidity_map.nearest_ssl
+    return snapshot.liquidity_map.nearest_bsl
+
+
+def _structured_weekly_profile(direction: Direction) -> WeeklyProfile:
+    if direction == Direction.BEARISH:
+        return WeeklyProfile.II_CLASSIC_TUESDAY_HIGH
+    return WeeklyProfile.I_CLASSIC_TUESDAY_LOW
+
+
+def _structured_daily_profile(direction: Direction) -> DailyProfile:
+    if direction == Direction.BEARISH:
+        return DailyProfile.T2_TREND_BEARISH_OHLC
+    return DailyProfile.T1_TREND_BULLISH_OLHC
+
+
+def _structured_risk_budget() -> RiskBudget:
+    return RiskBudget(
+        max_risk_pct_per_trade=Decimal("1"),
+        max_daily_loss_pct=Decimal("3"),
+        max_open_positions=1,
+        allow_new_positions=True,
+    )
+
+
+def _structured_plan_skip_reason(
+    context: _EntrySetupSmokeContext,
+    run: _EntrySetupSmokeRun,
+    result: M1BarDrivenCandleResult,
+) -> str | None:
+    if (
+        context.plan_source == EntrySetupPlanSource.STRUCTURED
+        and result.failure_stage == ReplayStage.PLAN
+        and run.plan_rejection_reasons
+    ):
+        return f"[plan] {'; '.join(run.plan_rejection_reasons)}"
+    return result.skip_reason
 
 
 def _path_str(path: Path | None) -> str | None:
@@ -731,13 +895,19 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
         "--snapshot-source",
         choices=[source.value for source in EntrySetupSnapshotSource],
         default=None,
-        help="Snapshot provider source; defaults to fixture for fixture replay and detector for local historical replay.",
+        help=(
+            "Snapshot provider source; defaults to fixture for fixture replay and "
+            "detector for local historical replay."
+        ),
     )
     parser.add_argument(
         "--plan-source",
         choices=[source.value for source in EntrySetupPlanSource],
         default=None,
-        help="TradingPlan provider source; defaults to fixture for fixture replay and none for local historical replay.",
+        help=(
+            "TradingPlan provider source; defaults to fixture for fixture replay and "
+            "none for local historical replay."
+        ),
     )
     parser.add_argument(
         "--compact",
