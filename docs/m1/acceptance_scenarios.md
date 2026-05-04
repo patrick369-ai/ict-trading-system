@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v25 through `INN-92`; sixteenth-batch real K-line direction evidence acceptance planned
+Status: Draft v26 through `INN-92`; sixteenth-batch real K-line direction evidence acceptance closed
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -2129,24 +2129,37 @@ local_historical closed Candle stream
   -> candidate / risk / order / execution / position / review or specific fail-closed reason
 ```
 
-Target smoke probes after `INN-89` / `INN-90` review and `INN-91` activation:
+Default old-slice smoke probes after `INN-89` / `INN-90` review and `INN-91` activation:
 
 ```bash
 PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source detector --plan-source structured --compact
 PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --snapshot-source detector --plan-source structured --compact
 ```
 
-If `INN-89` provides a new sanitized directional candidate dataset, `INN-91` / `INN-92` must use an
-explicit `--dataset-id <new-id>` or equivalent configuration and record the dataset id, sanitized
-slice path and manifest metadata. The default 20-row dataset must not be silently replaced.
+Directional dataset smoke probes:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id m1-user-nq-06-26-1m-realdata-bearish-mss-slice --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --dataset-id m1-user-nq-06-26-1m-realdata-bearish-mss-slice --snapshot-source detector --plan-source structured --compact
+```
+
+`INN-89` introduced the explicit sanitized directional candidate dataset
+`m1-user-nq-06-26-1m-realdata-bearish-mss-slice` at
+`tests/fixtures/replay_data/local_historical_nq_06_26_1m_realdata_bearish_mss_slice.csv`.
+It remains an opt-in dataset id; the default 20-row dataset is not silently replaced.
 
 Required evidence after `INN-92`:
 
 - Existing repo-local Unicorn / OTE fixture smoke still reaches `TradeReview`.
 - The fifteenth-batch 20-row real-data dataset known boundary remains explainable unless
-  Main Session Codex explicitly accepts a default dataset change.
+  Main Session Codex explicitly accepts a default dataset change. Current default remains
+  `skip_reason="[setup] MarketStateSnapshot.structure_map.current_direction is not directional"`.
 - Any new directional candidate dataset is versioned in the local historical manifest and remains a
   sanitized small slice, not a full raw user CSV.
+- The explicit bearish MSS dataset reaches detector-backed snapshot and accepted structured plan,
+  then fails closed at setup-specific evidence gaps:
+  Unicorn lacks `confirmed bullish/bearish fvg` and `confirmed prior liquidity_sweep`; OTE lacks
+  `confirmed ote_zone` and `confirmed fvg or order_block overlapping ote_zone`.
 - `current_direction` evidence, if present, is traceable to closed candles and public detector /
   snapshot evidence such as directional MSS / BOS / continuation / shift refs. It must not be
   inferred from plan direction, setup expectations, fixture id or test name.

@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v25 through `INN-92`; sixteenth-batch real K-line direction evidence activation added
+Status: Draft v26 through `INN-92`; sixteenth-batch real K-line direction evidence boundary closed
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -106,6 +106,36 @@ fixture + structured plan source 仍然 happy path。
 fail closed。它不证明 raw full user file 已入库，不证明 detector evidence 足以生成 executable setup，不证明
 full backtest、realtime feed、Databento、broker、external API / LLM、credentials、account、
 trading permission 或真实订单。
+
+第十六批 `INN-92` direction evidence focused commands:
+
+```bash
+python -m pytest tests/unit/replay/test_entry_setup_smoke.py
+python -m pytest tests/acceptance/test_m1_entry_setup_smoke_gate.py
+python -m pytest tests/acceptance/test_m1_real_historical_setup_validation_gate.py
+```
+
+Manual CLI probes for the explicit directional dataset:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id m1-user-nq-06-26-1m-realdata-bearish-mss-slice --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --dataset-id m1-user-nq-06-26-1m-realdata-bearish-mss-slice --snapshot-source detector --plan-source structured --compact
+```
+
+Both directional dataset probes are expected to return exit code `1` with
+`failure_stage="setup"`, `setup_decision_status="not_applicable"` and no `candidate_id`,
+`risk_status`, `order_status`, `execution_status`, `position_status` or `review_id`.
+The explicit dataset `m1-user-nq-06-26-1m-realdata-bearish-mss-slice` proves the chain can move
+past `current_direction is not directional` into setup-specific evidence gaps:
+
+- Unicorn: `[setup] confirmed bullish/bearish fvg; confirmed prior liquidity_sweep`.
+- OTE: `[setup] confirmed ote_zone; confirmed fvg or order_block overlapping ote_zone`.
+
+The default 20-row dataset remains a known boundary for the old fifteenth-batch case and is not
+silently replaced. Passing `audit_stage_statuses["setup"]="pass"` still means SetupDecision object
+capture only; business failure is expressed by `failure_stage`, `skip_reason`,
+`flow_rejection_reasons`, `audit_stage_subject_statuses["setup"]="not_applicable"` and missing
+downstream objects.
 
 第九批 historical readiness 的默认本地回归命令：
 

@@ -18,6 +18,7 @@ from ict_trader.replay.runner import M1BarDrivenReplayMetadata, M1BarDrivenRunne
 from ict_trader.setup_engine.models import SetupDecisionStatus
 from tests.fixtures.m1_replay_data import (
     M1_LOCAL_HISTORICAL_MANIFEST_PATH,
+    M1_USER_NQ_06_26_BEARISH_MSS_REALDATA_SLICE_DATASET_ID,
     M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID,
 )
 from tests.fixtures.m1_unicorn_replay import m1_unicorn_bullish_replay_fixture
@@ -25,6 +26,10 @@ from tests.fixtures.m1_unicorn_replay import m1_unicorn_bullish_replay_fixture
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REALDATA_SLICE_PATH = (
     M1_LOCAL_HISTORICAL_MANIFEST_PATH.parent / "local_historical_nq_06_26_1m_realdata_slice.csv"
+)
+BEARISH_MSS_REALDATA_SLICE_PATH = (
+    M1_LOCAL_HISTORICAL_MANIFEST_PATH.parent
+    / "local_historical_nq_06_26_1m_realdata_bearish_mss_slice.csv"
 )
 
 EXPECTED_AUDIT_STAGES = {
@@ -278,6 +283,97 @@ def test_real_historical_replay_with_structured_plan_fails_closed_at_setup(
     _assert_no_live_readiness_claims(summary)
 
 
+@pytest.mark.parametrize(
+    ("setup", "expected_rejection_reasons"),
+    (
+        (
+            "unicorn",
+            [
+                "confirmed bullish/bearish fvg",
+                "confirmed prior liquidity_sweep",
+            ],
+        ),
+        (
+            "ote",
+            [
+                "confirmed ote_zone",
+                "confirmed fvg or order_block overlapping ote_zone",
+            ],
+        ),
+    ),
+)
+def test_real_historical_directional_dataset_reaches_setup_evidence_gap(
+    setup: str,
+    expected_rejection_reasons: list[str],
+) -> None:
+    completed = _run_cli(
+        "--setup",
+        setup,
+        "--replay-source",
+        "local_historical",
+        "--dataset-id",
+        M1_USER_NQ_06_26_BEARISH_MSS_REALDATA_SLICE_DATASET_ID,
+        "--snapshot-source",
+        "detector",
+        "--plan-source",
+        "structured",
+        "--compact",
+        expected_returncode=1,
+    )
+    summary = _load_single_json_object(completed.stdout)
+
+    _assert_bearish_mss_realdata_source_metadata(summary)
+    assert summary["snapshot_source"] == "detector", "[snapshot] real-data source is detector"
+    assert (
+        summary["snapshot_provider"] == "ict_trader.market_state.build_detector_backed_snapshot"
+    ), "[snapshot] detector-backed snapshot provider must be wired"
+    assert summary["snapshot_source_id"] == M1_USER_NQ_06_26_BEARISH_MSS_REALDATA_SLICE_DATASET_ID
+    assert summary["snapshot_source_path"] == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
+    assert summary["plan_source"] == "structured", "[plan] structured source must be explicit"
+    assert (
+        summary["plan_provider"] == "ict_trader.planning.DeterministicTradingPlanProvider"
+    ), "[plan] deterministic public provider must be wired"
+    assert (
+        summary["plan_source_id"] == f"{M1_USER_NQ_06_26_BEARISH_MSS_REALDATA_SLICE_DATASET_ID}:"
+        f"structured-profile-input:{setup}"
+    )
+    assert summary["plan_source_path"] == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
+    assert summary["plan_build_status"] == "accepted", "[plan] provider must accept DOL evidence"
+    assert summary["plan_rejection_reasons"] == [], "[plan] accepted plan must have no rejection"
+    assert summary["as_of"] == "2026-03-20T14:18:00Z"
+    assert summary["failure_stage"] == "setup", "[setup] expected fail-closed stage"
+    assert summary["skip_reason"] == f"[setup] {'; '.join(expected_rejection_reasons)}"
+    assert (
+        summary["setup_decision_status"] == "not_applicable"
+    ), "[setup] rejection must be object-captured"
+    assert summary["candidate_id"] is None, "[setup] candidate must not exist after setup rejection"
+    assert summary["risk_status"] is None, "[risk] risk must not run after setup rejection"
+    assert summary["order_status"] is None, "[order] order must not run after setup rejection"
+    assert summary["execution_status"] is None, "[execution] execution must not run"
+    assert summary["position_status"] is None, "[position] position must not open"
+    assert summary["review_id"] is None, "[review] review must not be created"
+    assert summary["flow_rejection_reasons"] == expected_rejection_reasons
+
+    audit_statuses = _audit_stage_statuses(summary)
+    assert audit_statuses["data"] == "pass", "[data] directional slice must load"
+    assert audit_statuses["snapshot"] == "pass", "[snapshot] detector snapshot must load"
+    assert audit_statuses["plan"] == "pass", "[plan] structured plan must be captured"
+    assert audit_statuses["setup"] == "pass", "[setup] object capture does not mean business pass"
+    assert audit_statuses["risk"] == "missing", "[risk] risk must not run after setup rejection"
+    assert audit_statuses["order"] == "missing", "[order] order must not run after setup rejection"
+    assert (
+        audit_statuses["execution"] == "not_applicable"
+    ), "[execution] execution remains not applicable without order"
+    assert audit_statuses["position"] == "missing", "[position] position must not open"
+    assert audit_statuses["review"] == "missing", "[review] review must not be created"
+    audit_subject_statuses = _audit_stage_subject_statuses(summary)
+    assert audit_subject_statuses["data"] == "local_historical"
+    assert audit_subject_statuses["snapshot"] == "ready"
+    assert audit_subject_statuses["plan"] == "ready"
+    assert audit_subject_statuses["setup"] == "not_applicable"
+    _assert_no_live_readiness_claims(summary)
+
+
 def test_real_historical_fixture_snapshot_fails_closed_at_missing_plan() -> None:
     completed = _run_cli(
         "--setup",
@@ -377,6 +473,20 @@ def _assert_realdata_source_metadata(summary: dict[str, object]) -> None:
     assert summary["manifest_path"] == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
     assert summary["data_slice_id"] == M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID
     assert summary["data_slice_paths"] == [str(REALDATA_SLICE_PATH)]
+    assert summary["symbol"] == "NQ 06-26"
+
+
+def _assert_bearish_mss_realdata_source_metadata(summary: dict[str, object]) -> None:
+    assert summary["replay_source_kind"] == "local_historical"
+    assert (
+        summary["replay_provider"]
+        == "ict_trader.data_pipeline.LocalHistoricalCandleSource.load_bar_stream"
+    )
+    assert summary["replay_source_id"] == "m1-local-historical-candles-v1"
+    assert summary["replay_source_path"] == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
+    assert summary["manifest_path"] == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
+    assert summary["data_slice_id"] == M1_USER_NQ_06_26_BEARISH_MSS_REALDATA_SLICE_DATASET_ID
+    assert summary["data_slice_paths"] == [str(BEARISH_MSS_REALDATA_SLICE_PATH)]
     assert summary["symbol"] == "NQ 06-26"
 
 

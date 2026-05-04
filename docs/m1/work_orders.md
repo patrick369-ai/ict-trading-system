@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v28 through `INN-92` sixteenth-batch real K-line direction evidence planning
+Status: Draft v29 through `INN-92` sixteenth-batch real K-line direction evidence QA closure
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -41,6 +41,7 @@ Update 2026-05-03:
 - `INN-84` through `INN-87` 已完成第十五批真实 K 线 evidence-chain 收口；最新 QA baseline 为 `origin/main@7650cd9`。当前真实 NQ 20-row path 是 `local_historical -> detector-backed MarketStateSnapshot -> snapshot-visible BSL / SSL DOL evidence -> structured TradingPlan accepted -> [setup] MarketStateSnapshot.structure_map.current_direction is not directional`，下游 candidate / risk / order / execution / position / review 均不产生。
 - `INN-88` 由 `ict-architecture-lead` 于 2026-05-04 19:30:55 CST / `2026-05-04T19:30:55+08:00` 确认当前时间后启动，负责第十六批真实 K 线 direction evidence -> setup flow 的 work order、职责边界、依赖顺序、no-go、验收口径和 CCR 判断同步；本 issue 不实现 detector、snapshot hydration、plan provider、flow wiring、QA tests 或 production code。
 - `INN-89` / `INN-90` 是第十六批前置并行 issue：`INN-89` 只读 profile 原始 NQ 文件并提交最小 sanitized directional candidate slice；`INN-90` 在 existing public contract 内从 closed candles / detector output hydrate `MarketStateSnapshot.structure_map.current_direction` 或明确 blocker。`INN-91` 等 `INN-89` / `INN-90` review / merge 或 blocker 后串联 Unicorn / OTE real-data smoke；`INN-92` 等 `INN-91` 后收口 acceptance / runbook / regression。
+- `INN-89` through `INN-91` 已由 Main Session Codex review / merge；最新执行 baseline 为 `de89691` (`Lock real K-line directional setup boundary`)。第十六批新增显式 dataset `m1-user-nq-06-26-1m-realdata-bearish-mss-slice`，默认 20-row dataset 仍保持 fifteenth-batch known boundary。`INN-92` 收口 acceptance / runbook / regression，当前真实 K 线链路最远 stage 仍是 setup：新 directional dataset 已推进过 `current_direction is not directional`，但 Unicorn 缺 `confirmed bullish/bearish fvg` 与 `confirmed prior liquidity_sweep`，OTE 缺 `confirmed ote_zone` 与 `confirmed fvg or order_block overlapping ote_zone`；下游 candidate / risk / order / execution / position / review 均不产生。
 
 ## 1. Branch Rules
 
