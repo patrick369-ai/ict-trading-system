@@ -108,6 +108,7 @@ def test_builder_creates_resolvable_snapshot_refs() -> None:
     )
 
     assert find_unresolved_snapshot_refs(snapshot) == []
+    assert snapshot.structure_map.current_direction == Direction.BULLISH
     assert snapshot.structure_map.last_shift == events[0].ref
     assert snapshot.structure_map.last_continuation == events[1].ref
     assert snapshot.timeframe_states[Timeframe.M1].active_displacement == events[2].ref
@@ -145,3 +146,29 @@ def test_unresolved_visible_refs_fail_invariant() -> None:
     assert "timeframe_states[1m].active_pda_refs[0]" in unresolved[0]
     with pytest.raises(SnapshotRefResolutionError):
         assert_snapshot_refs_resolve(snapshot)
+
+
+def test_builder_does_not_derive_direction_from_displacement_only() -> None:
+    events = [
+        _event(
+            "displacement",
+            EventFamily.STRUCTURE,
+            1,
+            direction=Direction.BEARISH,
+            price_level=Decimal("99"),
+        )
+    ]
+
+    snapshot = build_market_state_snapshot(
+        symbol="MNQ",
+        as_of=_T0 + timedelta(minutes=2),
+        base_timeframe=Timeframe.M1,
+        data_watermark=_T0 + timedelta(minutes=2),
+        events=events,
+        latest_price=Decimal("100"),
+    )
+
+    assert snapshot.structure_map.current_direction is None
+    assert snapshot.structure_map.last_shift is None
+    assert snapshot.structure_map.last_continuation is None
+    assert snapshot.timeframe_states[Timeframe.M1].orderflow_direction is None

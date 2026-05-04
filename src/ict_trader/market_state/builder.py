@@ -34,7 +34,11 @@ def build_market_state_snapshot(
     event_list = sorted(list(events), key=_event_time)
     _validate_symbol(symbol, event_list)
     candles = recent_candles or {}
-    latest = latest_price if latest_price is not None else _latest_price_from_candles(candles, base_timeframe)
+    latest = (
+        latest_price
+        if latest_price is not None
+        else _latest_price_from_candles(candles, base_timeframe)
+    )
     active_events = [event for event in event_list if event.status in _ACTIVE_STATUSES]
     recent_events = [event for event in event_list if event.status in _RECENT_STATUSES]
     visible_events = [*active_events, *recent_events]
@@ -101,7 +105,9 @@ def iter_snapshot_visible_refs(snapshot: MarketStateSnapshot) -> Iterator[tuple[
         yield f"liquidity_map.recently_swept[{idx}]", ref
 
     yield from _optional_ref("structure_map.last_shift", snapshot.structure_map.last_shift)
-    yield from _optional_ref("structure_map.last_continuation", snapshot.structure_map.last_continuation)
+    yield from _optional_ref(
+        "structure_map.last_continuation", snapshot.structure_map.last_continuation
+    )
     for idx, ref in enumerate(snapshot.structure_map.active_breakers):
         yield f"structure_map.active_breakers[{idx}]", ref
     for idx, ref in enumerate(snapshot.structure_map.active_fvgs):
@@ -147,7 +153,9 @@ def _build_timeframe_states(
             last_mss=_latest_event_ref(timeframe_visible, event_type="mss"),
             last_bos=_latest_event_ref(timeframe_visible, event_type="bos"),
             active_displacement=_latest_event_ref(timeframe_active, event_type="displacement"),
-            active_pda_refs=[event.ref for event in timeframe_active if event.family == EventFamily.PDA],
+            active_pda_refs=[
+                event.ref for event in timeframe_active if event.family == EventFamily.PDA
+            ],
             active_liquidity_refs=[
                 event.ref for event in timeframe_active if event.family == EventFamily.LIQUIDITY
             ],
@@ -197,9 +205,13 @@ def _build_structure_map(
         current_direction=latest_directional.direction if latest_directional else None,
         last_shift=_latest_event_ref(visible_events, event_type="mss"),
         last_continuation=_latest_event_ref(visible_events, event_type="bos"),
-        active_breakers=[event.ref for event in active_events if event.event_type == "breaker_block"],
+        active_breakers=[
+            event.ref for event in active_events if event.event_type == "breaker_block"
+        ],
         active_fvgs=[event.ref for event in active_events if event.event_type == "fvg"],
-        active_order_blocks=[event.ref for event in active_events if event.event_type == "order_block"],
+        active_order_blocks=[
+            event.ref for event in active_events if event.event_type == "order_block"
+        ],
     )
 
 
@@ -250,17 +262,19 @@ def _latest_event(events: list[MarketStructureEvent]) -> MarketStructureEvent | 
     return max(events, key=_event_time)
 
 
-def _nearest_ref(events: list[MarketStructureEvent], latest_price: Decimal | None) -> EntityRef | None:
+def _nearest_ref(
+    events: list[MarketStructureEvent], latest_price: Decimal | None
+) -> EntityRef | None:
     if not events:
         return None
     if latest_price is None:
         latest_event = _latest_event(events)
         return latest_event.ref if latest_event else None
-    priced = [event for event in events if event.price_level is not None]
+    priced = [(event, event.price_level) for event in events if event.price_level is not None]
     if not priced:
         latest_event = _latest_event(events)
         return latest_event.ref if latest_event else None
-    return min(priced, key=lambda event: abs(event.price_level - latest_price)).ref
+    return min(priced, key=lambda item: abs(item[1] - latest_price))[0].ref
 
 
 def _event_time(event: MarketStructureEvent) -> datetime:

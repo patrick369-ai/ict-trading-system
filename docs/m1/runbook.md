@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v24 through `INN-87`; fifteenth-batch real K-line evidence-chain QA closure added
+Status: Draft v25 through `INN-92`; sixteenth-batch real K-line direction evidence activation added
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -872,6 +872,65 @@ structured plan accepts BSL / SSL DOL evidence, reaches `[setup]`, and fail-clos
 `MarketStateSnapshot.structure_map.current_direction` is not directional. Negative stages cover
 `[data]`, `[snapshot]`, `[plan]` and `[setup]`.
 
+### 3.6 Sixteenth-Batch Real K-Line Direction Evidence Activation Summary
+
+`INN-88` records the next activation boundary for the current local historical path:
+
+```text
+local_historical sanitized NQ 06-26 1m real-data slice
+  -> closed Candle stream
+  -> detector-backed MarketStateSnapshot
+  -> snapshot-visible BSL / SSL DOL evidence
+  -> structured TradingPlan accepted
+  -> [setup] MarketStateSnapshot.structure_map.current_direction is not directional
+```
+
+Activation order:
+
+1. `INN-89` (`ict-qa-replay`) profiles the original user NQ CSV read-only and may submit a minimal
+   sanitized directional candidate slice / manifest / fixture tests. It does not modify detector or
+   setup behavior.
+2. `INN-90` (`ict-market-structure`) hydrates `MarketStateSnapshot.structure_map.current_direction`
+   from closed candles / existing detector output inside public contracts, or files a precise
+   blocker. It does not generate plan or setup.
+3. `INN-91` (`ict-trading-flow`) runs only after `INN-89` and `INN-90` are reviewed / merged or have
+   explicit blockers, then wires the existing smoke path:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --snapshot-source detector --plan-source structured --compact
+```
+
+4. `INN-92` (`ict-qa-replay`) runs last and closes acceptance / runbook / regression.
+
+If `INN-89` provides a new candidate dataset, use an explicit `--dataset-id <new-id>` or equivalent
+configuration and record the manifest id / sanitized slice path. Do not silently replace the default
+20-row dataset.
+
+Expected acceptance surface after `INN-92`:
+
+- fixture Unicorn / OTE smoke still reaches review;
+- the fifteenth-batch 20-row real-data boundary remains explainable unless Main Session Codex
+  accepts a default dataset change;
+- local historical + detector snapshot + structured plan either reaches candidate / risk / order /
+  execution / position / review, or fails closed with a more specific `[setup]` or downstream reason;
+- negative stages cover `[data]`, `[snapshot]`, `[plan]` and `[setup]`; if the chain reaches
+  downstream objects, missing / rejected risk, order, execution, position or review states receive
+  focused assertions;
+- summary metadata distinguishes local historical, detector snapshot, structured plan, dataset id,
+  fixture / manual source and realtime / live / broker no-go.
+
+No-go for this batch:
+
+- no realtime feed, Databento implementation, broker, external API / LLM, credentials, account
+  permission, trading permission or real orders;
+- no full raw user CSV in repo;
+- no hard-coded direction, DOL, MSS / BOS, setup allow-list, risk decision, order intent or
+  downstream lifecycle;
+- no plan direction or fixture/manual snapshot pretending to be detector-backed directional setup
+  readiness;
+- no contract changes without blocker / CCR.
+
 ## 4. Deterministic Replay Data Source
 
 `INN-25` 的本地行情来源是：
@@ -1427,4 +1486,8 @@ contract；应提交 CCR 或在 issue 评论中说明 blocker。
 - `INN-52` 不得接真实 broker、TV paper broker、Tradovate、external API、native broker id contract、multi-fill ledger、replace / OCO / bracket lifecycle、account sync / reconciliation 或真实订单；只能使用 fake adapter-local duplicate / out-of-order evidence。
 - `INN-53` 不得把第九批 fake / recorded / local gates 写成真实外部依赖已接入，也不得为了通过 matrix 修改 production flow 语义或 contract。
 - `INN-77` 不得把 sanitized real-data slice 写成 realtime feed、full backtest、detector-backed setup generation、broker readiness 或 production readiness；只能验证 local historical replay source metadata 和缺 snapshot / plan 时的 fail-closed behavior。
+- `INN-89` 不得修改 detector、snapshot builder、planning、setup、risk、order、execution、position、broker 或 production code；只能提交 sanitized 小切片 / manifest / fixture tests，不提交 full raw CSV。
+- `INN-90` 不得从 plan、setup 期望、fixture id 或测试名称倒推 `current_direction`；direction 必须来自 closed candles 和 public detector / snapshot evidence。
+- `INN-91` 不得实现 detector / snapshot hydration / plan provider，不得用 plan direction 覆盖 snapshot direction，不得绕过 `RiskDecision`。
+- `INN-92` 不得为了 acceptance 修改 production semantics，也不得把 local historical validation 写成 realtime / live / broker / production readiness。
 - 不在 wrap-up、感谢或普通回复中使用 agent mention，避免触发无意义循环。

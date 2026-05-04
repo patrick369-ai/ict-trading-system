@@ -23,6 +23,9 @@ M1_RECORDED_EXTERNAL_MARKET_DATA_MANIFEST_PATH = (
     Path(__file__).parent / "replay_data" / "recorded_external_manifest.json"
 )
 M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID = "m1-user-nq-06-26-1m-realdata-slice"
+M1_USER_NQ_06_26_BEARISH_MSS_REALDATA_SLICE_DATASET_ID = (
+    "m1-user-nq-06-26-1m-realdata-bearish-mss-slice"
+)
 
 
 def load_m1_replay_candle_fixture(scenario_id: str) -> ReplayCandleFixture:
@@ -40,9 +43,9 @@ def load_m1_local_historical_bar_stream(dataset_id: str) -> LocalHistoricalBarSt
 
 
 def load_m1_recorded_external_dataset(dataset_id: str) -> RecordedExternalCandleDataset:
-    return RecordedExternalCandleSource(M1_RECORDED_EXTERNAL_MARKET_DATA_MANIFEST_PATH).load_dataset(
-        dataset_id
-    )
+    return RecordedExternalCandleSource(
+        M1_RECORDED_EXTERNAL_MARKET_DATA_MANIFEST_PATH
+    ).load_dataset(dataset_id)
 
 
 def candle_series_ref(
@@ -55,6 +58,7 @@ __all__ = [
     "M1_LOCAL_HISTORICAL_MANIFEST_PATH",
     "M1_RECORDED_EXTERNAL_MARKET_DATA_MANIFEST_PATH",
     "M1_REPLAY_CANDLE_FIXTURE_PATH",
+    "M1_USER_NQ_06_26_BEARISH_MSS_REALDATA_SLICE_DATASET_ID",
     "M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID",
     "candle_series_ref",
     "load_m1_local_historical_bar_stream",

@@ -624,3 +624,94 @@ No-go:
 - No hard-coded DOL, manual plan, fixture/manual snapshot or fallback provider pretending to be
   detector-backed real-data setup readiness.
 - No claim that local historical validation equals production readiness.
+
+## 15. INN-88 Sixteenth-Batch Real K-Line Direction Evidence Governance
+
+Activity Actor: `ict-architecture-lead`
+
+Current task time confirmed: 2026-05-04 19:30:55 CST /
+`2026-05-04T19:30:55+08:00`
+
+Issue:
+
+- `INN-88`: `[M1][LEAD] 第十六批真实K线方向证据链路工作拆解与上下文同步`
+- Owner: `ict-architecture-lead`
+- Branch: `agent/ict-architecture-lead/53e3c567`
+- Baseline: `fd951ed` (`Close real K-line setup QA boundary`)
+
+Current real-data truth:
+
+```text
+local_historical sanitized NQ 06-26 1m real-data slice
+  -> closed Candle stream
+  -> detector-backed MarketStateSnapshot
+  -> snapshot-visible BSL / SSL DOL evidence
+  -> structured TradingPlan accepted
+  -> [setup] MarketStateSnapshot.structure_map.current_direction is not directional
+```
+
+The next blocker is directional structure evidence, not DOL visibility or structured plan existence.
+This still does not prove realtime, Databento, broker, full backtest, executable setup generation,
+external API / LLM, credentials, account permission, trading permission or real-order readiness.
+
+Sixteenth-batch issue split:
+
+- `INN-89` (`ict-qa-replay`): profile the original user NQ CSV read-only; if possible, submit a
+  minimal sanitized directional candidate slice / manifest / fixture tests. It must not modify
+  detector, snapshot builder, setup, risk, order, execution, position or broker code, and must not
+  commit the full raw CSV.
+- `INN-90` (`ict-market-structure`): hydrate `MarketStateSnapshot.structure_map.current_direction`
+  from closed candles and existing detector output inside public contracts, or file a precise
+  blocker. It must not generate plan, narrative, setup or downstream trade objects.
+- `INN-91` (`ict-trading-flow`): after `INN-89` and `INN-90`, run Unicorn / OTE real-data smoke and
+  report whether the chain reaches candidate / risk / order / execution / position / review or the
+  next fail-closed reason. It must not implement detector or plan provider behavior.
+- `INN-92` (`ict-qa-replay`): after `INN-91`, close acceptance / runbook / regression and capability
+  boundary. It must not change production semantics to make acceptance pass.
+
+Dependency order:
+
+1. `INN-89` and `INN-90` may run in parallel, but both must stay inside existing public contracts and
+   local / sanitized data policy.
+2. `INN-91` waits for `INN-89` and `INN-90` review / merge or explicit blocker, plus any CCR
+   decision if raised.
+3. `INN-92` waits for `INN-91` review / merge or explicit blocker.
+4. `Main Session Codex` keeps activation guard, review, merge and final go / no-go authority.
+
+Acceptance口径:
+
+- Repo-local Unicorn / OTE fixture smoke must not regress.
+- The fifteenth-batch 20-row dataset known boundary remains explainable unless Main Session Codex
+  explicitly accepts a default dataset change.
+- New directional candidate data, if introduced, must be identified by `dataset_id`, sanitized
+  `data_slice_path`, manifest metadata, `snapshot_source` and `plan_source`.
+- Structured plan accepted after DOL evidence is not setup success; setup business outcome remains
+  governed by `failure_stage`, `skip_reason`, `audit_stage_subject_statuses` and downstream object
+  presence.
+- Negative stages must cover `[data]`, `[snapshot]`, `[plan]` and `[setup]`; if the chain reaches
+  risk / order / execution / position / review, corresponding downstream failure assertions must be
+  added.
+- Summary metadata must not claim realtime / live / broker / production readiness.
+
+CCR judgment:
+
+- No CCR is needed at planning time if agents reuse existing `Candle`, `CandleSeries`,
+  `MarketStructureEvent`, `MarketStateSnapshot`, `StructureMap.current_direction`, `EntityRef`,
+  `MarketNarrative.draw_on_liquidity`, `TradingPlan`, `TradingPlanBuildResult`,
+  `M1BarDrivenRunner` and `EntrySetupSmokeSummary` semantics.
+- CCR / blocker is required before adding contract-facing fields / statuses, direction taxonomy,
+  confidence / ambiguity semantics, provider signatures, failure-stage enum values, runner summary
+  fields, realtime adapter states, session calendar semantics, or any raw vendor / detector private /
+  free-text / broker evidence path into core contracts.
+
+No-go:
+
+- No realtime feed, Databento implementation, TradingView realtime, MCP realtime, broker feed,
+  broker adapter, external API / LLM, credentials, account permission, trading permission or real
+  orders.
+- No full raw user CSV in repo; the raw file may only be profiled read-only by the data issue.
+- No hard-coded direction, DOL, MSS / BOS, setup allow-list, risk decision, order intent or
+  downstream lifecycle.
+- No plan direction, fixture/manual snapshot, manual plan or fallback provider pretending to be
+  detector-backed directional setup readiness.
+- No claim that local historical validation equals production readiness.

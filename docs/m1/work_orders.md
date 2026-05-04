@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v27 through `INN-87` fifteenth-batch real K-line evidence-chain QA closure
+Status: Draft v28 through `INN-92` sixteenth-batch real K-line direction evidence planning
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -39,6 +39,8 @@ Update 2026-05-03:
 - `INN-82` 由 `ict-qa-replay` 于 2026-05-04 09:42:03 CST / `2026-05-04T09:42:03+08:00` 确认当前时间后启动，负责第十四批真实 K 线最小闭环 QA acceptance / runbook closure；只修改 `tests/acceptance/` 与 `docs/m1/` QA/runbook surfaces，不改 production semantics 或 shared contracts。
 - `INN-83` 由 `ict-architecture-lead` 于 2026-05-04 18:40:07 CST / `2026-05-04T18:40:07+08:00` 确认当前时间后启动，负责第十五批真实 K 线 evidence-chain work order、职责边界、依赖顺序、no-go 和验收口径同步；本 issue 不实现 detector、plan provider、flow wiring、QA tests 或 production code。第十五批目标是把当前真实 NQ 20-row `local_historical -> detector-backed MarketStateSnapshot -> structured TradingPlan source -> [plan] MarketNarrative.draw_on_liquidity is required` 推进到 snapshot-visible DOL evidence 与更具体的 setup-stage validation。
 - `INN-84` through `INN-87` 已完成第十五批真实 K 线 evidence-chain 收口；最新 QA baseline 为 `origin/main@7650cd9`。当前真实 NQ 20-row path 是 `local_historical -> detector-backed MarketStateSnapshot -> snapshot-visible BSL / SSL DOL evidence -> structured TradingPlan accepted -> [setup] MarketStateSnapshot.structure_map.current_direction is not directional`，下游 candidate / risk / order / execution / position / review 均不产生。
+- `INN-88` 由 `ict-architecture-lead` 于 2026-05-04 19:30:55 CST / `2026-05-04T19:30:55+08:00` 确认当前时间后启动，负责第十六批真实 K 线 direction evidence -> setup flow 的 work order、职责边界、依赖顺序、no-go、验收口径和 CCR 判断同步；本 issue 不实现 detector、snapshot hydration、plan provider、flow wiring、QA tests 或 production code。
+- `INN-89` / `INN-90` 是第十六批前置并行 issue：`INN-89` 只读 profile 原始 NQ 文件并提交最小 sanitized directional candidate slice；`INN-90` 在 existing public contract 内从 closed candles / detector output hydrate `MarketStateSnapshot.structure_map.current_direction` 或明确 blocker。`INN-91` 等 `INN-89` / `INN-90` review / merge 或 blocker 后串联 Unicorn / OTE real-data smoke；`INN-92` 等 `INN-91` 后收口 acceptance / runbook / regression。
 
 ## 1. Branch Rules
 
@@ -115,6 +117,11 @@ m1-inn-84-real-closed-candle-dol-evidence
 m1-inn-85-structured-plan-dol-evidence
 m1-inn-86-real-snapshot-plan-setup-smoke
 m1-inn-87-real-kline-evidence-acceptance
+m1-inn-88-real-kline-direction-chain-planning
+m1-inn-89-real-directional-window-profile
+m1-inn-90-real-current-direction-evidence
+m1-inn-91-real-direction-setup-flow
+m1-inn-92-real-direction-setup-acceptance
 ```
 
 如果远端和本地 Git ref namespace 明确支持目录型分支，也可以使用 `m1/inn-15-contracts` 这种形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。
@@ -3482,3 +3489,122 @@ PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --repla
 This closure keeps the no-go intact: no realtime feed, Databento, broker, external API / LLM,
 credentials, account permission, trading permission or real orders; no production semantics,
 detector, plan provider, flow wiring or shared contract changes for acceptance.
+
+## 52. Work Order INN-88
+
+Title: `[M1][LEAD] 第十六批真实K线方向证据链路工作拆解与上下文同步`
+
+Activity Actor: `ict-architecture-lead`
+
+Approved By: User
+
+Owner: `ict-architecture-lead`
+
+Issue ID: `8e1a3ff9-483c-44bb-bbbd-101332d6b089`
+
+Status: governance sync authored; pending Main Session Codex review / merge
+
+Branch: `agent/ict-architecture-lead/53e3c567`
+
+Current task time confirmed: 2026-05-04 19:30:55 CST / `2026-05-04T19:30:55+08:00`
+
+Current main at checkout: `fd951ed` (`Close real K-line setup QA boundary`)
+
+### 52.1 Goal
+
+第十六批不改变 M1 主链路，不实现 production code。目标是在第十五批完成的真实 K 线
+evidence-chain 基础上，处理当前真实 NQ 1m local historical 链路的下一处真实 gap：
+
+```text
+local_historical sanitized NQ 06-26 1m real-data slice
+  -> closed Candle stream
+  -> detector-backed MarketStateSnapshot
+  -> snapshot-visible BSL / SSL DOL evidence
+  -> structured TradingPlan accepted
+  -> [setup] MarketStateSnapshot.structure_map.current_direction is not directional
+```
+
+第十六批的目标不是把真实 K 线伪造成可交易信号，而是确认：
+
+- 是否存在一个最小真实 NQ sanitized window，可以让 existing detector / public snapshot evidence
+  形成可解释 directional structure；
+- `structure_map.current_direction` 能否在 existing public contract 内由 closed candles 和
+  detector output hydrate 为 `bullish` / `bearish`，或明确当前数据 / detector / contract 不足；
+- flow 在 snapshot direction 和 structured plan 都准备好后，是否能推进到 candidate / risk /
+  order / paper execution / review，或暴露下一处更具体 fail-closed reason；
+- QA 是否能把 current-direction 能力边界、最远 stage 和 no-go 写成 acceptance / runbook /
+  regression。
+
+### 52.2 Execution Issues And Boundaries
+
+| Issue | Owner | Must do | Must not do | Activation / dependency |
+| --- | --- | --- | --- | --- |
+| `INN-89` | `ict-qa-replay` | 只读 profile 用户原始 `NQ_06-26_1M.csv`，寻找可形成 directional public evidence 的最小真实 window；只提交 sanitized 小切片、manifest、fixture / ingestion tests 和必要 data handoff | 不修改 detector、snapshot builder、planning、setup、risk、order、execution、position、broker 或 production code；不提交 full raw CSV；不硬编码方向、DOL、FVG、MSS/BOS 或 liquidity | 可与 `INN-90` 并行；若找不到合法 directional candidate，必须 blocker 并说明需要的数据条件 |
+| `INN-90` | `ict-market-structure` | 在 existing public contract 内，从 closed candles / existing detector output hydrate `MarketStateSnapshot.structure_map.current_direction`，或诚实证明当前数据 / detector / contract 不足 | 不生成 `TradingPlan`、narrative、setup、risk、order、execution、position、broker 或 runner；不从 plan、setup 期望、测试名称或 fixture id 倒推方向 | 可先基于现有 slice / tests 分析；若 `INN-89` 交付新 dataset，可复用该 sanitized candidate window |
+| `INN-91` | `ict-trading-flow` | 等 `INN-89` / `INN-90` review / merge 或 blocker 后，串联 Unicorn / OTE real-data smoke，判断是否推进到 candidate / risk / order / execution / position / review，或暴露下一处 fail-closed reason | 不实现 detector / snapshot hydration / plan provider；不读取 detector private state；不用 plan direction 覆盖 snapshot direction；不绕过 `RiskDecision` | 只在 `INN-89` / `INN-90` 完成 review / merge 或明确 blocker，且无未裁决 CCR 后激活 |
+| `INN-92` | `ict-qa-replay` | 等 `INN-91` 后收口 acceptance、runbook、regression 和 capability boundary；覆盖 fixture 不退化、dataset 区分、negative stages、最远 stage 和 no-go metadata | 不为了 acceptance 修改 production semantics；不实现 detector、plan provider、flow wiring、broker、live feed、Databento、external API / LLM、credentials 或真实订单 | 保持 backlog，直到 `INN-91` review / merge 或 blocker 后由 Main Session Codex 激活 |
+
+`INN-89` 与 `INN-90` 的并行关系是 evidence supply 与 hydration capability 的并行，不是职责合并。
+QA 只提供 sanitized candidate data；Market Structure 只判断 public directional evidence 是否能进入
+snapshot。任何一方需要新字段、状态或 provider signature 时先提交 blocker / CCR。
+
+### 52.3 Acceptance口径
+
+第十六批完成后，`INN-92` 至少要能证明：
+
+- repo-local Unicorn / OTE fixture smoke 不能退化；
+- 第十五批 20-row dataset 的 known boundary 仍可解释，除非 Main Session Codex 明确裁决默认
+  dataset 更新；
+- 如果 `INN-89` 提供新 directional candidate dataset，summary 必须显式区分 `dataset_id`、
+  `data_slice_path`、`snapshot_source`、`plan_source` 和 provider metadata，不能默默切换默认数据源；
+- structured plan accepted 后，setup stage 的 pass/fail 语义必须区分 object capture 与 business
+  executable outcome；
+- negative cases 至少覆盖 `[data]`、`[snapshot]`、`[plan]`、`[setup]`；如果链路推进到
+  risk / order / execution / position / review，应补对应缺失 / 失败阶段断言；
+- 当前真实历史链路的最远 stage 必须以 `failure_stage`、`skip_reason`、`audit_stage_subject_statuses`
+  和下游对象是否存在为准，不能用 audit summary pass 状态替代业务成功；
+- summary metadata 不得声称 realtime / live / broker / production readiness。
+
+Target smoke command shape after `INN-89` / `INN-90` review:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --snapshot-source detector --plan-source structured --compact
+```
+
+如果 `INN-89` 提供新 dataset，`INN-91` / `INN-92` 必须显式使用 `--dataset-id <new-id>`
+或等价配置并记录，不得把默认 dataset 静默替换成新 slice。
+
+### 52.4 CCR Decision
+
+At planning time, no CCR is required if the implementation reuses existing public contracts:
+`Candle`, `CandleSeries`, `MarketStructureEvent`, `MarketStateSnapshot`,
+`StructureMap.current_direction`, `EntityRef`, `MarketNarrative.draw_on_liquidity`,
+`TradingPlan`, `TradingPlanBuildResult`, `M1BarDrivenRunner` and `EntrySetupSmokeSummary`。
+
+Submit blocker / CCR before implementation if any issue needs:
+
+- new or changed contract-facing fields / statuses on `MarketStateSnapshot`, `StructureMap`,
+  `TimeframeState`, `MarketNarrative`, `TradingPlan`, `TradingPlanBuildResult`,
+  `M1BarDrivenCandleResult`, `EntrySetupSmokeSummary` or `ReplayAuditSummary`;
+- new direction taxonomy, confidence / ambiguity semantics, directional evidence status, source ref
+  resolution state, provider signature, runner failure-stage enum value or summary field;
+- raw candle data, detector private state, free-text narrative, raw vendor payload, external LLM
+  output or broker evidence to cross into core M1 contracts;
+- any realtime adapter, Databento, session calendar, reconnect, correction, gap, duplicate or
+  watermark state beyond existing local closed candle stream semantics.
+
+### 52.5 No-Go
+
+- 不接 realtime feed、Databento implementation、TradingView realtime、MCP realtime、broker feed、
+  TV paper broker、Tradovate、live broker、external API / LLM、credentials、account permission、
+  trading permission 或真实订单。
+- 不读取、移动、改写或提交完整 raw user CSV；只允许只读 profile 原始文件，并提交 repo-local
+  sanitized 小切片 / manifest。
+- 不把 `local_historical` validation 写成 realtime、full backtest、production readiness 或 broker
+  readiness。
+- 不从 raw candles、plan direction、setup allow-list、fixture id 或测试名称直接生成
+  `current_direction`、`SetupDecision`、`TradeCandidate`、`RiskDecision`、`OrderIntent`、
+  `ExecutionReport`、`PositionState` 或 `TradeReview`。
+- 不使用 fixture/manual snapshot、manual plan、hard-coded direction、hard-coded DOL 或 fallback
+  provider 绕过 `[data]` / `[snapshot]` / `[plan]` / `[setup]` blocker。

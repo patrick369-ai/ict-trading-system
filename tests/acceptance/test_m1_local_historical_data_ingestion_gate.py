@@ -10,20 +10,27 @@ import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from ict_trader.core import SetupModel
 from ict_trader.data_pipeline import (
+    Candle,
     LocalHistoricalCandleDataset,
     LocalHistoricalCandleSource,
     LocalHistoricalDataError,
     Timeframe,
 )
 from ict_trader.entry_engine import TradeCandidate
-from ict_trader.market_state import MarketStateSnapshot, iter_snapshot_visible_refs
+from ict_trader.market_state import (
+    MarketStateSnapshot,
+    build_detector_backed_snapshot,
+    iter_snapshot_visible_refs,
+)
+from ict_trader.market_structure import Direction, EventStatus
+from ict_trader.order_engine.models import OrderIntentStatus
 from ict_trader.planning.flow import (
     OTETradingFlowResult,
     UnicornTradingFlowResult,
@@ -31,7 +38,6 @@ from ict_trader.planning.flow import (
     run_unicorn_trading_flow,
 )
 from ict_trader.planning.models import TradingPlan
-from ict_trader.order_engine.models import OrderIntentStatus
 from ict_trader.risk_engine.models import RiskDecisionStatus
 from ict_trader.setup_engine.models import SetupDecisionStatus
 from ict_trader.trade_manager import (
@@ -46,6 +52,7 @@ from tests.fixtures.m1_ote_replay import SCENARIO_ID as OTE_SCENARIO_ID
 from tests.fixtures.m1_ote_replay import m1_ote_bullish_replay_fixture
 from tests.fixtures.m1_replay_data import (
     M1_LOCAL_HISTORICAL_MANIFEST_PATH,
+    M1_USER_NQ_06_26_BEARISH_MSS_REALDATA_SLICE_DATASET_ID,
     M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID,
     load_m1_local_historical_bar_stream,
 )
@@ -171,7 +178,7 @@ def test_user_nq_realdata_slice_hydrates_canonical_candle_series() -> None:
         _fail("data", f"NQ real-data candles have unexpected source tags: {bad_sources}")
     if any(not candle.is_closed for candle in candles):
         _fail("data", "NQ real-data slice must contain only closed bars")
-    if any(candle.raw.get("dataset_id") != dataset.dataset_id for candle in candles):
+    if any(_candle_dataset_id(candle) != dataset.dataset_id for candle in candles):
         _fail("data", "NQ real-data candle raw metadata lost dataset_id traceability")
 
 
@@ -208,6 +215,142 @@ def test_user_nq_realdata_slice_streams_closed_bars_deterministically() -> None:
         _fail("data", "NQ real-data stream data_watermark must advance one bar at a time")
     if stream.final_data_watermark != expected_last_ts:
         _fail("data", "NQ real-data stream final_data_watermark mismatch")
+
+
+def test_user_nq_bearish_mss_realdata_slice_hydrates_directional_snapshot() -> None:
+    source = LocalHistoricalCandleSource(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
+    dataset = source.load_dataset(M1_USER_NQ_06_26_BEARISH_MSS_REALDATA_SLICE_DATASET_ID)
+    candles = dataset.series.candles
+
+    expected_first_ts = datetime(2026, 3, 20, 13, 57, tzinfo=UTC)
+    expected_last_ts = datetime(2026, 3, 20, 14, 17, tzinfo=UTC)
+    expected_ts = tuple(expected_first_ts + timedelta(minutes=index) for index in range(21))
+
+    if dataset.source_path != M1_LOCAL_HISTORICAL_MANIFEST_PATH:
+        _fail("data", "NQ bearish MSS slice did not come from the versioned manifest")
+    if dataset.dataset_id != M1_USER_NQ_06_26_BEARISH_MSS_REALDATA_SLICE_DATASET_ID:
+        _fail("data", "NQ bearish MSS dataset_id mismatch")
+    if dataset.series.symbol != "NQ 06-26":
+        _fail("data", "NQ bearish MSS slice symbol did not hydrate into CandleSeries")
+    if dataset.series.timeframe != Timeframe.M1:
+        _fail("data", "NQ bearish MSS slice timeframe did not hydrate into CandleSeries")
+    if dataset.session_name != "CME_GLOBEX_ET_DISPLAY_CLOSE_LABEL":
+        _fail("data", "NQ bearish MSS session name did not hydrate from manifest")
+    if dataset.session_timezone != "America/New_York":
+        _fail("data", "NQ bearish MSS session timezone did not hydrate from manifest")
+    if dataset.as_of != datetime(2026, 3, 20, 14, 18, tzinfo=UTC):
+        _fail("data", "NQ bearish MSS as_of mismatch")
+    if dataset.data_watermark != expected_last_ts:
+        _fail("data", "NQ bearish MSS data_watermark must equal latest closed candle")
+    if len(candles) != 21:
+        _fail("data", f"NQ bearish MSS slice expected 21 candles, got {len(candles)}")
+    if tuple(candle.ts_utc for candle in candles) != expected_ts:
+        _fail("data", "NQ bearish MSS slice must preserve strict 1m UTC open-time ordering")
+
+    first_close_label = (candles[0].ts_utc + timedelta(minutes=1)).astimezone(
+        ZoneInfo(dataset.session_timezone)
+    )
+    last_close_label = (candles[-1].ts_utc + timedelta(minutes=1)).astimezone(
+        ZoneInfo(dataset.session_timezone)
+    )
+    if first_close_label.isoformat() != "2026-03-20T09:58:00-04:00":
+        _fail("data", "NQ bearish MSS first close-label mapping mismatch")
+    if last_close_label.isoformat() != "2026-03-20T10:18:00-04:00":
+        _fail("data", "NQ bearish MSS last close-label mapping mismatch")
+
+    first = candles[0]
+    last = candles[-1]
+    if (
+        first.open,
+        first.high,
+        first.low,
+        first.close,
+        first.volume,
+    ) != (
+        Decimal("24330.5"),
+        Decimal("24331.25"),
+        Decimal("24313.75"),
+        Decimal("24316.75"),
+        Decimal("2044"),
+    ):
+        _fail("data", "NQ bearish MSS first candle OHLCV mismatch")
+    if (
+        last.open,
+        last.high,
+        last.low,
+        last.close,
+        last.volume,
+    ) != (
+        Decimal("24286.25"),
+        Decimal("24297"),
+        Decimal("24283.25"),
+        Decimal("24292"),
+        Decimal("1022"),
+    ):
+        _fail("data", "NQ bearish MSS last candle OHLCV mismatch")
+
+    expected_source = f"local_historical:{dataset.source_id}:{dataset.dataset_id}"
+    if dataset.series.source_id != f"{dataset.source_id}:{dataset.dataset_id}":
+        _fail("data", "NQ bearish MSS CandleSeries.source_id mismatch")
+    if any(candle.source != expected_source for candle in candles):
+        _fail("data", "NQ bearish MSS candles lost source traceability")
+    if any(not candle.is_closed for candle in candles):
+        _fail("data", "NQ bearish MSS slice must contain only closed bars")
+    if any(_candle_dataset_id(candle) != dataset.dataset_id for candle in candles):
+        _fail("data", "NQ bearish MSS candle raw metadata lost dataset_id traceability")
+
+    snapshot = build_detector_backed_snapshot(candles)
+    if snapshot.build_warnings:
+        _fail(
+            "snapshot",
+            f"NQ bearish MSS snapshot warnings must be empty: {snapshot.build_warnings}",
+        )
+    if snapshot.recent_candles != dataset.series.as_recent_candles():
+        _fail("snapshot", "NQ bearish MSS snapshot recent_candles must come from CandleSeries")
+    if snapshot.latest_price != dataset.series.candles[-1].close:
+        _fail("snapshot", "NQ bearish MSS latest_price did not hydrate from candles")
+    unresolved = [
+        f"{path} -> {ref.context}:{ref.kind}:{ref.id}"
+        for path, ref in iter_snapshot_visible_refs(snapshot)
+        if snapshot.resolve_ref(ref) is None
+    ]
+    if unresolved:
+        _fail("snapshot", f"NQ bearish MSS snapshot-visible refs do not resolve: {unresolved}")
+    if snapshot.structure_map.current_direction != Direction.BEARISH:
+        _fail(
+            "snapshot",
+            "NQ bearish MSS slice must produce bearish public directional evidence",
+        )
+
+    mss_events = [
+        event
+        for event in [*snapshot.active_events, *snapshot.recent_events]
+        if event.event_type == "mss"
+    ]
+    if len(mss_events) != 1:
+        _fail("snapshot", f"NQ bearish MSS slice expected one MSS event, got {len(mss_events)}")
+    mss = mss_events[0]
+    if mss.direction != Direction.BEARISH or mss.status != EventStatus.CONFIRMED:
+        _fail("snapshot", "NQ bearish MSS event must be confirmed bearish")
+    if mss.formed_at != datetime(2026, 3, 20, 14, 13, tzinfo=UTC):
+        _fail("snapshot", "NQ bearish MSS formed_at mismatch")
+    if mss.price_level != Decimal("24260.5"):
+        _fail("snapshot", "NQ bearish MSS swing price mismatch")
+    if mss.quality_flags.get("trigger_bar_close") != Decimal("24250"):
+        _fail("snapshot", "NQ bearish MSS trigger close mismatch")
+
+    nearest_ssl_ref = snapshot.liquidity_map.nearest_ssl
+    if nearest_ssl_ref is None:
+        _fail("snapshot", "NQ bearish MSS slice must retain a bearish SSL draw candidate")
+    nearest_ssl = snapshot.resolve_ref(nearest_ssl_ref)
+    if (
+        nearest_ssl is None
+        or nearest_ssl.event_type != "ssl"
+        or nearest_ssl.direction != Direction.BEARISH
+        or nearest_ssl.status != EventStatus.CONFIRMED
+        or nearest_ssl.price_level != Decimal("24240.5")
+    ):
+        _fail("snapshot", "NQ bearish MSS nearest SSL DOL evidence mismatch")
 
 
 @pytest.mark.parametrize(
@@ -425,5 +568,10 @@ def _write_manifest(
     return manifest_path
 
 
-def _fail(stage: str, message: str) -> None:
+def _candle_dataset_id(candle: Candle) -> object:
+    raw = candle.raw or {}
+    return raw.get("dataset_id")
+
+
+def _fail(stage: str, message: str) -> NoReturn:
     pytest.fail(f"[{stage}] {message}")

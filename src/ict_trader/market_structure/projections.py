@@ -10,19 +10,19 @@ from uuid import UUID
 
 from ict_trader.pda_engine import (
     BPR,
+    CISD,
+    FVG,
+    IFVG,
     BPRState,
     BreakerBlock,
     BreakerState,
-    CISD,
     CISDState,
     Displacement,
     DisplacementState,
     EqualLevels,
     EqualLevelsState,
-    FVG,
     FVGDirection,
     FVGState,
-    IFVG,
     IFVGState,
     LiquidityPool,
     LiquidityPoolState,
@@ -30,11 +30,11 @@ from ict_trader.pda_engine import (
     LiquiditySweep,
     LiquiditySweepState,
     OBState,
-    OTEZone,
-    OTEZoneState,
     OpeningGap,
     OpeningGapState,
     OrderBlock,
+    OTEZone,
+    OTEZoneState,
     StructureEvent,
     StructureEventState,
 )
@@ -303,8 +303,8 @@ def project_liquidity_sweep(sweep: LiquiditySweep) -> MarketStructureEvent:
 
 
 def project_equal_levels(levels: EqualLevels) -> MarketStructureEvent:
-    price_zone = None
-    price_level = levels.price_avg
+    price_zone: PriceZone | None = None
+    price_level: Decimal | None = levels.price_avg
     if levels.price_max > levels.price_min:
         price_zone = _zone(levels.price_max, levels.price_min, levels.price_avg)
         price_level = None
@@ -320,7 +320,10 @@ def project_equal_levels(levels: EqualLevels) -> MarketStructureEvent:
         state_history=levels.state_history,
         price_zone=price_zone,
         price_level=price_level,
-        source_refs=[_ref(_pool_ref_kind(levels.direction), pool_id) for pool_id in levels.constituent_pool_ids],
+        source_refs=[
+            _ref(_pool_ref_kind(levels.direction), pool_id)
+            for pool_id in levels.constituent_pool_ids
+        ],
         quality_flags={
             "is_smooth": levels.is_smooth,
             "constituent_count": str(levels.constituent_count),
@@ -360,7 +363,10 @@ def project_bpr(bpr: BPR) -> MarketStructureEvent:
         formed_at=bpr.formed_ts,
         state_history=bpr.state_history,
         price_zone=_zone(bpr.top, bpr.bottom, bpr.ce),
-        source_refs=[_ref("fvg", bpr.parent_bullish_fvg_id), _ref("fvg", bpr.parent_bearish_fvg_id)],
+        source_refs=[
+            _ref("fvg", bpr.parent_bullish_fvg_id),
+            _ref("fvg", bpr.parent_bearish_fvg_id),
+        ],
         quality_flags={"test_body_inside": bpr.test_body_inside},
     )
 
@@ -475,7 +481,11 @@ def _zone(top: Decimal, bottom: Decimal, ce: Decimal | None) -> PriceZone:
 
 
 def _pool_ref_kind(direction: FVGDirection) -> str:
-    return LiquidityPoolType.BSL.value if direction == FVGDirection.BULLISH else LiquidityPoolType.SSL.value
+    return (
+        LiquidityPoolType.BSL.value
+        if direction == FVGDirection.BULLISH
+        else LiquidityPoolType.SSL.value
+    )
 
 
 __all__ = [

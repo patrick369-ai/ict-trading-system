@@ -22,7 +22,8 @@ M1 cleanup note:
 from importlib import import_module
 from typing import Any
 
-from .models import Setup, SetupModel, SetupQualityFlags, SetupState, TradeCandidate
+from ..core import SetupModel
+from .models import Setup, SetupQualityFlags, SetupState, TradeCandidate
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "AtomSnapshot": (".base", "AtomSnapshot"),
@@ -42,6 +43,7 @@ def __getattr__(name: str) -> Any:
     value = getattr(import_module(module_name, __name__), attr_name)
     globals()[name] = value
     return value
+
 
 __all__ = [
     "AtomSnapshot",

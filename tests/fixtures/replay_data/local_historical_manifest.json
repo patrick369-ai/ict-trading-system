@@ -55,6 +55,24 @@
           "format": "csv"
         }
       ]
+    },
+    {
+      "dataset_id": "m1-user-nq-06-26-1m-realdata-bearish-mss-slice",
+      "symbol": "NQ 06-26",
+      "timeframe": "1m",
+      "timestamp_timezone": "UTC",
+      "session": {
+        "name": "CME_GLOBEX_ET_DISPLAY_CLOSE_LABEL",
+        "timezone": "America/New_York"
+      },
+      "as_of": "2026-03-20T14:18:00+00:00",
+      "data_watermark": "2026-03-20T14:17:00+00:00",
+      "files": [
+        {
+          "path": "local_historical_nq_06_26_1m_realdata_bearish_mss_slice.csv",
+          "format": "csv"
+        }
+      ]
     }
   ]
 }

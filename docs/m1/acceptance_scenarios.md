@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v24 through `INN-87`; fifteenth-batch real K-line setup-boundary acceptance closed
+Status: Draft v25 through `INN-92`; sixteenth-batch real K-line direction evidence acceptance planned
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -2094,3 +2094,89 @@ Forbidden:
 - 不读取或提交 full raw user CSV。
 - 不硬编码 DOL，不把 fixture/manual snapshot、manual plan 或 fallback provider 冒充真实
   detector-backed setup readiness。
+
+### M1-RP-035 Real Historical Direction Evidence To Setup Flow Gate
+
+Related issues: `INN-88`, `INN-89`, `INN-90`, `INN-91`, `INN-92`
+
+Purpose:
+
+第十六批的 acceptance 目标是在 `M1-RP-034` 当前边界基础上，验证真实 closed candles 产生的
+public directional structure 是否能进入 `MarketStateSnapshot.structure_map.current_direction`，
+并继续推进 Unicorn / OTE setup flow，或明确证明仍停留在 data / snapshot / plan / setup 的
+更具体原因。
+
+Current starting boundary:
+
+```text
+local_historical sanitized NQ 06-26 1m real-data slice
+  -> closed Candle stream
+  -> detector-backed MarketStateSnapshot
+  -> snapshot-visible BSL / SSL DOL evidence
+  -> structured TradingPlan accepted
+  -> [setup] MarketStateSnapshot.structure_map.current_direction is not directional
+```
+
+Target chain:
+
+```text
+local_historical closed Candle stream
+  -> detector-backed MarketStateSnapshot
+  -> snapshot-visible DOL evidence
+  -> snapshot-visible directional structure evidence
+  -> structured TradingPlan accepted
+  -> Unicorn / OTE setup flow
+  -> candidate / risk / order / execution / position / review or specific fail-closed reason
+```
+
+Target smoke probes after `INN-89` / `INN-90` review and `INN-91` activation:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --snapshot-source detector --plan-source structured --compact
+```
+
+If `INN-89` provides a new sanitized directional candidate dataset, `INN-91` / `INN-92` must use an
+explicit `--dataset-id <new-id>` or equivalent configuration and record the dataset id, sanitized
+slice path and manifest metadata. The default 20-row dataset must not be silently replaced.
+
+Required evidence after `INN-92`:
+
+- Existing repo-local Unicorn / OTE fixture smoke still reaches `TradeReview`.
+- The fifteenth-batch 20-row real-data dataset known boundary remains explainable unless
+  Main Session Codex explicitly accepts a default dataset change.
+- Any new directional candidate dataset is versioned in the local historical manifest and remains a
+  sanitized small slice, not a full raw user CSV.
+- `current_direction` evidence, if present, is traceable to closed candles and public detector /
+  snapshot evidence such as directional MSS / BOS / continuation / shift refs. It must not be
+  inferred from plan direction, setup expectations, fixture id or test name.
+- `structured` plan acceptance remains based on snapshot-visible DOL evidence and does not imply
+  setup business success.
+- Setup-stage object capture is distinguished from executable setup outcome; `failure_stage`,
+  `skip_reason`, `audit_stage_subject_statuses` and downstream object presence are authoritative.
+- Negative cases cover `[data]`, `[snapshot]`, `[plan]` and `[setup]`. If the chain reaches
+  candidate / risk / order / execution / position / review, missing / rejected downstream stages
+  must receive corresponding focused assertions.
+- Summary metadata continues to identify `local_historical`, detector snapshot, structured plan,
+  fixture / manual sources and realtime / live / broker no-go.
+
+Boundary requirements:
+
+- `INN-89` may profile the original user file read-only, but the repo may only store sanitized
+  minimal slices and manifest metadata.
+- `INN-90` must stay inside existing public `MarketStructureEvent`, `MarketStateSnapshot`,
+  `StructureMap.current_direction` and `EntityRef` semantics unless a CCR is accepted first.
+- `INN-91` must not implement detector or plan provider behavior; it only wires reviewed data /
+  snapshot capabilities into the existing smoke path and reports the farthest reached stage.
+- `INN-92` must not modify production semantics to make acceptance pass.
+
+Forbidden:
+
+- 不把 local historical validation 写成 realtime feed、Databento、full backtest、broker 或
+  production readiness。
+- 不接 external API / LLM、credentials、account permission、trading permission 或真实订单。
+- 不读取、移动、改写或提交 full raw user CSV。
+- 不硬编码 direction、DOL、MSS / BOS、setup allow-list、risk decision、order intent 或 downstream
+  lifecycle。
+- 不把 fixture/manual snapshot、manual plan、plan direction 或 fallback provider 冒充真实
+  detector-backed directional setup readiness。

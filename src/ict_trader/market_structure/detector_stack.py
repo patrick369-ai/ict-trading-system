@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
+from itertools import pairwise
 
 from ..data_pipeline.models import Candle
 from ..pda_engine import (
@@ -21,9 +22,10 @@ from ..pda_engine import (
     LiquidityPoolConfig,
     LiquidityPoolDetector,
     LiquiditySweepDetector,
-    OTEZoneDetector,
     OpeningGapDetector,
     OrderBlockDetector,
+    OTEZoneDetector,
+    StructureEventConfig,
     StructureEventDetector,
     backfill_breaker_mss_confirmed,
     backfill_ob_formation_type,
@@ -40,6 +42,7 @@ class M1DetectorStackConfig:
 
     tick_size: Decimal | None = None
     liquidity_swing_length: int = 3
+    structure_swing_length: int = 10
     displacement_lookback_bars: int = 60
     equal_levels_price_tolerance_ticks: int = 3
     equal_levels_smooth_tolerance_ticks: int = 2
@@ -83,7 +86,9 @@ class M1DetectorStack:
             )
         ).scan_closed_bars(liquidity_pools, bars)
 
-        structure_events = StructureEventDetector().scan_closed_bars(bars)
+        structure_events = StructureEventDetector(
+            StructureEventConfig(swing_length=self._config.structure_swing_length)
+        ).scan_closed_bars(bars)
         order_blocks = OrderBlockDetector().scan_closed_bars(bars)
         order_blocks = backfill_ob_formation_type(order_blocks, structure_events)
         breakers = BreakerDetector(BreakerConfig()).derive_from_obs(order_blocks, bars)
@@ -136,17 +141,9 @@ def infer_tick_size(bars: Iterable[Candle]) -> Decimal:
     """Infer the minimum observed price increment from OHLC values."""
 
     prices = sorted(
-        {
-            price
-            for candle in bars
-            for price in (candle.open, candle.high, candle.low, candle.close)
-        }
+        {price for candle in bars for price in (candle.open, candle.high, candle.low, candle.close)}
     )
-    diffs = [
-        right - left
-        for left, right in zip(prices, prices[1:], strict=False)
-        if right > left
-    ]
+    diffs = [right - left for left, right in pairwise(prices) if right > left]
     return min(diffs) if diffs else Decimal("0.25")
 
 
