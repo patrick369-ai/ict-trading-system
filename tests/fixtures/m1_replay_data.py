@@ -26,6 +26,12 @@ M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID = "m1-user-nq-06-26-1m-realdata-slice
 M1_USER_NQ_06_26_BEARISH_MSS_REALDATA_SLICE_DATASET_ID = (
     "m1-user-nq-06-26-1m-realdata-bearish-mss-slice"
 )
+M1_USER_NQ_06_26_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID = (
+    "m1-user-nq-06-26-1m-realdata-ote-setup-evidence-slice"
+)
+M1_USER_NQ_06_26_UNICORN_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID = (
+    "m1-user-nq-06-26-1m-realdata-unicorn-setup-evidence-slice"
+)
 
 
 def load_m1_replay_candle_fixture(scenario_id: str) -> ReplayCandleFixture:
@@ -59,7 +65,9 @@ __all__ = [
     "M1_RECORDED_EXTERNAL_MARKET_DATA_MANIFEST_PATH",
     "M1_REPLAY_CANDLE_FIXTURE_PATH",
     "M1_USER_NQ_06_26_BEARISH_MSS_REALDATA_SLICE_DATASET_ID",
+    "M1_USER_NQ_06_26_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID",
     "M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID",
+    "M1_USER_NQ_06_26_UNICORN_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID",
     "candle_series_ref",
     "load_m1_local_historical_bar_stream",
     "load_m1_local_historical_dataset",

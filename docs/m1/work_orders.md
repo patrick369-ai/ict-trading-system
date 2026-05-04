@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v29 through `INN-92` sixteenth-batch real K-line direction evidence QA closure
+Status: Draft v30 through `INN-93` seventeenth-batch setup-specific evidence planning
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -42,6 +42,7 @@ Update 2026-05-03:
 - `INN-88` 由 `ict-architecture-lead` 于 2026-05-04 19:30:55 CST / `2026-05-04T19:30:55+08:00` 确认当前时间后启动，负责第十六批真实 K 线 direction evidence -> setup flow 的 work order、职责边界、依赖顺序、no-go、验收口径和 CCR 判断同步；本 issue 不实现 detector、snapshot hydration、plan provider、flow wiring、QA tests 或 production code。
 - `INN-89` / `INN-90` 是第十六批前置并行 issue：`INN-89` 只读 profile 原始 NQ 文件并提交最小 sanitized directional candidate slice；`INN-90` 在 existing public contract 内从 closed candles / detector output hydrate `MarketStateSnapshot.structure_map.current_direction` 或明确 blocker。`INN-91` 等 `INN-89` / `INN-90` review / merge 或 blocker 后串联 Unicorn / OTE real-data smoke；`INN-92` 等 `INN-91` 后收口 acceptance / runbook / regression。
 - `INN-89` through `INN-91` 已由 Main Session Codex review / merge；最新执行 baseline 为 `de89691` (`Lock real K-line directional setup boundary`)。第十六批新增显式 dataset `m1-user-nq-06-26-1m-realdata-bearish-mss-slice`，默认 20-row dataset 仍保持 fifteenth-batch known boundary。`INN-92` 收口 acceptance / runbook / regression，当前真实 K 线链路最远 stage 仍是 setup：新 directional dataset 已推进过 `current_direction is not directional`，但 Unicorn 缺 `confirmed bullish/bearish fvg` 与 `confirmed prior liquidity_sweep`，OTE 缺 `confirmed ote_zone` 与 `confirmed fvg or order_block overlapping ote_zone`；下游 candidate / risk / order / execution / position / review 均不产生。
+- `INN-93` 由 `ict-architecture-lead` 于 2026-05-04 20:17:13 CST / `2026-05-04T20:17:13+08:00` 确认当前时间后启动，负责第十七批 setup-specific evidence 链路 governance。第十七批已由 Main Session Codex 创建并激活 `INN-94` / `INN-95` / `INN-96`，分别覆盖真实 NQ setup evidence window、snapshot-visible FVG / liquidity_sweep / order_block / OTE evidence、以及 Unicorn / OTE setup evaluator evidence contract 与后续 candidate / risk / order 边界。当前无 open CCR；若需要新增 contract-facing 字段、状态、provider signature 或 overlap 语义，必须先 blocker / CCR。
 
 ## 1. Branch Rules
 
@@ -3609,3 +3610,140 @@ Submit blocker / CCR before implementation if any issue needs:
   `ExecutionReport`、`PositionState` 或 `TradeReview`。
 - 不使用 fixture/manual snapshot、manual plan、hard-coded direction、hard-coded DOL 或 fallback
   provider 绕过 `[data]` / `[snapshot]` / `[plan]` / `[setup]` blocker。
+
+## 53. Work Order INN-93
+
+Title: `[M1][LEAD] 第十七批setup-specific evidence链路规划与职责同步`
+
+Activity Actor: `ict-architecture-lead`
+
+Approved By: User
+
+Owner: `ict-architecture-lead`
+
+Issue ID: `9eecdcd4-7f6a-41be-aa78-ce3c245bd9a8`
+
+Status: governance sync authored; pending Main Session Codex review / merge
+
+Branch: `agent/ict-architecture-lead/7fb1b69f`
+
+Current task time confirmed: 2026-05-04 20:17:13 CST / `2026-05-04T20:17:13+08:00`
+
+Current main at checkout: `651f282` (`Close real K-line direction QA boundary`)
+
+### 53.1 Goal
+
+第十七批不改变 M1 主链路，不实现 production code。目标是在第十六批已经证明真实 closed M1
+candles 可以生成 bearish MSS + DOL 后，继续处理 setup-specific evidence gap：
+
+```text
+explicit local_historical bearish MSS dataset
+  -> closed Candle stream
+  -> detector-backed MarketStateSnapshot
+  -> snapshot-visible DOL + directional MSS evidence
+  -> structured TradingPlan accepted
+  -> [setup] setup-specific evidence gap
+```
+
+Current setup-specific gaps:
+
+- Unicorn: `[setup] confirmed bullish/bearish fvg; confirmed prior liquidity_sweep`
+- OTE: `[setup] confirmed ote_zone; confirmed fvg or order_block overlapping ote_zone`
+
+第十七批的目标不是把真实 K 线强行推进到交易，而是确认：
+
+- 用户真实 NQ 历史 M1 数据中是否存在最小、可解释、sanitized 的 Unicorn / OTE
+  setup evidence window；
+- detector layer / `MarketStateSnapshot` 是否能在 existing public contract 内暴露 FVG、
+  `liquidity_sweep`、`order_block`、`ote_zone` 等 setup evidence；
+- setup evaluator 需要的 evidence refs、status、direction、price zone overlap 和
+  fail-closed reason 是否清晰；
+- 只有真实或 sanitized real-data evidence 通过 setup 后，才允许进入 candidate / risk / order
+  边界验证。
+
+### 53.2 Execution Issues And Boundaries
+
+| Issue | Owner | Must do | Must not do | Activation / dependency |
+| --- | --- | --- | --- | --- |
+| `INN-94` (`ba8be9cc-1079-44c4-a1f0-2200f6908cd9`) | `ict-qa-replay` | 在用户提供的真实 `NQ_06-26_1M*` 数据或 repo-local sanitized fixtures 中定位最小 setup evidence window；记录时间范围、行数、timezone 假设、为何满足或不满足 FVG / `liquidity_sweep` / OTE / `order_block` overlap；可提交最小 sanitized slice、manifest 和 focused acceptance | 不修改 detector、snapshot builder、setup engine、TradingPlan、risk、order、position、broker 或 production semantics；不复制完整 raw CSV；不伪造 detector output；不把 fixture-only 合成数据写成真实 evidence | 已由 Main Session Codex 创建并激活；可与 `INN-95` / `INN-96` 并行，但如果需要新 snapshot evidence 字段，必须 blocker / CCR |
+| `INN-95` (`a8603cf7-7a50-4fdd-a21f-627d1d1a838e`) | `ict-market-structure` | 审查并补齐 closed-candle detector output 到 `MarketStateSnapshot` 的 public evidence path；确认 FVG、`liquidity_sweep`、`order_block`、`ote_zone` 是否已有 detector 与 snapshot visibility；必要时做 Structure 范围内最小实现和 focused unit tests | 不实现 setup evaluator、TradingPlan provider、risk / order / position、runner 或 QA acceptance；不改变 `audit_stage_statuses["setup"]="pass"` object-capture 语义；不把 swing length 默认值改成测试适配值；不硬编码某 fixture | 可与 `INN-94` 并行；如需要新增 contract-facing field/status/overlap relation/provider signature，先提交 blocker / CCR |
+| `INN-96` (`10a1cba6-1536-4336-9725-a888f0adb4a3`) | `ict-trading-flow` | 明确 Unicorn / OTE setup evaluator 消费的 snapshot-visible evidence contract；列出 required refs / fields / statuses；在 evidence 可用时准备最小 setup -> candidate -> risk -> order 边界测试或准确 fail-closed reason | 不实现 detector、fixture profile、TradingPlan provider；不读取 detector private state；不从 raw candles、plan direction、fixture id 或测试名称倒推 setup；不绕过 `RiskDecision` 创建 order | 可先做 read-only contract mapping；真实 evidence 验证必须等 `INN-94` / `INN-95` 交付或 blocker 后再声明 capability |
+
+当前没有独立的第十七批 QA closure issue。若 `INN-94` / `INN-95` / `INN-96` 让真实链路推进过
+`[setup]`，Main Session Codex 应单独创建后续 acceptance / runbook closure issue，再裁决是否进入
+candidate / risk / order / execution / position / review 的批次收口。
+
+### 53.3 Acceptance口径
+
+第十七批完成判断必须以 setup-specific public evidence 为准：
+
+- Repo-local Unicorn / OTE fixture happy path 不得退化。
+- Default fifteenth-batch 20-row dataset 继续保持 known boundary，除非 Main Session Codex
+  明确裁决默认 dataset 更新。
+- Explicit directional dataset `m1-user-nq-06-26-1m-realdata-bearish-mss-slice` 必须保持可解释：
+  它已证明 DOL + bearish MSS，不等于证明 Unicorn / OTE setup evidence。
+- Unicorn acceptance 需要 snapshot-visible confirmed direction-compatible `fvg`，以及 setup
+  规则可判定的 confirmed prior `liquidity_sweep`；二者必须可通过 `EntityRef` 回溯到
+  `MarketStateSnapshot.active_events` / `recent_events` 或等价 public snapshot surface。
+- OTE acceptance 需要 snapshot-visible confirmed / active `ote_zone`，以及 confirmed `fvg` 或
+  `order_block` 与 OTE zone 的可解释 price-zone overlap；如果 overlap 需要新增 relation 字段或
+  状态语义，先提 CCR，不在 setup evaluator 内私加 contract。
+- `TradingPlan` accepted 只表示 plan gate 通过；setup business outcome 继续由
+  `failure_stage`、`skip_reason`、`flow_rejection_reasons`、
+  `audit_stage_subject_statuses["setup"]`、`setup_decision_status` 和下游对象是否存在表达。
+- `audit_stage_statuses["setup"]="pass"` 继续只表示 `SetupDecision` object capture，不得作为
+  setup 业务成功、candidate readiness 或 order readiness。
+- 只有某个 setup 在真实或 sanitized real-data slice 上产生 `SetupDecision.status="confirmed"`，
+  才允许验证 `TradeCandidate`、`RiskDecision`、`OrderIntent` 和 paper-sim lifecycle；若只有一个
+  setup 通过，只能声明该 setup 的能力边界，不得外推到另一 setup。
+- Negative cases 至少继续覆盖 `[data]`、`[snapshot]`、`[plan]`、`[setup]`；若推进到
+  candidate / risk / order / execution / position / review，应补对应缺失或失败阶段断言。
+- Summary metadata 必须显式记录 `dataset_id`、`data_slice_path`、`snapshot_source`、
+  `plan_source`、provider metadata 和 no-go；不得声称 realtime / live / broker / production
+  readiness。
+
+Target smoke command shape after evidence delivery:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id <setup-evidence-dataset-id> --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --dataset-id <setup-evidence-dataset-id> --snapshot-source detector --plan-source structured --compact
+```
+
+Dataset selection must be explicit. Do not silently replace the default local historical dataset.
+
+### 53.4 CCR Decision
+
+At planning time, no CCR is required if `INN-94` / `INN-95` / `INN-96` reuse existing public
+contracts: `Candle`, `CandleSeries`, `MarketStructureEvent`, `MarketStateSnapshot`,
+`StructureMap.current_direction`, `EntityRef`, `PriceZone`, `MarketNarrative.draw_on_liquidity`,
+`TradingPlan`, `TradingPlanBuildResult`, `SetupDecision`, `TradeCandidate`, `RiskDecision`,
+`OrderIntent`, `M1BarDrivenRunner` and `EntrySetupSmokeSummary`.
+
+Submit blocker / CCR before implementation if any issue needs:
+
+- new or changed contract-facing fields / statuses on `MarketStructureEvent`, `MarketStateSnapshot`,
+  `StructureMap`, `LiquidityMap`, `TradingPlan`, `SetupDecision`, `TradeCandidate`,
+  `M1BarDrivenCandleResult`, `EntrySetupSmokeSummary` or `ReplayAuditSummary`;
+- new event family, setup evidence status, overlap relation model, source-ref resolution state,
+  failure-stage enum value, runner summary field, provider signature, confidence / ambiguity
+  semantics or direction taxonomy;
+- raw candle data, detector private state, fixture id, test name, free-text narrative, raw vendor
+  payload, external LLM output or broker evidence to cross into core M1 contracts;
+- realtime adapter, Databento, session calendar, reconnect, correction, gap, duplicate or watermark
+  semantics beyond existing local closed candle stream.
+
+### 53.5 No-Go
+
+- 不接 realtime feed、Databento implementation、TradingView realtime、MCP realtime、broker feed、
+  TV paper broker、Tradovate、live broker、external API / LLM、credentials、account permission、
+  trading permission 或真实订单。
+- 不读取、复制、移动、改写或提交完整 raw user CSV；只允许只读 profile，并提交 repo-local
+  sanitized minimal slice / manifest。
+- 不把 `local_historical` validation 写成 realtime、full backtest、production readiness 或 broker
+  readiness。
+- 不从 raw candles、plan direction、setup allow-list、fixture id、dataset id 或测试名称直接生成
+  FVG、`liquidity_sweep`、`ote_zone`、`order_block`、`SetupDecision`、`TradeCandidate`、
+  `RiskDecision`、`OrderIntent`、`ExecutionReport`、`PositionState` 或 `TradeReview`。
+- 不使用 fixture/manual snapshot、manual plan、hard-coded FVG、hard-coded sweep、hard-coded OTE
+  zone、hard-coded DOL、hard-coded direction 或 fallback provider 绕过 `[data]` / `[snapshot]` /
+  `[plan]` / `[setup]` blocker。

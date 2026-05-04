@@ -73,6 +73,42 @@
           "format": "csv"
         }
       ]
+    },
+    {
+      "dataset_id": "m1-user-nq-06-26-1m-realdata-unicorn-setup-evidence-slice",
+      "symbol": "NQ 06-26",
+      "timeframe": "1m",
+      "timestamp_timezone": "UTC",
+      "session": {
+        "name": "CME_GLOBEX_ET_DISPLAY_CLOSE_LABEL",
+        "timezone": "America/New_York"
+      },
+      "as_of": "2026-03-20T01:26:00+00:00",
+      "data_watermark": "2026-03-20T01:25:00+00:00",
+      "files": [
+        {
+          "path": "local_historical_nq_06_26_1m_realdata_unicorn_setup_evidence_slice.csv",
+          "format": "csv"
+        }
+      ]
+    },
+    {
+      "dataset_id": "m1-user-nq-06-26-1m-realdata-ote-setup-evidence-slice",
+      "symbol": "NQ 06-26",
+      "timeframe": "1m",
+      "timestamp_timezone": "UTC",
+      "session": {
+        "name": "CME_GLOBEX_ET_DISPLAY_CLOSE_LABEL",
+        "timezone": "America/New_York"
+      },
+      "as_of": "2026-03-20T02:09:00+00:00",
+      "data_watermark": "2026-03-20T02:08:00+00:00",
+      "files": [
+        {
+          "path": "local_historical_nq_06_26_1m_realdata_ote_setup_evidence_slice.csv",
+          "format": "csv"
+        }
+      ]
     }
   ]
 }

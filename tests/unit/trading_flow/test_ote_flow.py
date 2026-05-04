@@ -64,7 +64,9 @@ def test_ote_flow_direction_not_allowed_fails_closed() -> None:
     assert result.setup_decision.status == SetupDecisionStatus.INVALIDATED
     assert result.trade_candidate is None
     assert result.order_intent is None
-    assert any("snapshot direction bullish is not allowed" in reason for reason in result.rejection_reasons)
+    assert any(
+        "snapshot direction bullish is not allowed" in reason for reason in result.rejection_reasons
+    )
 
 
 def test_ote_flow_missing_ote_zone_fails_closed() -> None:
@@ -78,6 +80,25 @@ def test_ote_flow_missing_ote_zone_fails_closed() -> None:
     assert result.trade_candidate is None
     assert result.order_intent is None
     assert "confirmed ote_zone" in result.rejection_reasons
+
+
+def test_ote_flow_non_overlapping_reaction_fails_closed() -> None:
+    snapshot = _snapshot(
+        reaction_price_zone=PriceZone(
+            top=Decimal("18020.00"),
+            bottom=Decimal("18010.00"),
+            ce=Decimal("18015.00"),
+        )
+    )
+    plan = _plan(snapshot)
+
+    result = run_ote_trading_flow(snapshot, plan)
+
+    assert result.setup_decision is not None
+    assert result.setup_decision.status == SetupDecisionStatus.NOT_APPLICABLE
+    assert result.trade_candidate is None
+    assert result.order_intent is None
+    assert "confirmed fvg or order_block overlapping ote_zone" in result.rejection_reasons
 
 
 def test_ote_flow_missing_target_liquidity_fails_closed() -> None:
@@ -151,6 +172,7 @@ def _snapshot(
     include_ote_zone: bool = True,
     include_target_liquidity: bool = True,
     reaction_type: str = "fvg",
+    reaction_price_zone: PriceZone | None = None,
 ) -> MarketStateSnapshot:
     events = [
         _event(
@@ -186,7 +208,8 @@ def _snapshot(
                 EventFamily.PDA,
                 offset=3,
                 direction=Direction.BULLISH,
-                price_zone=PriceZone(
+                price_zone=reaction_price_zone
+                or PriceZone(
                     top=Decimal("17970.00"),
                     bottom=Decimal("17950.00"),
                     ce=Decimal("17960.00"),
@@ -200,7 +223,8 @@ def _snapshot(
                 EventFamily.PDA,
                 offset=3,
                 direction=Direction.BULLISH,
-                price_zone=PriceZone(
+                price_zone=reaction_price_zone
+                or PriceZone(
                     top=Decimal("17968.00"),
                     bottom=Decimal("17945.00"),
                     ce=Decimal("17956.50"),

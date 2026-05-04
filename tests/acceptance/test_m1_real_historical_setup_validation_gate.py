@@ -19,7 +19,9 @@ from ict_trader.setup_engine.models import SetupDecisionStatus
 from tests.fixtures.m1_replay_data import (
     M1_LOCAL_HISTORICAL_MANIFEST_PATH,
     M1_USER_NQ_06_26_BEARISH_MSS_REALDATA_SLICE_DATASET_ID,
+    M1_USER_NQ_06_26_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
     M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID,
+    M1_USER_NQ_06_26_UNICORN_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
 )
 from tests.fixtures.m1_unicorn_replay import m1_unicorn_bullish_replay_fixture
 
@@ -30,6 +32,14 @@ REALDATA_SLICE_PATH = (
 BEARISH_MSS_REALDATA_SLICE_PATH = (
     M1_LOCAL_HISTORICAL_MANIFEST_PATH.parent
     / "local_historical_nq_06_26_1m_realdata_bearish_mss_slice.csv"
+)
+UNICORN_SETUP_EVIDENCE_REALDATA_SLICE_PATH = (
+    M1_LOCAL_HISTORICAL_MANIFEST_PATH.parent
+    / "local_historical_nq_06_26_1m_realdata_unicorn_setup_evidence_slice.csv"
+)
+OTE_SETUP_EVIDENCE_REALDATA_SLICE_PATH = (
+    M1_LOCAL_HISTORICAL_MANIFEST_PATH.parent
+    / "local_historical_nq_06_26_1m_realdata_ote_setup_evidence_slice.csv"
 )
 
 EXPECTED_AUDIT_STAGES = {
@@ -374,6 +384,87 @@ def test_real_historical_directional_dataset_reaches_setup_evidence_gap(
     _assert_no_live_readiness_claims(summary)
 
 
+@pytest.mark.parametrize(
+    ("setup", "dataset_id", "expected_path", "expected_as_of"),
+    (
+        (
+            "unicorn",
+            M1_USER_NQ_06_26_UNICORN_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
+            UNICORN_SETUP_EVIDENCE_REALDATA_SLICE_PATH,
+            "2026-03-20T01:26:00Z",
+        ),
+        (
+            "ote",
+            M1_USER_NQ_06_26_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
+            OTE_SETUP_EVIDENCE_REALDATA_SLICE_PATH,
+            "2026-03-20T02:09:00Z",
+        ),
+    ),
+)
+def test_real_historical_setup_evidence_dataset_reaches_review(
+    setup: str,
+    dataset_id: str,
+    expected_path: Path,
+    expected_as_of: str,
+) -> None:
+    completed = _run_cli(
+        "--setup",
+        setup,
+        "--replay-source",
+        "local_historical",
+        "--dataset-id",
+        dataset_id,
+        "--snapshot-source",
+        "detector",
+        "--plan-source",
+        "structured",
+        "--compact",
+    )
+    summary = _load_single_json_object(completed.stdout)
+
+    _assert_setup_evidence_realdata_source_metadata(summary, dataset_id, expected_path)
+    assert summary["snapshot_source"] == "detector", "[snapshot] real-data source is detector"
+    assert (
+        summary["snapshot_provider"] == "ict_trader.market_state.build_detector_backed_snapshot"
+    ), "[snapshot] detector-backed snapshot provider must be wired"
+    assert summary["snapshot_source_id"] == dataset_id
+    assert summary["snapshot_source_path"] == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
+    assert summary["plan_source"] == "structured", "[plan] structured source must be explicit"
+    assert (
+        summary["plan_provider"] == "ict_trader.planning.DeterministicTradingPlanProvider"
+    ), "[plan] deterministic public provider must be wired"
+    assert summary["plan_source_id"] == f"{dataset_id}:structured-profile-input:{setup}"
+    assert summary["plan_source_path"] == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
+    assert summary["plan_build_status"] == "accepted", "[plan] provider must accept DOL evidence"
+    assert summary["plan_rejection_reasons"] == [], "[plan] accepted plan must have no rejection"
+    assert summary["as_of"] == expected_as_of
+    assert summary["failure_stage"] is None, "[review] setup evidence slice must reach review"
+    assert summary["skip_reason"] is None, "[review] confirmed setup must not hide skip reason"
+    assert summary["setup_decision_status"] == "confirmed", "[setup] setup must confirm"
+    assert _is_uuid(summary["candidate_id"]), "[setup] candidate_id must be a UUID"
+    assert summary["risk_status"] == "approved", "[risk] risk must approve"
+    assert summary["order_status"] == "ready", "[order] order must be ready"
+    assert summary["execution_status"] == "filled", "[execution] paper sim must fill"
+    assert summary["position_status"] == "open", "[position] position must open"
+    assert _is_uuid(summary["review_id"]), "[review] review_id must be a UUID"
+    assert summary["flow_rejection_reasons"] == []
+
+    audit_statuses = _audit_stage_statuses(summary)
+    assert set(audit_statuses) == EXPECTED_AUDIT_STAGES
+    assert all(status == "pass" for status in audit_statuses.values())
+    audit_subject_statuses = _audit_stage_subject_statuses(summary)
+    assert audit_subject_statuses["data"] == "local_historical"
+    assert audit_subject_statuses["snapshot"] == "ready"
+    assert audit_subject_statuses["plan"] == "ready"
+    assert audit_subject_statuses["setup"] == "confirmed"
+    assert audit_subject_statuses["risk"] == "approved"
+    assert audit_subject_statuses["order"] == "ready"
+    assert audit_subject_statuses["execution"] == "filled"
+    assert audit_subject_statuses["position"] == "open"
+    assert audit_subject_statuses["review"] == "pending_review"
+    _assert_no_live_readiness_claims(summary)
+
+
 def test_real_historical_fixture_snapshot_fails_closed_at_missing_plan() -> None:
     completed = _run_cli(
         "--setup",
@@ -487,6 +578,24 @@ def _assert_bearish_mss_realdata_source_metadata(summary: dict[str, object]) -> 
     assert summary["manifest_path"] == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
     assert summary["data_slice_id"] == M1_USER_NQ_06_26_BEARISH_MSS_REALDATA_SLICE_DATASET_ID
     assert summary["data_slice_paths"] == [str(BEARISH_MSS_REALDATA_SLICE_PATH)]
+    assert summary["symbol"] == "NQ 06-26"
+
+
+def _assert_setup_evidence_realdata_source_metadata(
+    summary: dict[str, object],
+    dataset_id: str,
+    expected_path: Path,
+) -> None:
+    assert summary["replay_source_kind"] == "local_historical"
+    assert (
+        summary["replay_provider"]
+        == "ict_trader.data_pipeline.LocalHistoricalCandleSource.load_bar_stream"
+    )
+    assert summary["replay_source_id"] == "m1-local-historical-candles-v1"
+    assert summary["replay_source_path"] == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
+    assert summary["manifest_path"] == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
+    assert summary["data_slice_id"] == dataset_id
+    assert summary["data_slice_paths"] == [str(expected_path)]
     assert summary["symbol"] == "NQ 06-26"
 
 

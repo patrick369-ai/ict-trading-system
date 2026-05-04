@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v0 for `INN-15`; plan input boundary extended by `INN-21`; execution boundary extended by `INN-26` / `CCR-0002`; broker projection boundary extended by `INN-32` / `CCR-0003`; closed candle stream semantics clarified by `INN-78`
+Status: Draft v0 for `INN-15`; plan input boundary extended by `INN-21`; execution boundary extended by `INN-26` / `CCR-0002`; broker projection boundary extended by `INN-32` / `CCR-0003`; closed candle stream semantics clarified by `INN-78`; Unicorn / OTE setup evidence clarified by `INN-96`
 
 本文定义 M1 阶段跨 bounded context 传递的第一版 contract。代码实现可以分阶段迁移，但 Agent 讨论、replay fixture、验收断言和 contract change request 必须以本文为事实来源。
 
@@ -241,6 +241,49 @@ OTE 第二候选至少需要：
 - `fvg` 或 `order_block`
 - `bsl` / `ssl`
 - `mss` 或 `bos`
+
+### 3.3 Unicorn / OTE Setup Evidence Requirements
+
+本节是 `INN-96` 对现有 contract 字段的 clarification，不新增字段、状态或跨 context 数据流。若真实 detector-backed slice 无法投影出下列 snapshot-visible evidence，Trading Flow 必须 fail closed，并由 Structure / QA 提交对应 blocker 或 CCR；Trading Flow 不得读取 detector 私有对象或本地重定义模型。
+
+通用要求：
+
+- `SetupDecision.evidence` 只能包含可在同一个 `MarketStateSnapshot.active_events + recent_events` 中解析的 `EntityRef`。
+- 正向 setup evidence 必须是 `EventStatus.CONFIRMED`；`candidate`、`invalidated`、`consumed` 不得作为正向 setup evidence。例外是已被 sweep 的 liquidity pool 可以作为 confirmed `liquidity_sweep.source_refs` 的历史来源。
+- `MarketStateSnapshot.structure_map.current_direction` 必须是 `bullish` 或 `bearish`，且必须包含在 `TradingPlan.allowed_directions`。
+- `TradingPlan.symbol` 必须匹配 `MarketStateSnapshot.symbol`；`TradingPlan.allowed_setups` 必须包含当前 setup；`TradingPlan.allowed_sessions` 不得为空；当前 session 若传入，必须在 allowed list 内；`TradingPlan.no_trade_conditions` 必须为空。
+- `TradingPlan.draw_on_liquidity` 必须存在，并能解析或追溯到 snapshot-visible `liquidity` / `key_level` event；该 event 必须是 `confirmed`，方向为 `None` 或与 setup direction 一致。
+
+Unicorn evaluator 需要的 snapshot-visible evidence：
+
+| Role | Required event / field | Status / direction | Required payload |
+| --- | --- | --- | --- |
+| Direction | `structure_map.current_direction` | `bullish` / `bearish`; in `TradingPlan.allowed_directions` | No neutral / `None` direction. |
+| Entry imbalance | `MarketStructureEvent.event_type="fvg"` | `confirmed`; same direction as setup | `price_zone` required; ref enters `SetupDecision.evidence`. |
+| Reaction zone | `event_type="breaker_block"` or `event_type="order_block"` | `confirmed`; same direction as setup | `price_zone` required; ref enters evidence. |
+| Shift | `event_type="mss"` or `event_type="bos"` | `confirmed`; same direction as setup | Ref enters evidence. |
+| Momentum | `event_type="displacement"` | `confirmed`; same direction as setup | Ref enters evidence. |
+| Prior sweep | `event_type="liquidity_sweep"` | `confirmed`; opposite direction from setup | Ref enters evidence; `source_refs` may include consumed swept liquidity. |
+| Target liquidity | `liquidity_map.nearest_bsl` for bullish, `liquidity_map.nearest_ssl` for bearish | Resolved event must be `confirmed` and same direction as setup | `price_level` required; ref enters evidence and can supply candidate target. |
+
+OTE evaluator 需要的 snapshot-visible evidence：
+
+| Role | Required event / field | Status / direction | Required payload |
+| --- | --- | --- | --- |
+| Direction | `structure_map.current_direction` | `bullish` / `bearish`; in `TradingPlan.allowed_directions` | No neutral / `None` direction. |
+| OTE zone | `event_type="ote_zone"` | `confirmed`; same direction as setup | `price_zone` required; `quality_flags.sweet_spot_price` and `leg_start_price` may refine entry / stop but are not required for setup confirmation. |
+| Reaction overlap | `event_type="fvg"` or `event_type="order_block"` | `confirmed`; same direction as setup | `price_zone` required and must overlap `ote_zone.price_zone` using `min(top) > max(bottom)`; quality flag alone is insufficient. |
+| Shift | `event_type="mss"` or `event_type="bos"` | `confirmed`; same direction as setup | Ref enters evidence. |
+| Target liquidity | `liquidity_map.nearest_bsl` for bullish, `liquidity_map.nearest_ssl` for bearish | Resolved event must be `confirmed` and same direction as setup | `price_level` required; ref enters evidence and can supply candidate target. |
+| Plan DOL | `TradingPlan.draw_on_liquidity` | Resolved / traced event must be `confirmed`, `liquidity` or `key_level`, direction `None` or same as setup | Ref enters evidence; unresolved or untraced `Decimal` fails closed. |
+
+最小测试边界：
+
+- Pass path: fixture `MarketStateSnapshot + TradingPlan` must reach `SetupDecision.confirmed`, then build `TradeCandidate`, `RiskDecision.approved`, and `OrderIntent.ready`.
+- Fail-closed gaps: Unicorn missing confirmed `fvg` or confirmed prior `liquidity_sweep`; OTE missing confirmed `ote_zone` or missing confirmed overlapping `fvg` / `order_block`.
+- Risk boundary: setup pass and candidate creation are not enough to submit; `RiskDecision.rejected` or `needs_review` must only produce `OrderIntent.rejected` / `draft`, never `ready` or `submitted`.
+
+一旦真实 evidence slice 可用，Trading Flow 的下一步最小验收边界是 `setup -> candidate -> risk -> order`：先证明 `SetupDecision.confirmed` 可追溯到上述 evidence，再证明 `TradeCandidate` 价格 arithmetic 合法，最后证明只有 approved `RiskDecision` 能生成 `OrderIntent.ready`。Execution / position lifecycle 只在该 order boundary 稳定后再进入验收。
 
 ## 4. MarketStateSnapshot
 

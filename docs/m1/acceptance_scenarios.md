@@ -2097,7 +2097,7 @@ Forbidden:
 
 ### M1-RP-035 Real Historical Direction Evidence To Setup Flow Gate
 
-Related issues: `INN-88`, `INN-89`, `INN-90`, `INN-91`, `INN-92`
+Related issues: `INN-88`, `INN-89`, `INN-90`, `INN-91`, `INN-92`, `INN-94`
 
 Purpose:
 
@@ -2143,10 +2143,32 @@ PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --r
 PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --dataset-id m1-user-nq-06-26-1m-realdata-bearish-mss-slice --snapshot-source detector --plan-source structured --compact
 ```
 
+Setup evidence dataset smoke probes after `INN-94`:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id m1-user-nq-06-26-1m-realdata-unicorn-setup-evidence-slice --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --dataset-id m1-user-nq-06-26-1m-realdata-ote-setup-evidence-slice --snapshot-source detector --plan-source structured --compact
+```
+
 `INN-89` introduced the explicit sanitized directional candidate dataset
 `m1-user-nq-06-26-1m-realdata-bearish-mss-slice` at
 `tests/fixtures/replay_data/local_historical_nq_06_26_1m_realdata_bearish_mss_slice.csv`.
 It remains an opt-in dataset id; the default 20-row dataset is not silently replaced.
+
+`INN-94` introduced two opt-in sanitized setup evidence datasets from the same user-provided raw
+`NQ_06-26_1M.csv`. The raw `Timestamp` is treated as `America/New_York` close label, so repo
+fixture `ts_utc` stores close label minus one minute, converted to UTC open time.
+
+- `m1-user-nq-06-26-1m-realdata-unicorn-setup-evidence-slice` stores 21 closed candles at
+  `2026-03-20T01:05:00Z` -> `2026-03-20T01:25:00Z`
+  (`2026-03-19 21:06:00 EDT` -> `21:26:00 EDT` close labels). It reaches `TradeReview` for
+  Unicorn with bearish `current_direction`, confirmed bearish `fvg`, `order_block`, `mss`,
+  `displacement`, prior bullish `liquidity_sweep`, and bearish `ssl` DOL.
+- `m1-user-nq-06-26-1m-realdata-ote-setup-evidence-slice` stores 31 closed candles at
+  `2026-03-20T01:38:00Z` -> `2026-03-20T02:08:00Z`
+  (`2026-03-19 21:39:00 EDT` -> `22:09:00 EDT` close labels). It reaches `TradeReview` for
+  OTE with bearish `current_direction`, confirmed bearish `ote_zone`, overlapping bearish `fvg`,
+  confirmed bearish `mss`, and bearish `ssl` DOL.
 
 Required evidence after `INN-92`:
 
@@ -2160,6 +2182,9 @@ Required evidence after `INN-92`:
   then fails closed at setup-specific evidence gaps:
   Unicorn lacks `confirmed bullish/bearish fvg` and `confirmed prior liquidity_sweep`; OTE lacks
   `confirmed ote_zone` and `confirmed fvg or order_block overlapping ote_zone`.
+- The explicit setup evidence datasets reach `candidate / risk / order / execution / position /
+  review` using detector-backed snapshot plus structured plan; they are not default data and do not
+  change the documented negative boundary for the older directional MSS slice.
 - `current_direction` evidence, if present, is traceable to closed candles and public detector /
   snapshot evidence such as directional MSS / BOS / continuation / shift refs. It must not be
   inferred from plan direction, setup expectations, fixture id or test name.

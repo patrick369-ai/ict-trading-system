@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from ict_trader.data_pipeline.models import Timeframe
 from ict_trader.market_structure import (
@@ -15,13 +15,16 @@ from ict_trader.market_structure import (
     project_fvg,
     project_legacy_events,
     project_liquidity_pool,
+    project_liquidity_sweep,
+    project_order_block,
+    project_ote_zone,
 )
 from ict_trader.pda_engine import (
+    FVG,
     BreakerBlock,
     BreakerState,
     Displacement,
     DisplacementState,
-    FVG,
     FVGDirection,
     FVGState,
     FVGStrength,
@@ -30,6 +33,11 @@ from ict_trader.pda_engine import (
     LiquidityPoolType,
     LiquiditySweep,
     LiquiditySweepState,
+    OBFormationType,
+    OBState,
+    OrderBlock,
+    OTEZone,
+    OTEZoneState,
     StructureEvent,
     StructureEventState,
     StructureEventType,
@@ -117,7 +125,7 @@ def _structure_event() -> StructureEvent:
     )
 
 
-def _sweep(pool_id) -> LiquiditySweep:
+def _sweep(pool_id: UUID) -> LiquiditySweep:
     return LiquiditySweep(
         parent_pool_id=pool_id,
         symbol="MNQ",
@@ -129,6 +137,45 @@ def _sweep(pool_id) -> LiquiditySweep:
         swept_bar_low=Decimal("100"),
         swept_by_bar_close=False,
         state=LiquiditySweepState.ACTIVE,
+    )
+
+
+def _order_block(state: OBState = OBState.ACTIVE) -> OrderBlock:
+    return OrderBlock(
+        symbol="MNQ",
+        timeframe=Timeframe.M1,
+        direction=FVGDirection.BEARISH,
+        formation_type=OBFormationType.REVERSAL,
+        cluster_first_ts=_T0 + timedelta(minutes=3),
+        cluster_last_ts=_T0 + timedelta(minutes=3),
+        cluster_size=1,
+        high=Decimal("101"),
+        low=Decimal("99"),
+        cluster_last_open=Decimal("100"),
+        displacement_id=uuid4(),
+        displacement_bar_ts=_T0 + timedelta(minutes=5),
+        displacement_bar_close=Decimal("98"),
+        state=state,
+        state_history=[(state, _T0 + timedelta(minutes=5))],
+    )
+
+
+def _ote_zone(state: OTEZoneState = OTEZoneState.ACTIVE) -> OTEZone:
+    return OTEZone(
+        symbol="MNQ",
+        timeframe=Timeframe.M1,
+        direction=FVGDirection.BEARISH,
+        leg_start_swing_idx=2,
+        leg_start_ts=_T0 + timedelta(minutes=2),
+        leg_start_price=Decimal("110"),
+        leg_end_swing_idx=8,
+        leg_end_ts=_T0 + timedelta(minutes=8),
+        leg_end_price=Decimal("90"),
+        top=Decimal("105.8"),
+        bottom=Decimal("102.4"),
+        sweet_spot_price=Decimal("104.1"),
+        state=state,
+        state_history=[(state, _T0 + timedelta(minutes=8))],
     )
 
 
@@ -164,6 +211,49 @@ def test_liquidity_pool_projection_maps_swept_to_recent_consumed_event() -> None
     assert event.price_level == Decimal("105")
 
 
+def test_setup_evidence_projection_preserves_snapshot_visible_shape() -> None:
+    pool = _pool()
+    sweep = _sweep(pool.id).transition(
+        LiquiditySweepState.CLASSIFIED,
+        _T0 + timedelta(minutes=8),
+        classified_ts=_T0 + timedelta(minutes=8),
+        had_reversal=True,
+        reversal_close_through_level=True,
+        reversal_bar_ts=_T0 + timedelta(minutes=7),
+    )
+
+    sweep_event = project_liquidity_sweep(sweep)
+    order_block_event = project_order_block(_order_block())
+    ote_event = project_ote_zone(_ote_zone())
+
+    assert sweep_event.family == EventFamily.LIQUIDITY
+    assert sweep_event.event_type == "liquidity_sweep"
+    assert sweep_event.status == EventStatus.CONFIRMED
+    assert len(sweep_event.source_refs) == 1
+    assert sweep_event.source_refs[0].kind == "bsl"
+    assert sweep_event.source_refs[0].id == pool.id
+    assert sweep_event.quality_flags["had_reversal"] is True
+    assert sweep_event.price_level == Decimal("105")
+
+    assert order_block_event.family == EventFamily.PDA
+    assert order_block_event.event_type == "order_block"
+    assert order_block_event.status == EventStatus.CONFIRMED
+    assert order_block_event.direction == Direction.BEARISH
+    assert order_block_event.price_zone is not None
+    assert order_block_event.price_zone.top == Decimal("101")
+    assert order_block_event.price_zone.bottom == Decimal("99")
+    assert order_block_event.quality_flags["formation_type"] == "reversal"
+
+    assert ote_event.family == EventFamily.PDA
+    assert ote_event.event_type == "ote_zone"
+    assert ote_event.status == EventStatus.CONFIRMED
+    assert ote_event.direction == Direction.BEARISH
+    assert ote_event.price_zone is not None
+    assert ote_event.price_zone.top == Decimal("105.8")
+    assert ote_event.price_zone.bottom == Decimal("102.4")
+    assert ote_event.price_zone.ce == Decimal("104.1")
+
+
 def test_required_m1_event_set_can_be_projected() -> None:
     pool = _pool()
     events = project_legacy_events(
@@ -178,8 +268,6 @@ def test_required_m1_event_set_can_be_projected() -> None:
     )
 
     by_type = {event.event_type: event for event in events}
-    assert {"fvg", "breaker_block", "mss", "displacement", "bsl", "liquidity_sweep"} <= set(
-        by_type
-    )
+    assert {"fvg", "breaker_block", "mss", "displacement", "bsl", "liquidity_sweep"} <= set(by_type)
     assert by_type["breaker_block"].family == EventFamily.PDA
     assert by_type["breaker_block"].status == EventStatus.CONFIRMED

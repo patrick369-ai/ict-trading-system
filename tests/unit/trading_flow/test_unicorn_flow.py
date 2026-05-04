@@ -4,16 +4,19 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+from typing import cast
 from uuid import uuid4
 
 from ict_trader.entry_engine import SetupModel
-from ict_trader.market_state import MarketStateSnapshot
+from ict_trader.market_state import MarketStateSnapshot, build_market_state_snapshot
 from ict_trader.market_structure import Direction, EntityRef
 from ict_trader.order_engine import OrderIntentStatus, build_order_intent
 from ict_trader.planning import RiskBudget, TradingPlan, run_unicorn_trading_flow
 from ict_trader.risk_engine import RiskDecision, RiskDecisionStatus
 from ict_trader.setup_engine import SetupDecisionStatus
 from tests.fixtures.m1_unicorn_replay import m1_unicorn_bullish_replay_fixture
+
+_UNSET_DOL = object()
 
 
 def test_unicorn_flow_without_plan_fails_closed() -> None:
@@ -68,6 +71,45 @@ def test_unicorn_flow_unresolved_plan_dol_ref_fails_closed() -> None:
     assert any("draw_on_liquidity EntityRef" in reason for reason in result.rejection_reasons)
 
 
+def test_unicorn_flow_missing_plan_dol_fails_closed() -> None:
+    snapshot = _snapshot()
+    plan = _plan(snapshot, draw_on_liquidity=None)
+
+    result = run_unicorn_trading_flow(snapshot, plan)
+
+    assert result.setup_decision is not None
+    assert result.setup_decision.status == SetupDecisionStatus.NOT_APPLICABLE
+    assert result.trade_candidate is None
+    assert result.order_intent is None
+    assert "TradingPlan.draw_on_liquidity is required" in result.rejection_reasons
+
+
+def test_unicorn_flow_missing_fvg_fails_closed() -> None:
+    snapshot = _snapshot_without_events("fvg")
+    plan = _plan(snapshot)
+
+    result = run_unicorn_trading_flow(snapshot, plan)
+
+    assert result.setup_decision is not None
+    assert result.setup_decision.status == SetupDecisionStatus.NOT_APPLICABLE
+    assert result.trade_candidate is None
+    assert result.order_intent is None
+    assert "confirmed bullish/bearish fvg" in result.rejection_reasons
+
+
+def test_unicorn_flow_missing_prior_liquidity_sweep_fails_closed() -> None:
+    snapshot = _snapshot_without_events("liquidity_sweep")
+    plan = _plan(snapshot)
+
+    result = run_unicorn_trading_flow(snapshot, plan)
+
+    assert result.setup_decision is not None
+    assert result.setup_decision.status == SetupDecisionStatus.NOT_APPLICABLE
+    assert result.trade_candidate is None
+    assert result.order_intent is None
+    assert "confirmed prior liquidity_sweep" in result.rejection_reasons
+
+
 def test_unicorn_flow_session_not_allowed_fails_closed() -> None:
     snapshot = _snapshot()
     plan = _plan(snapshot, allowed_sessions=["NY_AM"])
@@ -79,8 +121,7 @@ def test_unicorn_flow_session_not_allowed_fails_closed() -> None:
     assert result.trade_candidate is None
     assert result.order_intent is None
     assert any(
-        "current session LONDON is not allowed" in reason
-        for reason in result.rejection_reasons
+        "current session LONDON is not allowed" in reason for reason in result.rejection_reasons
     )
 
 
@@ -161,16 +202,34 @@ def _snapshot() -> MarketStateSnapshot:
     return m1_unicorn_bullish_replay_fixture().build_snapshot()
 
 
+def _snapshot_without_events(*event_types: str) -> MarketStateSnapshot:
+    fixture = m1_unicorn_bullish_replay_fixture()
+    return build_market_state_snapshot(
+        symbol=fixture.symbol,
+        as_of=fixture.as_of,
+        base_timeframe=fixture.base_timeframe,
+        data_watermark=fixture.data_watermark,
+        events=[event for event in fixture.detector_events if event.event_type not in event_types],
+        recent_candles=fixture.recent_candles,
+    )
+
+
 def _plan(
     snapshot: MarketStateSnapshot,
     *,
     allowed_directions: list[Direction] | None = None,
     allowed_setups: list[SetupModel] | None = None,
     allowed_sessions: list[str] | None = None,
-    draw_on_liquidity: EntityRef | Decimal | None = None,
+    draw_on_liquidity: EntityRef | Decimal | None | object = _UNSET_DOL,
     allow_new_positions: bool = True,
     no_trade_conditions: list[str] | None = None,
 ) -> TradingPlan:
+    plan_dol: EntityRef | Decimal | None
+    if draw_on_liquidity is _UNSET_DOL:
+        plan_dol = snapshot.liquidity_map.nearest_bsl
+    else:
+        plan_dol = cast(EntityRef | Decimal | None, draw_on_liquidity)
+
     return TradingPlan(
         symbol=snapshot.symbol,
         trading_date=snapshot.as_of.date(),
@@ -179,11 +238,7 @@ def _plan(
         ),
         allowed_setups=[SetupModel.UNICORN] if allowed_setups is None else allowed_setups,
         allowed_sessions=["NY"] if allowed_sessions is None else allowed_sessions,
-        draw_on_liquidity=(
-            snapshot.liquidity_map.nearest_bsl
-            if draw_on_liquidity is None
-            else draw_on_liquidity
-        ),
+        draw_on_liquidity=plan_dol,
         no_trade_conditions=no_trade_conditions or [],
         risk_budget=RiskBudget(
             max_risk_pct_per_trade=Decimal("1"),

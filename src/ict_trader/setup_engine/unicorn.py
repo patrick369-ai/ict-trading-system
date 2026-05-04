@@ -4,11 +4,18 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from ..core import SetupModel
 from ..market_state.models import MarketStateSnapshot
-from ..market_structure.models import Direction, EntityRef, EventStatus, MarketStructureEvent
+from ..market_structure.models import (
+    Direction,
+    EntityRef,
+    EventFamily,
+    EventStatus,
+    MarketStructureEvent,
+)
 from .models import SetupDecision, SetupDecisionStatus
 
 if TYPE_CHECKING:
@@ -42,9 +49,8 @@ def decide_unicorn_setup(
         invalidation.extend(
             f"no_trade_condition: {condition}" for condition in plan.no_trade_conditions
         )
-    _validate_plan_draw_on_liquidity(snapshot, plan, missing)
-
     direction = _select_direction(snapshot, plan, missing, invalidation)
+    plan_target = _resolve_plan_draw_on_liquidity(snapshot, plan, direction, missing)
     evidence: list[EntityRef] = []
     if direction is not None:
         visible_events = [*snapshot.active_events, *snapshot.recent_events]
@@ -87,7 +93,15 @@ def decide_unicorn_setup(
 
         evidence = _dedupe_refs(
             event.ref
-            for event in (fvg, reaction, shift, displacement, sweep, target_liquidity)
+            for event in (
+                fvg,
+                reaction,
+                shift,
+                displacement,
+                sweep,
+                target_liquidity,
+                plan_target,
+            )
             if event is not None
         )
         if sweep is not None:
@@ -143,16 +157,65 @@ def _select_direction(
     return snapshot_direction
 
 
-def _validate_plan_draw_on_liquidity(
+def _resolve_plan_draw_on_liquidity(
     snapshot: MarketStateSnapshot,
     plan: TradingPlan,
+    direction: Direction | None,
     missing: list[str],
-) -> None:
+) -> MarketStructureEvent | None:
     target = plan.draw_on_liquidity
-    if isinstance(target, EntityRef) and snapshot.resolve_ref(target) is None:
-        missing.append(
-            "TradingPlan.draw_on_liquidity EntityRef cannot be resolved in MarketStateSnapshot"
-        )
+    if target is None:
+        missing.append("TradingPlan.draw_on_liquidity is required")
+        return None
+
+    event: MarketStructureEvent | None
+    if isinstance(target, EntityRef):
+        event = snapshot.resolve_ref(target)
+        if event is None:
+            missing.append(
+                "TradingPlan.draw_on_liquidity EntityRef cannot be resolved in MarketStateSnapshot"
+            )
+            return None
+    else:
+        event = _resolve_decimal_target(snapshot, target)
+        if event is None:
+            missing.append(
+                "TradingPlan.draw_on_liquidity Decimal cannot be traced to MarketStateSnapshot"
+            )
+            return None
+
+    if event.status != EventStatus.CONFIRMED:
+        missing.append("TradingPlan.draw_on_liquidity must reference confirmed liquidity/key_level")
+        return None
+    if event.family not in {EventFamily.LIQUIDITY, EventFamily.KEY_LEVEL}:
+        missing.append("TradingPlan.draw_on_liquidity must reference liquidity/key_level")
+        return None
+    if direction is not None and event.direction not in {None, direction}:
+        missing.append("TradingPlan.draw_on_liquidity direction conflicts with setup direction")
+        return None
+    return event
+
+
+def _resolve_decimal_target(
+    snapshot: MarketStateSnapshot,
+    target: Decimal,
+) -> MarketStructureEvent | None:
+    matches = [
+        event
+        for event in [*snapshot.active_events, *snapshot.recent_events]
+        if event.family in {EventFamily.LIQUIDITY, EventFamily.KEY_LEVEL}
+        and _event_has_price(event, target)
+    ]
+    if not matches:
+        return None
+    return max(matches, key=lambda event: event.confirmed_at or event.formed_at)
+
+
+def _event_has_price(event: MarketStructureEvent, target: Decimal) -> bool:
+    if event.price_level == target:
+        return True
+    zone = event.price_zone
+    return zone is not None and target in {zone.top, zone.bottom, zone.ce}
 
 
 def _latest_confirmed_event(
@@ -185,11 +248,7 @@ def _target_liquidity(
     if ref is None:
         return None
     event = snapshot.resolve_ref(ref)
-    if (
-        event is None
-        or event.status != EventStatus.CONFIRMED
-        or event.direction != direction
-    ):
+    if event is None or event.status != EventStatus.CONFIRMED or event.direction != direction:
         return None
     return event
 

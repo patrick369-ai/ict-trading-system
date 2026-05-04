@@ -121,6 +121,75 @@ def test_builder_creates_resolvable_snapshot_refs() -> None:
     assert events[9] in snapshot.recent_events
 
 
+def test_builder_exposes_setup_evidence_events_through_public_snapshot_boundary() -> None:
+    fvg = _event(
+        "fvg",
+        EventFamily.PDA,
+        1,
+        direction=Direction.BEARISH,
+        price_zone=PriceZone(top=Decimal("105"), bottom=Decimal("103"), ce=Decimal("104")),
+    )
+    order_block = _event(
+        "order_block",
+        EventFamily.PDA,
+        2,
+        direction=Direction.BEARISH,
+        price_zone=PriceZone(top=Decimal("106"), bottom=Decimal("102"), ce=Decimal("104")),
+    )
+    active_ote = _event(
+        "ote_zone",
+        EventFamily.PDA,
+        3,
+        direction=Direction.BEARISH,
+        price_zone=PriceZone(top=Decimal("106"), bottom=Decimal("102"), ce=Decimal("104")),
+    )
+    consumed_ote = _event(
+        "ote_zone",
+        EventFamily.PDA,
+        4,
+        status=EventStatus.CONSUMED,
+        direction=Direction.BEARISH,
+        price_zone=PriceZone(top=Decimal("108"), bottom=Decimal("104"), ce=Decimal("106")),
+    )
+    sweep = _event(
+        "liquidity_sweep",
+        EventFamily.LIQUIDITY,
+        5,
+        direction=Direction.BULLISH,
+        price_level=Decimal("110"),
+    )
+
+    snapshot = build_market_state_snapshot(
+        symbol="MNQ",
+        as_of=_T0 + timedelta(minutes=6),
+        base_timeframe=Timeframe.M1,
+        data_watermark=_T0 + timedelta(minutes=6),
+        events=[fvg, order_block, active_ote, consumed_ote, sweep],
+        latest_price=Decimal("104"),
+    )
+
+    visible_events = [*snapshot.active_events, *snapshot.recent_events]
+    assert {event.event_type for event in visible_events} == {
+        "fvg",
+        "liquidity_sweep",
+        "order_block",
+        "ote_zone",
+    }
+    assert snapshot.resolve_ref(fvg.ref) == fvg
+    assert snapshot.resolve_ref(order_block.ref) == order_block
+    assert snapshot.resolve_ref(active_ote.ref) == active_ote
+    assert snapshot.resolve_ref(consumed_ote.ref) == consumed_ote
+    assert snapshot.resolve_ref(sweep.ref) == sweep
+
+    assert snapshot.structure_map.active_fvgs == [fvg.ref]
+    assert snapshot.structure_map.active_order_blocks == [order_block.ref]
+    assert active_ote.ref in snapshot.timeframe_states[Timeframe.M1].active_pda_refs
+    assert consumed_ote in snapshot.recent_events
+    assert sweep.ref in snapshot.timeframe_states[Timeframe.M1].active_liquidity_refs
+    assert sweep.ref in snapshot.liquidity_map.recently_swept
+    assert find_unresolved_snapshot_refs(snapshot) == []
+
+
 def test_unresolved_visible_refs_fail_invariant() -> None:
     missing_ref = EntityRef(kind="fvg", id=uuid4(), context="market_structure")
     snapshot = MarketStateSnapshot(

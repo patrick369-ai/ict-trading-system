@@ -715,3 +715,107 @@ No-go:
 - No plan direction, fixture/manual snapshot, manual plan or fallback provider pretending to be
   detector-backed directional setup readiness.
 - No claim that local historical validation equals production readiness.
+
+## 16. INN-93 Seventeenth-Batch Setup-Specific Evidence Governance
+
+Activity Actor: `ict-architecture-lead`
+
+Current task time confirmed: 2026-05-04 20:17:13 CST /
+`2026-05-04T20:17:13+08:00`
+
+Issue:
+
+- `INN-93`: `[M1][LEAD] 第十七批setup-specific evidence链路规划与职责同步`
+- Owner: `ict-architecture-lead`
+- Branch: `agent/ict-architecture-lead/7fb1b69f`
+- Baseline: `651f282` (`Close real K-line direction QA boundary`)
+
+Current real-data truth:
+
+```text
+explicit local_historical bearish MSS dataset
+  -> closed Candle stream
+  -> detector-backed MarketStateSnapshot
+  -> snapshot-visible DOL + directional MSS evidence
+  -> structured TradingPlan accepted
+  -> [setup] setup-specific evidence gap
+```
+
+The default fifteenth-batch 20-row dataset still fails closed at:
+
+```text
+[setup] MarketStateSnapshot.structure_map.current_direction is not directional
+```
+
+The explicit directional dataset is:
+
+- `dataset_id=m1-user-nq-06-26-1m-realdata-bearish-mss-slice`
+- `data_slice_path=tests/fixtures/replay_data/local_historical_nq_06_26_1m_realdata_bearish_mss_slice.csv`
+- It proves DOL + bearish MSS, not Unicorn / OTE setup readiness.
+
+Current setup-specific gaps:
+
+- Unicorn: `[setup] confirmed bullish/bearish fvg; confirmed prior liquidity_sweep`
+- OTE: `[setup] confirmed ote_zone; confirmed fvg or order_block overlapping ote_zone`
+
+Seventeenth-batch issue split:
+
+- `INN-94` (`ict-qa-replay`): locate minimal real NQ setup evidence windows and, if valid, submit
+  sanitized minimal slices / manifests / focused acceptance. It must not modify detector, setup,
+  planning, risk, order, position or production semantics, and must not commit full raw CSV.
+- `INN-95` (`ict-market-structure`): expose FVG, `liquidity_sweep`, `order_block` and OTE evidence
+  to `MarketStateSnapshot` through existing public contracts, or file blocker / CCR. It must not
+  implement setup evaluator, TradingPlan provider, risk / order / runner, or hard-code fixture
+  outcomes.
+- `INN-96` (`ict-trading-flow`): define the Unicorn / OTE setup evaluator evidence contract and
+  downstream boundary. It must consume only snapshot-visible evidence and `TradingPlan`, and must not
+  read detector private state or bypass `RiskDecision`.
+
+Dependency order:
+
+1. `INN-94`, `INN-95` and the read-only contract-mapping part of `INN-96` may run in parallel.
+2. Real-data setup capability may be claimed only after `INN-94` supplies a valid explicit dataset
+   and `INN-95` exposes required evidence through public snapshot surfaces, or after blockers are
+   resolved.
+3. Candidate / risk / order / execution / position / review verification is allowed only after at
+   least one real or sanitized dataset produces `SetupDecision.status="confirmed"` without manual
+   snapshot / manual plan / hard-coded evidence.
+4. If the chain moves past `[setup]`, Main Session Codex should create a separate QA closure issue
+   before declaring the seventeenth batch done.
+
+Acceptance口径:
+
+- Repo-local Unicorn / OTE fixture smoke must not regress.
+- Dataset selection must be explicit; the default local historical dataset cannot be silently
+  replaced.
+- Unicorn requires snapshot-visible confirmed direction-compatible `fvg` plus confirmed prior
+  `liquidity_sweep`, both resolvable through `EntityRef`.
+- OTE requires snapshot-visible active / confirmed `ote_zone` plus confirmed `fvg` or `order_block`
+  with explainable price-zone overlap; new overlap relation semantics require CCR first.
+- `audit_stage_statuses["setup"]="pass"` remains object capture only. Business failure / success is
+  expressed through `failure_stage`, `skip_reason`, `flow_rejection_reasons`,
+  `audit_stage_subject_statuses`, `setup_decision_status` and downstream object presence.
+- Summary metadata must not claim realtime / live / broker / production readiness.
+
+CCR judgment:
+
+- No CCR is needed at planning time if agents reuse existing `Candle`, `CandleSeries`,
+  `MarketStructureEvent`, `MarketStateSnapshot`, `StructureMap.current_direction`, `EntityRef`,
+  `PriceZone`, `TradingPlan`, `SetupDecision`, `TradeCandidate`, `RiskDecision`, `OrderIntent`,
+  `M1BarDrivenRunner` and `EntrySetupSmokeSummary` semantics.
+- CCR / blocker is required before adding contract-facing fields / statuses, setup evidence status,
+  overlap relation model, provider signatures, failure-stage enum values, runner summary fields,
+  direction taxonomy, confidence / ambiguity semantics, realtime adapter states, or any raw candle /
+  detector private / free-text / vendor / broker evidence path into core M1 contracts.
+
+No-go:
+
+- No realtime feed, Databento implementation, TradingView realtime, MCP realtime, broker feed,
+  broker adapter, external API / LLM, credentials, account permission, trading permission or real
+  orders.
+- No full raw user CSV in repo; only repo-local sanitized minimal slices / manifests may be
+  committed.
+- No hard-coded FVG, sweep, OTE zone, order block, DOL, direction, setup allow-list, risk decision,
+  order intent or downstream lifecycle.
+- No manual snapshot, manual plan or fallback provider pretending to be detector-backed
+  setup-specific real-data readiness.
