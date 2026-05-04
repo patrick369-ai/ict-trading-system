@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v28 through `INN-107`; nineteenth-batch closed-bar interface QA closure closed
+Status: Draft v29 through `INN-113`; twentieth-batch setup evidence acceleration QA closure closed
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -22,6 +22,101 @@ Status: Draft v28 through `INN-107`; nineteenth-batch closed-bar interface QA cl
 contract 变更，先提交 Contract Change Request。
 
 ## 2. Gate 命令与 Regression Matrix
+
+第二十批 `INN-113` real setup evidence acceleration QA closure focused command:
+
+```bash
+PYTHONPATH=src:. python -m pytest tests/unit/data_pipeline/test_local_historical_bar_stream.py tests/unit/replay/test_bar_driven_runner.py tests/unit/replay/test_entry_setup_smoke.py tests/unit/market_structure/test_detector_stack.py tests/unit/market_state/test_detector_backed_hydration.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_entry_setup_smoke_gate.py tests/acceptance/test_m1_real_historical_setup_validation_gate.py -q
+```
+
+Latest `INN-113` local verification during 2026-05-04 23:01 CST session:
+this command passed with `120 passed, 1 warning`。保留的 warning 是既有
+`PytestConfigWarning: Unknown config option: asyncio_mode`。
+
+该 command 覆盖第二十批 closure surface：
+
+- `ClosedBarSourceStream` / `M1ClosedBarInput` 对 NQ / ES / YM explicit setup evidence
+  datasets 的 closed-bar replay path。
+- `M1BarDrivenRunner.run_pseudo_live()` 与 direct batch final business boundary equivalence，
+  包含 NQ 既有 Unicorn / OTE setup evidence 以及 ES / YM 新 Unicorn / OTE setup evidence
+  datasets；比较时只忽略 generated object ids 等非业务随机字段。
+- detector-backed `MarketStateSnapshot` public evidence：directional `mss`、`displacement`、
+  confirmed `fvg`、`order_block`、`liquidity_sweep`、`ote_zone`、`ssl` DOL / target 和
+  resolvable refs。
+- structured `TradingPlan` provider 只消费 snapshot-visible DOL、caller-injected session、
+  allowed setup / direction；不从 raw candles、dataset id、fixture id、instrument name 或
+  Structure private state 反推 plan。
+- Unicorn / OTE setup evidence 到 `SetupDecision.confirmed` 后，继续经过 `TradeCandidate`、
+  `RiskDecision.approved`、`OrderIntent.ready`、paper-sim `ExecutionReport.filled`、
+  `PositionState.open` 和 `TradeReview` skeleton。
+- 旧 default NQ 20-row dataset 与 ES / YM smoke datasets 保留 `[setup]
+  MarketStateSnapshot.structure_map.current_direction is not directional` negative boundary。
+
+第二十批 manual CLI probes:
+
+```bash
+PYTHONPATH=src:. python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id m1-user-nq-06-26-1m-realdata-unicorn-setup-evidence-slice --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src:. python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --dataset-id m1-user-nq-06-26-1m-realdata-ote-setup-evidence-slice --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src:. python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id m1-user-es-06-26-1m-realdata-unicorn-ote-setup-evidence-slice --snapshot-source detector --plan-source structured --runner-mode pseudo_live --compact
+PYTHONPATH=src:. python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --dataset-id m1-user-es-06-26-1m-realdata-unicorn-ote-setup-evidence-slice --snapshot-source detector --plan-source structured --runner-mode pseudo_live --compact
+PYTHONPATH=src:. python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id m1-user-ym-06-26-1m-realdata-unicorn-ote-setup-evidence-slice --snapshot-source detector --plan-source structured --runner-mode pseudo_live --compact
+PYTHONPATH=src:. python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --dataset-id m1-user-ym-06-26-1m-realdata-unicorn-ote-setup-evidence-slice --snapshot-source detector --plan-source structured --runner-mode pseudo_live --compact
+```
+
+Expected results:
+
+- All explicit setup evidence probes return exit code `0` with `failure_stage=null`,
+  `setup_decision_status="confirmed"`、`risk_status="approved"`、`order_status="ready"`、
+  `execution_status="filled"`、`position_status="open"` and a `review_id`。
+- NQ / ES / YM explicit setup evidence datasets are only offline closed-bar local historical
+  evidence. They are not realtime, live, broker, production or full backtest readiness.
+
+Negative probes that must remain in the regression surface:
+
+```bash
+PYTHONPATH=src:. python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src:. python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id m1-user-es-06-26-1m-realdata-smoke-slice --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src:. python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id m1-user-ym-06-26-1m-realdata-smoke-slice --snapshot-source detector --plan-source structured --compact
+```
+
+Expected negative results:
+
+- All three probes return exit code `1` at `failure_stage="setup"` with
+  `skip_reason="[setup] MarketStateSnapshot.structure_map.current_direction is not directional"`。
+- No `candidate_id`, `risk_status`, `order_status`, `execution_status`, `position_status` or
+  `review_id` is produced.
+
+第二十批 data source profile and sanitized datasets:
+
+| Symbol | Raw file | Raw rows | Sanitized setup evidence dataset id | Slice rows | Farthest stage |
+| --- | --- | --- | --- | --- | --- |
+| NQ | `/mnt/c/Users/Patrick/Downloads/NQ_06-26_1M.csv` | 88,979 | `m1-user-nq-06-26-1m-realdata-unicorn-setup-evidence-slice` / `m1-user-nq-06-26-1m-realdata-ote-setup-evidence-slice` | 21 / 31 | review |
+| ES | `/mnt/c/Users/Patrick/Downloads/ES_06-26_1M.csv` | 88,985 | `m1-user-es-06-26-1m-realdata-unicorn-ote-setup-evidence-slice` | 31 | review |
+| YM | `/mnt/c/Users/Patrick/Downloads/YM_06-26_1M.csv` | 88,121 | `m1-user-ym-06-26-1m-realdata-unicorn-ote-setup-evidence-slice` | 31 | review |
+
+Timezone / close-label policy: raw `Timestamp` is `America/New_York` close label; sanitized
+`ts_utc` stores close label minus one minute converted to UTC open timestamp. Repo does not contain
+full raw NQ / ES / YM CSV files, only sanitized minimal slices / manifest entries.
+
+第二十批 focused regression matrix:
+
+| Stage | Primary local command | Coverage | Failure owner / first check |
+| --- | --- | --- | --- |
+| data | `python -m pytest tests/unit/data_pipeline/test_local_historical_bar_stream.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py` | NQ / ES / YM repo-local sanitized slices, manifest source traceability, closed-only stream, sequence, watermark and `as_of` | raw profile handoff, manifest dataset id, canonical UTC open timestamp, duplicate / continuity policy |
+| replay / pseudo-live | `python -m pytest tests/unit/replay/test_bar_driven_runner.py tests/unit/replay/test_entry_setup_smoke.py` | `batch` vs `pseudo_live` final business boundary equivalence; malformed step / no-lookahead guards | `M1ClosedBarInput`, runner history boundary, snapshot watermark / `as_of` |
+| snapshot / structure | `python -m pytest tests/unit/market_structure/test_detector_stack.py tests/unit/market_state/test_detector_backed_hydration.py` | detector-backed public evidence for direction, FVG, order block, MSS, displacement, liquidity sweep, OTE zone and DOL | detector stack config, public `MarketStructureEvent` refs, `MarketStateSnapshot` hydration |
+| plan | `python -m pytest tests/unit/replay/test_entry_setup_smoke.py tests/acceptance/test_m1_real_historical_setup_validation_gate.py` | structured plan from snapshot-visible DOL, explicit allowed setup / direction, no raw candle or dataset-id inference | `DeterministicTradingPlanProvider`, `TradingPlan.symbol`, DOL refs |
+| setup through review | `python -m pytest tests/acceptance/test_m1_real_historical_setup_validation_gate.py` | NQ / ES / YM explicit setup evidence reaches review; old default / smoke datasets stop before downstream trade objects | setup evidence, risk / order / execution / position / review traceability |
+
+`CCR-0004` remains `Proposed` after `INN-113` closure. The accepted current boundary is:
+
+- no authoritative instrument registry / session calendar / rollover production implementation;
+- no default multi-symbol tick-size, point-value, mini / micro equivalence, holiday, maintenance or
+  rollover policy beyond explicit local test config;
+- no realtime feed、recorded-live network capture、Databento implementation、TradingView realtime、
+  MCP realtime、broker feed、TV paper broker、Tradovate、external API / LLM、credentials、account
+  permission、trading permission 或真实订单；
+- no full raw NQ / ES / YM CSV in repo; only sanitized minimal local fixtures / manifests。
 
 第十九批 `INN-107` closed-bar interface QA closure focused command:
 
@@ -1113,6 +1208,59 @@ Observed acceptance surface after `INN-98`:
 - no realtime feed, Databento, broker, external API / LLM, credentials, account permission,
   trading permission, full backtest or real order readiness is implied.
 
+### 3.8 Twentieth-Batch NQ / ES / YM Setup Evidence QA Closure Summary
+
+`INN-113` closes the twentieth-batch acceptance / runbook boundary after `INN-109` through
+`INN-112` extended explicit real setup evidence beyond NQ and into ES / YM:
+
+```text
+explicit local_historical setup evidence dataset
+  -> closed Candle stream
+  -> detector-backed MarketStateSnapshot
+  -> structured TradingPlan accepted
+  -> SetupDecision confirmed
+  -> TradeCandidate
+  -> RiskDecision approved
+  -> OrderIntent ready
+  -> paper-sim ExecutionReport filled
+  -> PositionState open
+  -> TradeReview skeleton
+```
+
+Recovery point:
+
+- NQ Unicorn dataset id:
+  `m1-user-nq-06-26-1m-realdata-unicorn-setup-evidence-slice`
+  (`tests/fixtures/replay_data/local_historical_nq_06_26_1m_realdata_unicorn_setup_evidence_slice.csv`),
+  21 closed candles, `as_of=2026-03-20T01:26:00Z`.
+- NQ OTE dataset id:
+  `m1-user-nq-06-26-1m-realdata-ote-setup-evidence-slice`
+  (`tests/fixtures/replay_data/local_historical_nq_06_26_1m_realdata_ote_setup_evidence_slice.csv`),
+  31 closed candles, `as_of=2026-03-20T02:09:00Z`.
+- ES Unicorn / OTE dataset id:
+  `m1-user-es-06-26-1m-realdata-unicorn-ote-setup-evidence-slice`
+  (`tests/fixtures/replay_data/local_historical_es_06_26_1m_realdata_unicorn_ote_setup_evidence_slice.csv`),
+  31 closed candles, `as_of=2025-12-18T02:05:00Z`.
+- YM Unicorn / OTE dataset id:
+  `m1-user-ym-06-26-1m-realdata-unicorn-ote-setup-evidence-slice`
+  (`tests/fixtures/replay_data/local_historical_ym_06_26_1m_realdata_unicorn_ote_setup_evidence_slice.csv`),
+  31 closed candles, `as_of=2025-12-18T02:41:00Z`.
+
+Observed acceptance surface after `INN-113`:
+
+- NQ / ES / YM explicit setup evidence datasets reach `TradeReview` for their expected setup
+  families with `failure_stage=null`.
+- `tests/acceptance/test_m1_real_historical_setup_validation_gate.py` covers `batch` and
+  `pseudo_live` runner modes for explicit setup evidence datasets.
+- `tests/unit/replay/test_bar_driven_runner.py` covers direct batch vs `pseudo_live` final business
+  boundary equivalence for NQ / ES / YM setup evidence paths.
+- Old default NQ 20-row dataset and ES / YM smoke datasets remain `[setup] current_direction is not
+  directional` negative boundaries and produce no downstream trade objects.
+- `CCR-0004` remains `Proposed`; this closure does not accept registry / calendar / rollover /
+  point-value production contracts.
+- No realtime feed, Databento, broker, external API / LLM, credentials, account permission,
+  trading permission, full backtest or real order readiness is implied.
+
 ## 4. Deterministic Replay Data Source
 
 `INN-25` 的本地行情来源是：
@@ -1676,4 +1824,9 @@ contract；应提交 CCR 或在 issue 评论中说明 blocker。
 - `INN-95` 不得实现 setup evaluator、TradingPlan provider、risk / order / position、runner 或 hard-coded fixture outcome；只处理 detector / snapshot public evidence path。
 - `INN-96` 不得读取 detector private state，不得从 raw candles、plan direction、fixture id 或测试名称倒推 setup，不得绕过 `RiskDecision`。
 - `INN-98` 不得为了 closure 修改生产语义或 dataset 默认选择；只记录 acceptance、runbook、handoff 和 regression 结果。
+- `INN-109` 不得复制、移动、改写或提交完整 NQ / ES / YM raw CSV；不得实现 detector、snapshot hydration、setup evaluator、TradingPlan provider、runner harness、risk / order / position / review。
+- `INN-110` 不得读取 raw CSV 或创建 sanitized slices；只能强化 replay runner / pseudo-live harness，不得改 detector evidence、TradingPlan provider、setup evaluator、risk / order business semantics。
+- `INN-111` 不得读取完整 raw CSV、创建 slices、实现 plan / setup / runner / risk / order / review，或从 symbol / timestamp 猜 session calendar、tick size、point value、mini / micro equivalence。
+- `INN-112` 不得创建 data slices、读取 raw CSV、实现 detector / snapshot evidence、改 setup evaluator / plan provider / risk / order / position / review semantics；没有 accepted setup 不得产生 downstream objects。
+- `INN-113` 不得修改 production semantics、制造 data / detector / flow evidence，或把 offline closed-bar validation 写成 realtime / live / broker / production readiness。
 - 不在 wrap-up、感谢或普通回复中使用 agent mention，避免触发无意义循环。
