@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v24 through `INN-78` closed candle stream governance; `INN-74` through `INN-78` done, `INN-79` / `INN-80` in review
+Status: Draft v25 through `INN-82` real K-line minimum validation QA closure
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -33,8 +33,10 @@ Update 2026-05-03:
 - `INN-63` through `INN-67` 已完成第十一批 HTF / multi-timeframe readiness 收口并合入 `main@94f1e6f` (`Record eleventh-batch completion handoff`)；阶段验证 baseline 为 `95 passed, 1 warning`，保留既有 `asyncio_mode` warning。
 - `INN-68` 已完成 Databento 数据源旁支调研。结论：Databento 可作为 future production data source candidate；当前 M1 MVP 不接入 live feed、不处理 token / secret、不引入外部依赖到默认 readiness。
 - `INN-69` through `INN-72` 已按第十二批目标完成 Unicorn / OTE entry setup smoke 链路：主会话负责架构编排、review、merge 和归档；Multica agents 分别负责 planning、runner-based smoke CLI、snapshot/fixture boundary review、acceptance/runbook。实现合入 `main@1c603a9`，QA gate 合入 `main@3bb68a0`。该批范围仅限 repo-local offline fixture -> `M1BarDrivenRunner` -> setup/risk/order/paper-sim/review，不接实时行情、Databento、broker、外部 API、LLM、credential 或真实订单。
-- `INN-74` through `INN-77` 已完成真实历史 K 线 setup validation：`local_historical` 可读取 sanitized NQ M1 slice 并进入 `entry_setup_smoke`，但默认必须在 `[snapshot]` fail closed；显式 fixture/manual snapshot 且无 plan 时必须在 `[plan]` fail closed。当前不证明 realtime、Databento、broker、full backtest、detector-generated snapshot 或 executable plan readiness。
+- `INN-74` through `INN-77` 已完成真实历史 K 线 setup validation：`local_historical` 可读取 sanitized NQ M1 slice 并进入 `entry_setup_smoke`。该阶段旧 baseline 是默认 `[snapshot]` fail closed；后续 `INN-79` 已把 default snapshot source 推进到 detector-backed snapshot。
 - `INN-78` 由 `ict-architecture-lead` 于 2026-05-04 08:24:43 CST / `2026-05-04T08:24:43+08:00` 确认当前时间后启动，负责把 `local_historical` / future `recorded-live` / future realtime candle adapter 的 closed candle stream 语义写入 contract，并明确 snapshot、plan、flow、QA 职责与依赖顺序；本 issue 不实现 production code，不接 live / broker / external API。
+- `INN-79` / `INN-80` / `INN-81` 已由 Main Session Codex review、merge、push 并标记 done；最新主线为 `e686559` (`Wire structured entry setup plan source`)。当前 default `local_historical` 已使用 detector-backed `MarketStateSnapshot`，`--plan-source structured` 使用 public `ict_trader.planning.DeterministicTradingPlanProvider`，真实 NQ 20-row path 诚实停在 `[plan] MarketNarrative.draw_on_liquidity is required`。
+- `INN-82` 由 `ict-qa-replay` 于 2026-05-04 09:42:03 CST / `2026-05-04T09:42:03+08:00` 确认当前时间后启动，负责第十四批真实 K 线最小闭环 QA acceptance / runbook closure；只修改 `tests/acceptance/` 与 `docs/m1/` QA/runbook surfaces，不改 production semantics 或 shared contracts。
 
 ## 1. Branch Rules
 
@@ -105,6 +107,7 @@ m1-inn-75-real-candle-snapshot-boundary
 m1-inn-76-real-historical-entry-setup-source
 m1-inn-77-real-historical-setup-validation
 m1-inn-78-closed-candle-stream-governance
+m1-inn-82-real-kline-qa-closure
 ```
 
 如果远端和本地 Git ref namespace 明确支持目录型分支，也可以使用 `m1/inn-15-contracts` 这种形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。
@@ -3056,7 +3059,7 @@ PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --r
 PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source fixture --plan-source none --compact
 ```
 
-Current expected evidence:
+`INN-77` expected evidence at that baseline, superseded by `INN-82` for current main:
 
 - Repo-local Unicorn / OTE fixture smoke remains happy path and reaches `TradeReview`.
 - Default `local_historical` real-data run returns exit code `1` with
@@ -3065,6 +3068,9 @@ Current expected evidence:
   `failure_stage="plan"` and `skip_reason="[plan] TradingPlan is required"`.
 - Summary surfaces `replay_source_kind`, `replay_provider`, `replay_source_id`, `manifest_path`,
   `data_slice_id`, `data_slice_paths`, `snapshot_source` and `plan_source`.
+- Current `INN-82` baseline after `INN-79` / `INN-80` / `INN-81` is different: default
+  `local_historical` now hydrates detector-backed snapshot and fails at `[plan]` because no plan is
+  wired; structured plan source rejects the real NQ slice at `[plan]` because DOL is missing.
 
 No-go:
 
@@ -3118,12 +3124,24 @@ local_historical / future recorded-live / future realtime adapter
   -> setup / risk / order / execution / position / review
 ```
 
-当前已验证的能力只到这里：
+`INN-78` historical baseline 当时只验证到这里：
 
 - `local_historical` sanitized real-data slice 可以被读取并进入 smoke CLI。
-- 默认 real-data run 必须在 `[snapshot]` fail closed，因为没有 detector-backed
+- default real-data run 必须在 `[snapshot]` fail closed，因为当时没有 detector-backed
   `MarketStateSnapshot` provider。
 - 即使显式使用 fixture/manual snapshot，没有 `TradingPlan` 时也必须在 `[plan]` fail closed。
+
+Current `INN-82` baseline after `INN-79` / `INN-80` / `INN-81` is different:
+
+- default `local_historical` now uses `snapshot_source="detector"` and hydrates a detector-backed
+  `MarketStateSnapshot` through `ict_trader.market_state.build_detector_backed_snapshot`。
+- with default `plan_source="none"`, the same real-data path fails closed at `[plan]` with
+  `TradingPlan is required`。
+- with `--plan-source structured`, the public
+  `ict_trader.planning.DeterministicTradingPlanProvider` runs and rejects at `[plan]`
+  `MarketNarrative.draw_on_liquidity is required`。
+- None of these states proves realtime, live feed, Databento, broker, external API / LLM,
+  credentials, account permission, trading permission or real-order readiness。
 
 ### 49.2 Closed Candle Stream Boundary
 
@@ -3194,3 +3212,112 @@ Future work must submit a CCR before implementation if it needs any of the follo
   `TradingPlan`。
 - 不通过 fixture/manual snapshot 或 manual plan 绕过 `[snapshot]` / `[plan]` blocker。
 - 不修改 production semantics 或 shared contracts 来让 smoke acceptance pass。
+
+## 50. Work Order INN-82
+
+Title: `[M1][QA] 收口第十四批真实K线最小闭环 acceptance 与 runbook`
+
+Activity Actor: `ict-qa-replay`
+
+Approved By: User
+
+Owner: `ict-qa-replay`
+
+Issue ID: `93bcdff0-7885-4ea0-b443-500e6b110f3f`
+
+Status: QA closure authored; pending Main Session Codex review / merge
+
+Branch: `agent/ict-qa-replay/d4fafbf6`
+
+Current task time confirmed: 2026-05-04 09:42:03 CST / `2026-05-04T09:42:03+08:00`
+
+Current main at checkout: `e686559` (`Wire structured entry setup plan source`)
+
+### 50.1 Goal
+
+在 `INN-79` / `INN-80` / `INN-81` 合入后，建立真实 K 线最小验证链的 QA closure：
+
+```text
+local_historical NQ 20-row closed candles
+  -> detector-backed MarketStateSnapshot
+  -> none / structured TradingPlan source
+  -> M1BarDrivenRunner
+  -> explicit fail-closed stage summary
+```
+
+本 work order 只收口 acceptance / runbook / regression matrix，不实现 detector、plan provider、
+flow wiring、realtime feed、Databento、broker、external API / LLM、credentials 或真实订单。
+
+### 50.2 Write Scope
+
+- `tests/acceptance/test_m1_real_historical_setup_validation_gate.py`
+- `docs/m1/acceptance_scenarios.md`
+- `docs/m1/runbook.md`
+- `docs/m1/work_orders.md`
+
+不修改 production code、shared contracts、detector semantics、snapshot semantics、setup / risk /
+order / position / review semantics。
+
+### 50.3 Acceptance Closure
+
+Focused command:
+
+```bash
+python -m pytest tests/acceptance/test_m1_real_historical_setup_validation_gate.py
+```
+
+Focused regression command:
+
+```bash
+python -m pytest tests/acceptance/test_m1_entry_setup_smoke_gate.py tests/acceptance/test_m1_real_historical_setup_validation_gate.py
+```
+
+Covered scenarios:
+
+- Repo-local Unicorn / OTE fixture happy path still reaches `TradeReview` with fixture data,
+  fixture snapshot and fixture plan metadata.
+- Repo-local Unicorn / OTE fixture + `--plan-source structured` still reaches review through
+  `ict_trader.planning.DeterministicTradingPlanProvider`.
+- `local_historical` default uses detector-backed snapshot metadata and fails closed at `[plan]`
+  because `plan_source="none"`.
+- `local_historical --plan-source structured` uses detector snapshot + public structured provider
+  and honestly fails closed at `[plan] MarketNarrative.draw_on_liquidity is required`.
+- Missing real-data dataset fails closed at `[data]`.
+- Explicit `--snapshot-source none` fails closed at `[snapshot]`.
+- `[setup]` negative stage is covered through public `M1BarDrivenRunner` contract with a fixture
+  plan allowlist mismatch. Current `entry_setup_smoke` CLI does not expose a setup-negative flag.
+
+### 50.4 Current Capability Boundary
+
+Current true K-line setup validation capability:
+
+- Can load the sanitized `NQ 06-26` 1m 20-row local historical slice from the versioned manifest.
+- Can hydrate a minimal detector-backed `MarketStateSnapshot` by default.
+- Can route the snapshot into the public structured plan provider and surface deterministic
+  rejection metadata.
+- Can localize fail-closed outcomes at `[data]`, `[snapshot]`, `[plan]` and contract-level
+  `[setup]` without claiming realtime / live / broker readiness.
+
+Current no-go:
+
+- The detector snapshot does not yet provide enough DOL / structure evidence for an accepted
+  executable `TradingPlan` from the real NQ slice.
+- Raw real candles cannot directly create `TradingPlan`, `SetupDecision`, `TradeCandidate`,
+  `RiskDecision`, `OrderIntent`, `ExecutionReport`, `PositionState` or `TradeReview`.
+- Fixture/manual snapshot or plan sources must stay explicit and cannot be described as detector
+  or production readiness.
+
+### 50.5 Remaining Gaps Before Realtime Candle Adapter / Production Feed
+
+- Define / implement a separate realtime or recorded-live closed candle adapter with sequence,
+  watermark, duplicate, reconnect, correction and session calendar policy.
+- Strengthen detector-backed `MarketStateSnapshot` hydration so DOL and setup evidence are
+  snapshot-visible and resolvable from real closed candles.
+- Add an accepted structured narrative / plan provider path that can produce an executable
+  `TradingPlan` without inventing evidence from raw candles.
+- Add separate live / broker / credentials / account / permission guards before any external feed,
+  broker adapter or real order path is considered.
+
+No CCR is required for `INN-82`; it only adds QA assertions and documentation around existing public
+CLI / contracts. A future CLI flag or contract field for richer setup-negative scenarios would need
+separate review before implementation.

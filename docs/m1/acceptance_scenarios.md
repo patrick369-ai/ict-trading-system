@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v21 through `INN-77`; real historical setup validation acceptance added
+Status: Draft v22 through `INN-82`; real K-line minimum validation QA closure added
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -1929,15 +1929,24 @@ Forbidden:
 
 ### M1-RP-033 Real Historical Setup Validation Acceptance Gate
 
-Related issue: `INN-77`
+Related issues: `INN-77`, `INN-79`, `INN-80`, `INN-81`, `INN-82`
 
 Purpose:
 
-在 `INN-74` sanitized real-data slice、`INN-75` boundary review 和 `INN-76`
-`entry_setup_smoke --replay-source local_historical` wiring 合入后，验证真实历史 M1 K 线只能作为
-controlled local historical replay provider 输入进入 gate。当前缺 detector-backed
-`MarketStateSnapshot` generator 和 `TradingPlan` generator 时，默认必须 fail closed，不能把
-真实 K 线读取成功描述成 setup generation 或 realtime readiness。
+在 `INN-79` detector-backed `MarketStateSnapshot` default、`INN-80` public
+`DeterministicTradingPlanProvider` 和 `INN-81` explicit `--plan-source structured` 合入后，收口
+真实历史 M1 K 线最小验证链：
+
+```text
+local_historical closed Candle stream
+  -> detector-backed MarketStateSnapshot
+  -> none / structured TradingPlan source
+  -> M1BarDrivenRunner
+  -> fail-closed stage summary
+```
+
+该 gate 证明 sanitized real-data slice 可以进入 detector-backed snapshot hydration；它仍不证明
+真实 K 线已经可以生成 executable setup、realtime feed、Databento、broker 或生产交易 readiness。
 
 Focused commands:
 
@@ -1950,25 +1959,42 @@ Manual CLI probes:
 
 ```bash
 PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --compact
-PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source fixture --plan-source none --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source none --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id missing-realdata-slice --compact
 ```
 
-Both manual `local_historical` probes are expected to exit `1`; the JSON summary is the acceptance
-surface. A passing command exit would be wrong unless a separate detector-backed snapshot and plan
-contract is implemented, tested and accepted.
+All four real-data probes are expected to exit `1`; the JSON summary is the acceptance surface.
+Default real-data no longer fails at `[snapshot]`: it hydrates a detector-backed snapshot and then
+fails at `[plan]` because no `TradingPlan` source is wired. The structured plan probe also fails at
+`[plan]` because the current detector snapshot lacks a resolvable
+`MarketNarrative.draw_on_liquidity`.
 
 Required evidence:
 
 - Existing repo-local Unicorn / OTE fixture smoke still reaches `TradeReview` with
-  `failure_stage=null`.
+  `failure_stage=null`, `replay_source_kind="fixture"`, `snapshot_source="fixture"` and
+  `plan_source="fixture"`.
+- Repo-local Unicorn / OTE fixture smoke with `--plan-source structured` still reaches review and
+  exposes `plan_provider="ict_trader.planning.DeterministicTradingPlanProvider"`,
+  `plan_build_status="accepted"` and empty `plan_rejection_reasons`.
 - Real-data source metadata is surfaced: `replay_source_kind="local_historical"`,
   `replay_provider="ict_trader.data_pipeline.LocalHistoricalCandleSource.load_bar_stream"`,
   `replay_source_id="m1-local-historical-candles-v1"`, versioned manifest path, dataset id and
   sanitized slice path.
-- Default real-data setup validation fails at `failure_stage="snapshot"` with
-  `skip_reason="[snapshot] snapshot provider returned None"`.
-- If a fixture/manual snapshot source is explicitly used without a plan, the same real-data replay
-  fails at `failure_stage="plan"` with `skip_reason="[plan] TradingPlan is required"`.
+- Default real-data setup validation uses `snapshot_source="detector"`,
+  `snapshot_provider="ict_trader.market_state.build_detector_backed_snapshot"`,
+  `plan_source="none"` and fails at `failure_stage="plan"` with
+  `skip_reason="[plan] TradingPlan is required"`.
+- Real-data plus `--plan-source structured` uses the same detector snapshot and public plan
+  provider, exposes `plan_build_status="rejected"`,
+  `plan_rejection_reasons=["MarketNarrative.draw_on_liquidity is required"]`, and fails at
+  `failure_stage="plan"`.
+- Explicit `--snapshot-source none` fails at `[snapshot]`; missing dataset id fails at `[data]`.
+- `[setup]` negative coverage is expressed through the public `M1BarDrivenRunner` contract with a
+  fixture plan allowlist mismatch. The current `entry_setup_smoke` CLI does not expose a plan
+  allowlist mismatch flag; adding one would be a future QA work order, not a production-semantics
+  change.
 - `audit_stage_subject_statuses["data"]="local_historical"` distinguishes the local historical
   replay provider from repo-local fixture smoke and from realtime feed.
 
@@ -1979,18 +2005,22 @@ Boundary requirements:
   plus manifest metadata, not the full raw user file.
 - `local_historical` is a local replay provider, not realtime feed, Databento, TradingView realtime,
   broker feed or backtest engine.
-- `snapshot_source="none"` / `plan_source="none"` is the default real-data acceptance state.
-  `snapshot_source="fixture"` is explicit fixture/manual snapshot evidence only; it is not a
-  detector-generated snapshot.
-- Detector-generated `MarketStateSnapshot` and executable `TradingPlan` from raw real M1 candles
-  are not included in this gate unless separately implemented and tested through accepted
-  contracts.
+- `snapshot_source="detector"` is now the default for `local_historical`; `snapshot_source="none"`
+  remains an explicit snapshot-negative probe; `snapshot_source="fixture"` is explicit fixture/manual
+  snapshot evidence only.
+- `plan_source="none"` remains the default for `local_historical`; `plan_source="structured"` is a
+  deterministic public provider path that must reject missing DOL instead of inventing narrative
+  evidence.
+- Detector-backed snapshot currently proves minimal candle-to-snapshot hydration only. It does not
+  yet prove sufficient structure / liquidity evidence for executable setup validation.
 
 Forbidden:
 
-- 不把 local historical candle ingestion 写成 realtime production setup generation。
+- 不把 local historical candle ingestion 或 detector snapshot hydration 写成 realtime production
+  setup generation。
 - 不接 live feed、Databento、broker、external API、external LLM、credentials、account、
   trading permission 或真实订单。
 - 不修改 `M1BarDrivenRunner`、`MarketStateSnapshot`、`TradingPlan`、`SetupDecision` 或 shared
   result contract 来让 real-data gate pass。
-- 不用 fixture/manual snapshot 或 plan source 冒充 detector-backed snapshot / plan。
+- 不用 fixture/manual snapshot、manual plan 或 structured provider fallback 冒充真实
+  detector-backed setup readiness。
