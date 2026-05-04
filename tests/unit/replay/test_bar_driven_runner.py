@@ -36,7 +36,12 @@ from ict_trader.replay import (
     M1ClosedBarInput,
     ReplayStage,
     ReplayStageStatus,
+    compare_pseudo_live_final_boundary,
+    m1_closed_bar_as_of,
+    m1_closed_bar_input_from_candle,
+    m1_closed_bar_inputs_from_candles,
     m1_closed_bar_inputs_from_source_steps,
+    project_m1_replay_business_boundary,
 )
 from ict_trader.replay.runner import TradingFlowRunner
 from ict_trader.risk_engine.models import RiskDecisionStatus
@@ -527,18 +532,15 @@ def test_setup_evidence_pseudo_live_final_boundary_matches_direct_batch_replay(
         setup_model=setup_model,
     )
 
-    pseudo_live = runner.run_pseudo_live(
-        _step(index, candle) for index, candle in enumerate(fixture.candle_series.candles)
-    ).last_result
-    batch = runner.process_candle(
-        final_candle,
-        history=fixture.candle_series.candles[:-1],
-        expected_data_watermark=final_candle.ts_utc,
-        expected_as_of=_closed_bar_as_of(final_candle),
-    )
+    comparison = compare_pseudo_live_final_boundary(runner, fixture.candle_series.candles)
 
-    assert pseudo_live is not None
-    assert _boundary(pseudo_live) == _boundary(batch)
+    assert comparison.equivalent
+    assert comparison.pseudo_live.processed_candle == final_candle
+    assert comparison.direct_batch.processed_candle == final_candle
+    assert comparison.pseudo_live_boundary.setup_status == "confirmed"
+    assert comparison.pseudo_live_boundary.order is not None
+    assert comparison.pseudo_live_boundary.order[0] == "ready"
+    assert comparison.pseudo_live_boundary == comparison.direct_batch_boundary
 
 
 def test_closed_bar_source_steps_map_to_pseudo_live_runner_input() -> None:
@@ -582,6 +584,23 @@ def test_closed_bar_source_steps_map_to_pseudo_live_runner_input() -> None:
     assert all(step.as_of == _closed_bar_as_of(step.candle) for step in mapped_steps)
     assert result is not None
     assert _boundary(result) == _boundary(batch)
+
+
+def test_candle_stream_steps_map_to_pseudo_live_runner_input() -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+
+    mapped_steps = tuple(m1_closed_bar_inputs_from_candles(fixture.candle_series.candles))
+
+    assert [step.sequence for step in mapped_steps] == list(
+        range(len(fixture.candle_series.candles))
+    )
+    assert [step.candle for step in mapped_steps] == list(fixture.candle_series.candles)
+    assert [step.data_watermark for step in mapped_steps] == [
+        candle.ts_utc for candle in fixture.candle_series.candles
+    ]
+    assert [step.as_of for step in mapped_steps] == [
+        _closed_bar_as_of(candle) for candle in fixture.candle_series.candles
+    ]
 
 
 def test_multitimeframe_snapshot_and_plan_provider_wiring_reaches_flow_contracts() -> None:
@@ -1117,16 +1136,11 @@ def test_review_builder_error_reports_review_stage(monkeypatch: pytest.MonkeyPat
 
 
 def _step(sequence: int, candle: Candle) -> M1ClosedBarInput:
-    return M1ClosedBarInput(
-        sequence=sequence,
-        candle=candle,
-        data_watermark=candle.ts_utc,
-        as_of=_closed_bar_as_of(candle),
-    )
+    return m1_closed_bar_input_from_candle(sequence, candle)
 
 
 def _closed_bar_as_of(candle: Candle) -> datetime:
-    return candle.ts_utc + timedelta(seconds=candle.timeframe.seconds())
+    return m1_closed_bar_as_of(candle)
 
 
 def _object_status(value: SetupDecision | PositionState | None) -> str | None:
@@ -1135,53 +1149,8 @@ def _object_status(value: SetupDecision | PositionState | None) -> str | None:
     return value.status.value
 
 
-def _boundary(result: M1BarDrivenCandleResult) -> dict[str, object]:
-    candidate = result.trade_candidate
-    risk = result.risk_decision
-    order = result.order_intent
-    execution = result.execution_report
-    return {
-        "failure_stage": result.failure_stage.value if result.failure_stage else None,
-        "skip_reason": result.skip_reason,
-        "setup_status": _object_status(result.setup_decision),
-        "setup_direction": (
-            result.setup_decision.direction.value
-            if result.setup_decision and result.setup_decision.direction is not None
-            else None
-        ),
-        "candidate": None
-        if candidate is None
-        else (
-            candidate.symbol,
-            candidate.direction.value,
-            candidate.entry_price,
-            candidate.stop_price,
-            tuple(candidate.target_prices),
-        ),
-        "risk": None
-        if risk is None
-        else (risk.status.value, risk.account_risk_pct, risk.position_size),
-        "order": None
-        if order is None
-        else (
-            order.status.value,
-            order.side.value,
-            order.quantity,
-            order.entry_price,
-            order.stop_price,
-            tuple(order.target_prices),
-        ),
-        "execution": None
-        if execution is None
-        else (
-            execution.status.value,
-            execution.filled_quantity,
-            execution.avg_fill_price,
-        ),
-        "position_status": _object_status(result.position_state),
-        "has_review": result.trade_review is not None,
-        "audit": result.audit_summary.stage_statuses(),
-    }
+def _boundary(result: M1BarDrivenCandleResult) -> object:
+    return project_m1_replay_business_boundary(result)
 
 
 def _run_fixture(

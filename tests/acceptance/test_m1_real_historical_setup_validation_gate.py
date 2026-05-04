@@ -475,11 +475,13 @@ def test_real_historical_directional_dataset_reaches_setup_evidence_gap(
         ),
     ),
 )
+@pytest.mark.parametrize("runner_mode", ("batch", "pseudo_live"))
 def test_real_historical_setup_evidence_dataset_reaches_review(
     setup: str,
     dataset_id: str,
     expected_path: Path,
     expected_as_of: str,
+    runner_mode: str,
 ) -> None:
     completed = _run_cli(
         "--setup",
@@ -492,6 +494,8 @@ def test_real_historical_setup_evidence_dataset_reaches_review(
         "detector",
         "--plan-source",
         "structured",
+        "--runner-mode",
+        runner_mode,
         "--compact",
     )
     summary = _load_single_json_object(completed.stdout)

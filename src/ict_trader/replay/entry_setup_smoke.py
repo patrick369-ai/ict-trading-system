@@ -44,6 +44,7 @@ from ..planning import (
 from ..risk_engine.models import RiskDecision
 from ..setup_engine.models import SetupDecision
 from ..trade_manager.models import PositionState, TradeReview
+from .closed_bar_adapter import m1_closed_bar_inputs_from_candles
 from .observability import ReplayStage
 from .runner import M1BarDrivenCandleResult, M1BarDrivenReplayMetadata, M1BarDrivenRunner
 
@@ -82,6 +83,13 @@ class EntrySetupPlanSource(StrEnum):
     FIXTURE = "fixture"
     STRUCTURED = "structured"
     NONE = "none"
+
+
+class EntrySetupRunnerMode(StrEnum):
+    """Runner orchestration modes supported by the local smoke command."""
+
+    BATCH = "batch"
+    PSEUDO_LIVE = "pseudo_live"
 
 
 class EntrySetupSmokeSummary(BaseModel):
@@ -125,10 +133,17 @@ class EntrySetupSmokeSummary(BaseModel):
 
 
 class _EntrySetupReplayFixture(Protocol):
-    replay_source_id: str
-    replay_scenario_id: str
-    replay_source_path: Path
-    candle_series: CandleSeries
+    @property
+    def replay_source_id(self) -> str: ...
+
+    @property
+    def replay_scenario_id(self) -> str: ...
+
+    @property
+    def replay_source_path(self) -> Path: ...
+
+    @property
+    def candle_series(self) -> CandleSeries: ...
 
     def build_snapshot(self) -> MarketStateSnapshot: ...
 
@@ -174,6 +189,7 @@ def run_entry_setup_smoke(
     dataset_id: str | None = None,
     snapshot_source: EntrySetupSnapshotSource | str | None = None,
     plan_source: EntrySetupPlanSource | str | None = None,
+    runner_mode: EntrySetupRunnerMode | str = EntrySetupRunnerMode.BATCH,
 ) -> EntrySetupSmokeSummary:
     """Run one repo-local fixture through the public M1 bar-driven runner."""
 
@@ -181,6 +197,7 @@ def run_entry_setup_smoke(
     replay_source_choice = EntrySetupReplaySource(replay_source)
     snapshot_source_choice = _resolve_snapshot_source(replay_source_choice, snapshot_source)
     plan_source_choice = _resolve_plan_source(replay_source_choice, plan_source)
+    runner_mode_choice = EntrySetupRunnerMode(runner_mode)
     try:
         context = _load_context(
             setup_choice,
@@ -204,7 +221,7 @@ def run_entry_setup_smoke(
         )
 
     try:
-        run = _run_context(context)
+        run = _run_context(context, runner_mode=runner_mode_choice)
     except MarketStructureInputError as exc:
         return _build_context_data_failure_summary(context, _data_skip_reason(str(exc)))
     return _build_summary(context, run)
@@ -349,8 +366,12 @@ def _load_fixture_for_dataset(
     return m1_ote_bullish_replay_fixture(dataset)
 
 
-def _run_context(context: _EntrySetupSmokeContext) -> _EntrySetupSmokeRun:
-    fixture_snapshot = (
+def _run_context(
+    context: _EntrySetupSmokeContext,
+    *,
+    runner_mode: EntrySetupRunnerMode,
+) -> _EntrySetupSmokeRun:
+    fixture_snapshot: MarketStateSnapshot | None = (
         context.fixture.build_snapshot()
         if (
             context.fixture is not None
@@ -358,7 +379,7 @@ def _run_context(context: _EntrySetupSmokeContext) -> _EntrySetupSmokeRun:
         )
         else None
     )
-    detector_snapshot = (
+    detector_snapshot: MarketStateSnapshot | None = (
         build_detector_backed_snapshot(context.candles)
         if context.snapshot_source == EntrySetupSnapshotSource.DETECTOR
         else None
@@ -396,7 +417,10 @@ def _run_context(context: _EntrySetupSmokeContext) -> _EntrySetupSmokeRun:
         replay_metadata=_metadata(context),
         setup_model=context.setup.setup_model,
     )
-    run_result = runner.run(context.candles)
+    if runner_mode == EntrySetupRunnerMode.PSEUDO_LIVE:
+        run_result = runner.run_pseudo_live(m1_closed_bar_inputs_from_candles(context.candles))
+    else:
+        run_result = runner.run(context.candles)
     result = run_result.last_result
     if result is None:
         raise RuntimeError("entry setup smoke fixture did not produce replay results")
@@ -846,12 +870,7 @@ def _stage(stage: ReplayStage | None) -> str | None:
 
 
 def _status(
-    value: SetupDecision
-    | RiskDecision
-    | OrderIntent
-    | ExecutionReport
-    | PositionState
-    | None,
+    value: SetupDecision | RiskDecision | OrderIntent | ExecutionReport | PositionState | None,
 ) -> str | None:
     if value is None:
         return None
@@ -865,9 +884,7 @@ def _object_id(value: TradeCandidate | TradeReview | None) -> str | None:
 
 
 def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Run a local offline M1 entry setup smoke replay."
-    )
+    parser = argparse.ArgumentParser(description="Run a local offline M1 entry setup smoke replay.")
     parser.add_argument(
         "--setup",
         choices=[setup.value for setup in EntrySetup],
@@ -910,6 +927,12 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--runner-mode",
+        choices=[mode.value for mode in EntrySetupRunnerMode],
+        default=EntrySetupRunnerMode.BATCH.value,
+        help="Run candles through direct batch or pseudo-live closed-bar orchestration.",
+    )
+    parser.add_argument(
         "--compact",
         action="store_true",
         help="Emit one-line JSON instead of pretty-printed JSON.",
@@ -926,6 +949,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         dataset_id=args.dataset_id,
         snapshot_source=args.snapshot_source,
         plan_source=args.plan_source,
+        runner_mode=args.runner_mode,
     )
     json.dump(
         summary.model_dump(mode="json"),
@@ -945,6 +969,7 @@ __all__ = [
     "EntrySetup",
     "EntrySetupPlanSource",
     "EntrySetupReplaySource",
+    "EntrySetupRunnerMode",
     "EntrySetupSnapshotSource",
     "EntrySetupSmokeSummary",
     "main",
