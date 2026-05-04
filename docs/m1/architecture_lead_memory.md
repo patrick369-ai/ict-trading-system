@@ -541,3 +541,86 @@ CCR judgment:
   adapter state, reconnect / correction / session calendar objects, new watermark semantics,
   runner failure stages, provider signatures, or any raw vendor / adapter / detector / free-text /
   broker evidence path into core M1 contracts.
+
+## 14. INN-83 Fifteenth-Batch Real K-Line Evidence Chain Governance
+
+Activity Actor: `ict-architecture-lead`
+
+Current task time confirmed: 2026-05-04 18:40:07 CST /
+`2026-05-04T18:40:07+08:00`
+
+Issue:
+
+- `INN-83`: `[M1][LEAD] 第十五批真实K线证据链路工作拆解与全员上下文同步`
+- Owner: `ict-architecture-lead`
+- Branch: `agent/ict-architecture-lead/c4fd4b6e`
+- Baseline: `bd6a8ab` (`Archive real K-line validation closure`)
+
+Current real-data truth:
+
+- The current true local path is:
+
+```text
+local_historical sanitized NQ 06-26 1m 20-row slice
+  -> closed Candle stream
+  -> detector-backed MarketStateSnapshot
+  -> structured TradingPlan source
+  -> [plan] fail-closed: MarketNarrative.draw_on_liquidity is required
+```
+
+- The next blocker is evidence quality, not orchestration existence: structured planning needs
+  snapshot-visible `draw_on_liquidity` evidence that can be resolved through existing contracts.
+- This still does not prove realtime, Databento, broker, full backtest, executable setup generation,
+  external API / LLM, credentials, account permission, trading permission or real-order readiness.
+
+Fifteenth-batch issue split:
+
+- `INN-84` (`ict-market-structure`): produce or honestly reject snapshot-visible liquidity /
+  key-level / DOL evidence from real closed candles. It must not generate narrative, plan, setup,
+  risk, order, execution, position, broker behavior or runner behavior.
+- `INN-85` (`ict-planning`): make structured plan provider consume `ProfileNarrativeInput` /
+  `MarketNarrative` plus snapshot-visible DOL. It must not infer plan directly from raw candles or
+  detector private state.
+- `INN-86` (`ict-trading-flow`): after `INN-84` and `INN-85`, wire the existing local historical
+  smoke path to reach `[setup]` or a more specific fail-closed reason. It must not implement
+  detector / snapshot hydration or plan provider logic.
+- `INN-87` (`ict-qa-replay`): after `INN-86`, close acceptance / runbook / regression and capability
+  boundary. It must not change production semantics to make acceptance pass.
+
+Dependency order:
+
+1. `INN-84` and `INN-85` may run in parallel, but both must stay inside existing public contracts.
+2. `INN-86` waits for both `INN-84` and `INN-85` review / merge or explicit blocker.
+3. `INN-87` waits for `INN-86` review / merge or explicit blocker.
+4. `Main Session Codex` keeps activation guard, review, merge and final go / no-go authority.
+
+Acceptance口径:
+
+- Repo-local Unicorn / OTE fixture smoke must not regress.
+- Local historical default `plan_source="none"` remains `[plan]` fail-closed.
+- Local historical + detector snapshot + structured plan either reaches `[setup]` with valid
+  snapshot-visible DOL evidence or fails closed with specific evidence / plan / setup reasons.
+- Negative stages must cover `[data]`, `[snapshot]`, `[plan]` and `[setup]`.
+- Summary metadata must distinguish local historical, detector snapshot, structured plan, fixture /
+  manual source, and realtime / live / broker no-go.
+
+CCR judgment:
+
+- No CCR is needed at planning time if agents reuse existing `Candle`, `CandleSeries`,
+  `MarketStructureEvent`, `MarketStateSnapshot`, `EntityRef`, `MarketNarrative.draw_on_liquidity`,
+  `TradingPlan`, `TradingPlanBuildResult`, `M1BarDrivenRunner` and `EntrySetupSmokeSummary`
+  semantics.
+- CCR / blocker is required before adding contract-facing fields / statuses, provider signatures,
+  failure-stage enum values, DOL resolution states, runner summary fields, realtime adapter states,
+  session calendar semantics, or any raw vendor / detector private / free-text / broker evidence path
+  into core contracts.
+
+No-go:
+
+- No realtime feed, Databento implementation, TradingView realtime, MCP realtime, broker feed,
+  broker adapter, external API / LLM, credentials, account permission, trading permission or real
+  orders.
+- No full raw user CSV in repo.
+- No hard-coded DOL, manual plan, fixture/manual snapshot or fallback provider pretending to be
+  detector-backed real-data setup readiness.
+- No claim that local historical validation equals production readiness.

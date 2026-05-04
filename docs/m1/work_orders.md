@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v25 through `INN-82` real K-line minimum validation QA closure
+Status: Draft v26 through `INN-83` fifteenth-batch real K-line evidence-chain governance
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -37,6 +37,7 @@ Update 2026-05-03:
 - `INN-78` 由 `ict-architecture-lead` 于 2026-05-04 08:24:43 CST / `2026-05-04T08:24:43+08:00` 确认当前时间后启动，负责把 `local_historical` / future `recorded-live` / future realtime candle adapter 的 closed candle stream 语义写入 contract，并明确 snapshot、plan、flow、QA 职责与依赖顺序；本 issue 不实现 production code，不接 live / broker / external API。
 - `INN-79` / `INN-80` / `INN-81` 已由 Main Session Codex review、merge、push 并标记 done；最新主线为 `e686559` (`Wire structured entry setup plan source`)。当前 default `local_historical` 已使用 detector-backed `MarketStateSnapshot`，`--plan-source structured` 使用 public `ict_trader.planning.DeterministicTradingPlanProvider`，真实 NQ 20-row path 诚实停在 `[plan] MarketNarrative.draw_on_liquidity is required`。
 - `INN-82` 由 `ict-qa-replay` 于 2026-05-04 09:42:03 CST / `2026-05-04T09:42:03+08:00` 确认当前时间后启动，负责第十四批真实 K 线最小闭环 QA acceptance / runbook closure；只修改 `tests/acceptance/` 与 `docs/m1/` QA/runbook surfaces，不改 production semantics 或 shared contracts。
+- `INN-83` 由 `ict-architecture-lead` 于 2026-05-04 18:40:07 CST / `2026-05-04T18:40:07+08:00` 确认当前时间后启动，负责第十五批真实 K 线 evidence-chain work order、职责边界、依赖顺序、no-go 和验收口径同步；本 issue 不实现 detector、plan provider、flow wiring、QA tests 或 production code。第十五批目标是把当前真实 NQ 20-row `local_historical -> detector-backed MarketStateSnapshot -> structured TradingPlan source -> [plan] MarketNarrative.draw_on_liquidity is required` 推进到 snapshot-visible DOL evidence 与更具体的 setup-stage validation。
 
 ## 1. Branch Rules
 
@@ -108,6 +109,11 @@ m1-inn-76-real-historical-entry-setup-source
 m1-inn-77-real-historical-setup-validation
 m1-inn-78-closed-candle-stream-governance
 m1-inn-82-real-kline-qa-closure
+m1-inn-83-real-kline-evidence-chain-planning
+m1-inn-84-real-closed-candle-dol-evidence
+m1-inn-85-structured-plan-dol-evidence
+m1-inn-86-real-snapshot-plan-setup-smoke
+m1-inn-87-real-kline-evidence-acceptance
 ```
 
 如果远端和本地 Git ref namespace 明确支持目录型分支，也可以使用 `m1/inn-15-contracts` 这种形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。
@@ -3321,3 +3327,111 @@ Current no-go:
 No CCR is required for `INN-82`; it only adds QA assertions and documentation around existing public
 CLI / contracts. A future CLI flag or contract field for richer setup-negative scenarios would need
 separate review before implementation.
+
+## 51. Work Order INN-83
+
+Title: `[M1][LEAD] 第十五批真实K线证据链路工作拆解与全员上下文同步`
+
+Activity Actor: `ict-architecture-lead`
+
+Approved By: User
+
+Owner: `ict-architecture-lead`
+
+Issue ID: `58a3e518-ceba-481e-892d-29cafd158482`
+
+Status: governance sync authored; pending Main Session Codex review / merge
+
+Branch: `agent/ict-architecture-lead/c4fd4b6e`
+
+Current task time confirmed: 2026-05-04 18:40:07 CST / `2026-05-04T18:40:07+08:00`
+
+Current main at checkout: `bd6a8ab` (`Archive real K-line validation closure`)
+
+### 51.1 Goal
+
+第十五批不改变 M1 主链路，不实现 production code。目标是把当前真实 K 线 local historical
+链路从 `[plan] MarketNarrative.draw_on_liquidity is required` 推进到更可审查的 evidence /
+setup-stage validation：
+
+```text
+local_historical sanitized NQ 06-26 1m 20-row slice
+  -> closed Candle stream
+  -> detector-backed MarketStateSnapshot
+  -> snapshot-visible liquidity / key-level / DOL evidence
+  -> structured TradingPlan source
+  -> entry_setup_smoke setup-stage summary or more specific fail-closed reason
+```
+
+第十五批的真实目标不是把 20-row slice 伪造成可交易信号，而是确认：
+
+- detector 是否能从 closed candles 产生合法、contract-visible、可解析的 DOL evidence；
+- structured plan provider 是否只消费 snapshot-visible evidence，而不从 raw candles 脑补 plan；
+- flow 是否在 snapshot + plan 均准备好后推进到 `[setup]` 或给出更具体 setup rejection；
+- QA 是否能用 acceptance / runbook 固化这些边界。
+
+### 51.2 Execution Issues And Boundaries
+
+| Issue | Owner | Must do | Must not do | Activation / dependency |
+| --- | --- | --- | --- | --- |
+| `INN-84` | `ict-market-structure` | 从真实 closed candles 和现有 detector output hydration snapshot-visible liquidity / key-level / DOL evidence；refs 必须能通过 existing `MarketStructureEvent` / `MarketStateSnapshot` / `EntityRef` 解析 | 不生成 `TradingPlan`、narrative、setup、risk、order、execution、position、broker 或 runner behavior；不硬编码真实 slice evidence | 可与 `INN-85` 并行；若 20-row slice 不足以生成合法 evidence，必须 blocker / fail closed |
+| `INN-85` | `ict-planning` | 让 public structured plan provider 消费 `ProfileNarrativeInput` / `MarketNarrative` 与 snapshot-visible DOL；`EntityRef` 必须在 snapshot 内解析，price DOL 必须可追溯到 liquidity / key-level evidence | 不从 raw candles、detector private state、free text 或 fixture shortcut 脑补 plan；不实现 detector、snapshot、setup、risk、order 或 broker | 可与 `INN-84` 并行；accepted path 依赖 snapshot evidence，缺 evidence 时输出明确 rejection |
+| `INN-86` | `ict-trading-flow` | 等 `INN-84` / `INN-85` review / merge 或 blocker 后，串联 `entry_setup_smoke --replay-source local_historical --snapshot-source detector --plan-source structured`；summary 必须准确定位 `[setup]` 或更早 fail stage | 不实现 detector / snapshot hydration / plan provider；不绕过 `MarketStateSnapshot` / `TradingPlan` / `RiskDecision` 直接下单 | 只在 `INN-84` 和 `INN-85` 完成或明确 blocker 后激活 |
+| `INN-87` | `ict-qa-replay` | 等 `INN-86` 后收口 acceptance、runbook、regression 和 capability boundary；覆盖 fixture 不退化、local historical metadata、`[data]` / `[snapshot]` / `[plan]` / `[setup]` negative cases | 不为了 acceptance 修改 production semantics；不实现 detector、plan provider、flow wiring、live feed、broker 或 external path | 只在 `INN-86` 完成 review / merge 或明确 blocker 后激活 |
+
+`INN-84` 与 `INN-85` 的依赖关系是 contract coupling，不是职责合并：structure 只提供可解析 evidence；
+planning 只验证并消费 evidence；任何一方缺字段或状态语义时先提交 blocker / CCR。
+
+### 51.3 Acceptance口径
+
+第十五批完成后，`INN-87` 至少要能证明：
+
+- repo-local Unicorn / OTE fixture smoke 不能退化，fixture + structured plan provider 仍可 reach
+  `TradeReview`；
+- local historical default `plan_source="none"` 仍 fail closed at `[plan]`；
+- local historical + `snapshot_source="detector"` + `plan_source="structured"` 在有合法 DOL
+  evidence 时可以推进到 `[setup]`，或在 evidence / setup 不足时给出更具体、可审查 rejection；
+- negative cases 至少覆盖 `[data]`、`[snapshot]`、`[plan]`、`[setup]`；
+- summary metadata 必须区分 `local_historical`、detector snapshot、structured plan、fixture /
+  manual source，以及 realtime / live / broker no-go。
+
+Target smoke command shape:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source detector --plan-source structured --compact
+```
+
+如果真实 20-row slice 仍不足以支持 executable setup，正确交付是 fail-closed summary 和具体
+rejection reason，不是伪造 positive path。
+
+### 51.4 CCR Decision
+
+At planning time, no CCR is required if the implementation reuses existing public contracts:
+`Candle`, `CandleSeries`, `MarketStructureEvent`, `MarketStateSnapshot`, `EntityRef`,
+`MarketNarrative.draw_on_liquidity`, `TradingPlan`, `TradingPlanBuildResult`,
+`M1BarDrivenRunner` and `EntrySetupSmokeSummary`。
+
+Submit blocker / CCR before implementation if any issue needs:
+
+- new or changed contract-facing fields / statuses on `MarketStateSnapshot`, `TimeframeState`,
+  `MarketNarrative`, `TradingPlan`, `TradingPlanBuildResult`, `M1BarDrivenCandleResult`,
+  `EntrySetupSmokeSummary` or `ReplayAuditSummary`;
+- new snapshot / plan provider signatures, new failure-stage enum values, new runner output fields
+  or new DOL resolution status semantics;
+- raw candle data, detector private state, free-text narrative, raw vendor payload, external LLM
+  output or broker evidence to cross into core M1 contracts;
+- any contract-facing realtime adapter, session calendar, reconnect, correction, gap or watermark
+  state beyond the existing closed candle stream boundary.
+
+### 51.5 No-Go
+
+- 不接 realtime feed、Databento implementation、TradingView realtime、MCP realtime、broker feed、
+  TV paper broker、Tradovate、live broker、external API / LLM、credentials、account permission、
+  trading permission 或真实订单。
+- 不读取或提交完整 raw user CSV；只使用 repo-local sanitized fixture / manifest。
+- 不把 `local_historical` validation 写成 realtime、full backtest、production readiness 或 broker
+  readiness。
+- 不从 raw candles 直接生成 `TradingPlan`、`SetupDecision`、`TradeCandidate`、`RiskDecision`、
+  `OrderIntent`、`ExecutionReport`、`PositionState` 或 `TradeReview`。
+- 不使用 fixture/manual snapshot、manual plan、hard-coded DOL 或 fallback provider 绕过 `[snapshot]`
+  / `[plan]` / `[setup]` blocker。

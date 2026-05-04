@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v22 through `INN-82`; real K-line minimum validation QA closure added
+Status: Draft v23 through `INN-83`; fifteenth-batch real K-line evidence-chain acceptance plan added
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -2023,4 +2023,64 @@ Forbidden:
 - 不修改 `M1BarDrivenRunner`、`MarketStateSnapshot`、`TradingPlan`、`SetupDecision` 或 shared
   result contract 来让 real-data gate pass。
 - 不用 fixture/manual snapshot、manual plan 或 structured provider fallback 冒充真实
+  detector-backed setup readiness。
+
+### M1-RP-034 Real Historical Evidence To Setup-Stage Validation Gate
+
+Related issues: `INN-83`, `INN-84`, `INN-85`, `INN-86`, `INN-87`
+
+Purpose:
+
+第十五批的 acceptance 目标是在 `M1-RP-033` 的 `[plan] MarketNarrative.draw_on_liquidity is
+required` 基线上，验证真实 closed candles 能否产生 snapshot-visible DOL evidence，并让 structured
+plan provider 在不脑补 raw candles 的前提下消费该 evidence。该 gate 的结果可以是 setup-stage
+summary，也可以是更具体的 fail-closed reason；不能用 hard-coded DOL 或 fixture/manual path 伪造
+positive。
+
+Target chain:
+
+```text
+local_historical closed Candle stream
+  -> detector-backed MarketStateSnapshot
+  -> snapshot-visible liquidity / key-level / DOL evidence
+  -> structured TradingPlan source
+  -> entry_setup_smoke setup-stage summary or specific fail-closed reason
+```
+
+Target smoke probe after `INN-84` / `INN-85` / `INN-86`:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source detector --plan-source structured --compact
+```
+
+Required evidence after `INN-87`:
+
+- Existing repo-local Unicorn / OTE fixture smoke still reaches `TradeReview`.
+- Fixture + structured plan provider still reaches review with accepted plan metadata.
+- Local historical default `plan_source="none"` remains fail-closed at `[plan]`.
+- Local historical + detector snapshot + structured plan either:
+  - reaches `[setup]` with `failure_stage` / summary metadata proving snapshot-visible DOL was
+    resolved, or
+  - fails closed with specific, auditable evidence / plan / setup rejection reasons.
+- Negative cases cover `[data]`, `[snapshot]`, `[plan]` and `[setup]`.
+- Summary metadata distinguishes `local_historical`, detector snapshot, structured plan, fixture /
+  manual source, and realtime / live / broker no-go.
+
+Boundary requirements:
+
+- `INN-84` evidence refs must use existing public `MarketStructureEvent`, `MarketStateSnapshot` and
+  `EntityRef` semantics unless a CCR is accepted first.
+- `INN-85` must only consume structured profile / narrative input and snapshot-visible DOL; raw
+  candles alone remain insufficient for executable `TradingPlan`.
+- `INN-86` must not implement detector or plan provider behavior; it only wires reviewed providers
+  into the existing smoke path.
+- `INN-87` must not modify production semantics to make acceptance pass.
+
+Forbidden:
+
+- 不把 local historical validation 写成 realtime feed、Databento、full backtest、broker 或
+  production readiness。
+- 不接 external API / LLM、credentials、account permission、trading permission 或真实订单。
+- 不读取或提交 full raw user CSV。
+- 不硬编码 DOL，不把 fixture/manual snapshot、manual plan 或 fallback provider 冒充真实
   detector-backed setup readiness。

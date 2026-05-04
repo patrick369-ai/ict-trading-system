@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v22 through `INN-82`; real K-line minimum validation QA closure added
+Status: Draft v23 through `INN-83`; fifteenth-batch real K-line evidence-chain activation summary added
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -819,6 +819,49 @@ local historical sanitized real-data slice
   DOL 和 setup evidence 的 structure / liquidity evidence，并通过 acceptance 覆盖。
 - 需要 accepted `TradingPlan` provider 或 structured narrative pipeline；不能从 candles 直接合成 plan。
 - 需要独立 live / broker / credentials / account / permission guard；`INN-82` 不授权这些范围。
+
+### 3.5 Fifteenth-Batch Real K-Line Evidence Chain Activation Summary
+
+`INN-83` records the next activation boundary for the current local historical path:
+
+```text
+local_historical sanitized NQ 06-26 1m 20-row slice
+  -> closed Candle stream
+  -> detector-backed MarketStateSnapshot
+  -> snapshot-visible DOL evidence
+  -> structured TradingPlan source
+  -> setup-stage smoke summary or specific fail-closed reason
+```
+
+Activation order:
+
+1. `INN-84` (`ict-market-structure`) produces or rejects snapshot-visible liquidity / key-level /
+   DOL evidence from real closed candles.
+2. `INN-85` (`ict-planning`) consumes structured profile / narrative plus snapshot-visible DOL; it
+   does not infer a plan directly from raw candles.
+3. `INN-86` (`ict-trading-flow`) runs only after `INN-84` and `INN-85` are reviewed / merged or have
+   explicit blockers, and wires the existing smoke path:
+
+```bash
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source detector --plan-source structured --compact
+```
+
+4. `INN-87` (`ict-qa-replay`) runs last and closes acceptance / runbook / regression.
+
+No-go for this batch:
+
+- no realtime feed, Databento implementation, broker, external API / LLM, credentials, account
+  permission, trading permission or real orders;
+- no full raw user CSV in repo;
+- no hard-coded DOL, manual plan, fixture/manual snapshot or fallback provider pretending to be
+  detector-backed setup readiness;
+- no contract changes without blocker / CCR.
+
+Expected acceptance surface after `INN-87`: fixture Unicorn / OTE smoke still reaches review; local
+historical default `plan_source="none"` remains `[plan]`; local historical + detector snapshot +
+structured plan either reaches `[setup]` with resolvable DOL evidence or fails closed with a more
+specific evidence / plan / setup reason; negative stages cover `[data]`, `[snapshot]`, `[plan]` and
+`[setup]`.
 
 ## 4. Deterministic Replay Data Source
 
