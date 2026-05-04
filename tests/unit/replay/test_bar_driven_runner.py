@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import cast
 from uuid import uuid4
 
 import pytest
@@ -13,7 +14,7 @@ import ict_trader.replay.runner as runner_module
 from ict_trader.core import SetupModel
 from ict_trader.data_pipeline.models import Candle, CandleSeries, Timeframe
 from ict_trader.execution_engine.models import ExecutionReportStatus
-from ict_trader.market_state import build_market_state_snapshot
+from ict_trader.market_state import build_detector_backed_snapshot, build_market_state_snapshot
 from ict_trader.market_state.models import MarketStateSnapshot
 from ict_trader.market_structure import Direction, EntityRef, EventFamily, EventStatus
 from ict_trader.order_engine.models import OrderIntent, OrderIntentStatus
@@ -54,9 +55,11 @@ from tests.fixtures.m1_htf_replay import (
 )
 from tests.fixtures.m1_ote_replay import M1OTEReplayFixture, m1_ote_bullish_replay_fixture
 from tests.fixtures.m1_replay_data import (
+    M1_USER_ES_06_26_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
     M1_USER_NQ_06_26_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
     M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID,
     M1_USER_NQ_06_26_UNICORN_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
+    M1_USER_YM_06_26_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
     load_m1_local_historical_bar_stream,
     load_m1_local_historical_dataset,
 )
@@ -540,6 +543,80 @@ def test_setup_evidence_pseudo_live_final_boundary_matches_direct_batch_replay(
     assert comparison.pseudo_live_boundary.setup_status == "confirmed"
     assert comparison.pseudo_live_boundary.order is not None
     assert comparison.pseudo_live_boundary.order[0] == "ready"
+    assert comparison.pseudo_live_boundary == comparison.direct_batch_boundary
+
+
+@pytest.mark.parametrize(
+    ("dataset_id", "setup_model"),
+    [
+        (
+            M1_USER_ES_06_26_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
+            SetupModel.UNICORN,
+        ),
+        (
+            M1_USER_ES_06_26_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
+            SetupModel.OTE,
+        ),
+        (
+            M1_USER_YM_06_26_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
+            SetupModel.UNICORN,
+        ),
+        (
+            M1_USER_YM_06_26_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
+            SetupModel.OTE,
+        ),
+    ],
+)
+def test_es_ym_detector_setup_evidence_pseudo_live_final_boundary_matches_direct_batch(
+    dataset_id: str,
+    setup_model: SetupModel,
+) -> None:
+    stream = load_m1_local_historical_bar_stream(dataset_id)
+    dataset = load_m1_local_historical_dataset(dataset_id)
+    candles = tuple(stream.iter_candles())
+    final_candle = candles[-1]
+    snapshot = build_detector_backed_snapshot(candles)
+
+    def snapshot_provider(
+        candle: Candle,
+        closed_candles: tuple[Candle, ...],
+    ) -> MarketStateSnapshot | None:
+        assert closed_candles[-1] == candle
+        assert tuple(bar.ts_utc for bar in closed_candles) == tuple(
+            bar.ts_utc for bar in candles[: len(closed_candles)]
+        )
+        if candle.ts_utc != final_candle.ts_utc:
+            return None
+        return snapshot
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=snapshot_provider,
+        plan_provider=lambda current_snapshot: _build_structured_setup_evidence_plan(
+            current_snapshot,
+            setup_model=setup_model,
+        ),
+        replay_metadata=M1BarDrivenReplayMetadata(
+            replay_source_id=stream.source_id,
+            replay_scenario_id=dataset_id,
+            replay_source_path=str(dataset.source_path),
+            candle_series_id=stream.series.id,
+        ),
+        setup_model=setup_model,
+    )
+
+    comparison = compare_pseudo_live_final_boundary(runner, candles)
+
+    assert comparison.equivalent
+    assert comparison.pseudo_live.processed_candle == final_candle
+    assert comparison.direct_batch.processed_candle == final_candle
+    assert comparison.pseudo_live_boundary.failure_stage is None
+    assert comparison.pseudo_live_boundary.setup_status == "confirmed"
+    assert comparison.pseudo_live_boundary.order is not None
+    assert comparison.pseudo_live_boundary.order[0] == "ready"
+    assert comparison.pseudo_live_boundary.has_review
+    assert all(
+        status == "pass" for status in comparison.pseudo_live_boundary.audit_stage_statuses.values()
+    )
     assert comparison.pseudo_live_boundary == comparison.direct_batch_boundary
 
 
@@ -1064,7 +1141,7 @@ def test_execution_provider_error_reports_execution_stage_without_a_summary_obje
         snapshot_provider=lambda candle, closed_candles: snapshot,
         plan_provider=fixture.build_trading_plan,
         replay_metadata=_metadata(fixture),
-        paper_executor=RaisingPaperExecutor(),  # type: ignore[arg-type]
+        paper_executor=RaisingPaperExecutor(),
     )
 
     result = runner.process_candle(
@@ -1140,17 +1217,73 @@ def _step(sequence: int, candle: Candle) -> M1ClosedBarInput:
 
 
 def _closed_bar_as_of(candle: Candle) -> datetime:
-    return m1_closed_bar_as_of(candle)
+    return cast(datetime, m1_closed_bar_as_of(candle))
 
 
 def _object_status(value: SetupDecision | PositionState | None) -> str | None:
     if value is None:
         return None
-    return value.status.value
+    return str(value.status.value)
 
 
 def _boundary(result: M1BarDrivenCandleResult) -> object:
     return project_m1_replay_business_boundary(result)
+
+
+def _build_structured_setup_evidence_plan(
+    snapshot: MarketStateSnapshot,
+    *,
+    setup_model: SetupModel,
+) -> TradingPlan:
+    direction = snapshot.structure_map.current_direction
+    assert direction in {Direction.BULLISH, Direction.BEARISH}
+    draw_on_liquidity = (
+        snapshot.liquidity_map.nearest_ssl
+        if direction == Direction.BEARISH
+        else snapshot.liquidity_map.nearest_bsl
+    )
+    weekly_profile = (
+        WeeklyProfile.II_CLASSIC_TUESDAY_HIGH
+        if direction == Direction.BEARISH
+        else WeeklyProfile.I_CLASSIC_TUESDAY_LOW
+    )
+    daily_profile = (
+        DailyProfile.T2_TREND_BEARISH_OHLC
+        if direction == Direction.BEARISH
+        else DailyProfile.T1_TREND_BULLISH_OLHC
+    )
+    build_result = build_trading_plan_from_profile_inputs(
+        snapshot=snapshot,
+        profile_input=ProfileNarrativeInput(
+            generated_at=snapshot.as_of,
+            directional_bias=direction,
+            draw_on_liquidity=draw_on_liquidity,
+            confidence=0.8,
+            weekly_profile=weekly_profile,
+            daily_profile=daily_profile,
+            session_state=SessionState(
+                session="NY",
+                permission=SessionPermission.ALLOWED,
+                direction=direction,
+                reason="deterministic ES/YM setup evidence input",
+            ),
+            market_regime=MarketRegime.TRENDING,
+            reasoning="deterministic ES/YM setup evidence input",
+        ),
+        risk_budget=RiskBudget(
+            max_risk_pct_per_trade=Decimal("1"),
+            max_daily_loss_pct=Decimal("3"),
+            max_open_positions=1,
+            allow_new_positions=True,
+        ),
+        allowed_setups=[setup_model],
+        required_setups=[setup_model],
+        current_session="NY",
+        allowed_sessions=["NY"],
+    )
+    assert build_result.accepted
+    assert build_result.plan is not None
+    return build_result.plan
 
 
 def _run_fixture(

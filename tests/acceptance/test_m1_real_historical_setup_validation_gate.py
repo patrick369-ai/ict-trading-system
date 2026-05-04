@@ -19,11 +19,13 @@ from ict_trader.setup_engine.models import SetupDecisionStatus
 from tests.fixtures.m1_replay_data import (
     M1_LOCAL_HISTORICAL_MANIFEST_PATH,
     M1_USER_ES_06_26_REALDATA_SMOKE_SLICE_DATASET_ID,
+    M1_USER_ES_06_26_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
     M1_USER_NQ_06_26_BEARISH_MSS_REALDATA_SLICE_DATASET_ID,
     M1_USER_NQ_06_26_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
     M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID,
     M1_USER_NQ_06_26_UNICORN_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
     M1_USER_YM_06_26_REALDATA_SMOKE_SLICE_DATASET_ID,
+    M1_USER_YM_06_26_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
 )
 from tests.fixtures.m1_unicorn_replay import m1_unicorn_bullish_replay_fixture
 
@@ -50,6 +52,14 @@ UNICORN_SETUP_EVIDENCE_REALDATA_SLICE_PATH = (
 OTE_SETUP_EVIDENCE_REALDATA_SLICE_PATH = (
     M1_LOCAL_HISTORICAL_MANIFEST_PATH.parent
     / "local_historical_nq_06_26_1m_realdata_ote_setup_evidence_slice.csv"
+)
+ES_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_PATH = (
+    M1_LOCAL_HISTORICAL_MANIFEST_PATH.parent
+    / "local_historical_es_06_26_1m_realdata_unicorn_ote_setup_evidence_slice.csv"
+)
+YM_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_PATH = (
+    M1_LOCAL_HISTORICAL_MANIFEST_PATH.parent
+    / "local_historical_ym_06_26_1m_realdata_unicorn_ote_setup_evidence_slice.csv"
 )
 
 EXPECTED_AUDIT_STAGES = {
@@ -459,19 +469,49 @@ def test_real_historical_directional_dataset_reaches_setup_evidence_gap(
 
 
 @pytest.mark.parametrize(
-    ("setup", "dataset_id", "expected_path", "expected_as_of"),
+    ("setup", "dataset_id", "expected_path", "expected_as_of", "expected_symbol"),
     (
         (
             "unicorn",
             M1_USER_NQ_06_26_UNICORN_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
             UNICORN_SETUP_EVIDENCE_REALDATA_SLICE_PATH,
             "2026-03-20T01:26:00Z",
+            "NQ 06-26",
         ),
         (
             "ote",
             M1_USER_NQ_06_26_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
             OTE_SETUP_EVIDENCE_REALDATA_SLICE_PATH,
             "2026-03-20T02:09:00Z",
+            "NQ 06-26",
+        ),
+        (
+            "unicorn",
+            M1_USER_ES_06_26_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
+            ES_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_PATH,
+            "2025-12-18T02:05:00Z",
+            "ES 06-26",
+        ),
+        (
+            "ote",
+            M1_USER_ES_06_26_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
+            ES_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_PATH,
+            "2025-12-18T02:05:00Z",
+            "ES 06-26",
+        ),
+        (
+            "unicorn",
+            M1_USER_YM_06_26_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
+            YM_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_PATH,
+            "2025-12-18T02:41:00Z",
+            "YM 06-26",
+        ),
+        (
+            "ote",
+            M1_USER_YM_06_26_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
+            YM_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_PATH,
+            "2025-12-18T02:41:00Z",
+            "YM 06-26",
         ),
     ),
 )
@@ -481,6 +521,7 @@ def test_real_historical_setup_evidence_dataset_reaches_review(
     dataset_id: str,
     expected_path: Path,
     expected_as_of: str,
+    expected_symbol: str,
     runner_mode: str,
 ) -> None:
     completed = _run_cli(
@@ -500,7 +541,12 @@ def test_real_historical_setup_evidence_dataset_reaches_review(
     )
     summary = _load_single_json_object(completed.stdout)
 
-    _assert_setup_evidence_realdata_source_metadata(summary, dataset_id, expected_path)
+    _assert_setup_evidence_realdata_source_metadata(
+        summary,
+        dataset_id,
+        expected_path,
+        expected_symbol,
+    )
     assert summary["snapshot_source"] == "detector", "[snapshot] real-data source is detector"
     assert (
         summary["snapshot_provider"] == "ict_trader.market_state.build_detector_backed_snapshot"
@@ -663,6 +709,7 @@ def _assert_setup_evidence_realdata_source_metadata(
     summary: dict[str, object],
     dataset_id: str,
     expected_path: Path,
+    expected_symbol: str,
 ) -> None:
     assert summary["replay_source_kind"] == "local_historical"
     assert (
@@ -674,7 +721,7 @@ def _assert_setup_evidence_realdata_source_metadata(
     assert summary["manifest_path"] == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
     assert summary["data_slice_id"] == dataset_id
     assert summary["data_slice_paths"] == [str(expected_path)]
-    assert summary["symbol"] == "NQ 06-26"
+    assert summary["symbol"] == expected_symbol
 
 
 def _assert_index_smoke_realdata_source_metadata(
