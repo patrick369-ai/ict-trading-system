@@ -18,6 +18,7 @@ from ..pda_engine import (
     EqualLevelsDetector,
     FVGDetector,
     IFVGDetector,
+    LiquidityPoolConfig,
     LiquidityPoolDetector,
     LiquiditySweepDetector,
     OTEZoneDetector,
@@ -38,6 +39,7 @@ class M1DetectorStackConfig:
     """Knobs for the repo-local M1 detector stack."""
 
     tick_size: Decimal | None = None
+    liquidity_swing_length: int = 3
     displacement_lookback_bars: int = 60
     equal_levels_price_tolerance_ticks: int = 3
     equal_levels_smooth_tolerance_ticks: int = 2
@@ -70,7 +72,9 @@ class M1DetectorStack:
         ]
         bprs = BPRDetector().scan_closed_bars(fvgs, bars)
 
-        liquidity_pools = LiquidityPoolDetector().scan_closed_bars(bars)
+        liquidity_pools = LiquidityPoolDetector(
+            LiquidityPoolConfig(swing_length=self._config.liquidity_swing_length)
+        ).scan_closed_bars(bars)
         liquidity_sweeps = LiquiditySweepDetector().scan_closed_bars(liquidity_pools, bars)
         equal_levels = EqualLevelsDetector(
             EqualLevelsConfig(
