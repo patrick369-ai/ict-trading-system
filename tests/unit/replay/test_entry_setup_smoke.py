@@ -88,7 +88,7 @@ def test_entry_setup_smoke_cli_outputs_machine_readable_json(setup: EntrySetup) 
     assert set(payload["audit_stage_statuses"]) == EXPECTED_STAGES
 
 
-def test_entry_setup_smoke_realdata_replay_fails_closed_without_snapshot_plan() -> None:
+def test_entry_setup_smoke_realdata_replay_uses_detector_snapshot_and_fails_without_plan() -> None:
     summary = run_entry_setup_smoke(
         EntrySetup.UNICORN,
         replay_source=EntrySetupReplaySource.LOCAL_HISTORICAL,
@@ -109,20 +109,38 @@ def test_entry_setup_smoke_realdata_replay_fails_closed_without_snapshot_plan() 
             / "local_historical_nq_06_26_1m_realdata_slice.csv"
         ),
     )
-    assert summary.snapshot_source == EntrySetupSnapshotSource.NONE
-    assert summary.snapshot_provider is None
+    assert summary.snapshot_source == EntrySetupSnapshotSource.DETECTOR
+    assert summary.snapshot_provider == "ict_trader.market_state.build_detector_backed_snapshot"
+    assert summary.snapshot_source_id == M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID
+    assert summary.snapshot_source_path == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
     assert summary.plan_source == EntrySetupPlanSource.NONE
     assert summary.plan_provider is None
     assert summary.symbol == "NQ 06-26"
-    assert summary.as_of is None
-    assert summary.failure_stage == "snapshot"
-    assert summary.skip_reason == "[snapshot] snapshot provider returned None"
+    assert summary.as_of is not None
+    assert summary.failure_stage == "plan"
+    assert summary.skip_reason == "[plan] TradingPlan is required"
     assert summary.setup_decision_status is None
     assert summary.candidate_id is None
     assert summary.audit_stage_statuses["data"] == "pass"
     assert summary.audit_stage_subject_statuses["data"] == "local_historical"
-    assert summary.audit_stage_statuses["snapshot"] == "missing"
+    assert summary.audit_stage_statuses["snapshot"] == "pass"
     assert summary.audit_stage_statuses["plan"] == "missing"
+    assert summary.audit_stage_subject_statuses["snapshot"] == "ready"
+
+
+def test_entry_setup_smoke_realdata_replay_can_disable_detector_snapshot() -> None:
+    summary = run_entry_setup_smoke(
+        EntrySetup.UNICORN,
+        replay_source=EntrySetupReplaySource.LOCAL_HISTORICAL,
+        snapshot_source=EntrySetupSnapshotSource.NONE,
+    )
+
+    assert summary.snapshot_source == EntrySetupSnapshotSource.NONE
+    assert summary.snapshot_provider is None
+    assert summary.as_of is None
+    assert summary.failure_stage == "snapshot"
+    assert summary.skip_reason == "[snapshot] snapshot provider returned None"
+    assert summary.audit_stage_statuses["snapshot"] == "missing"
 
 
 def test_entry_setup_smoke_realdata_fixture_snapshot_fails_closed_without_plan() -> None:
@@ -164,6 +182,32 @@ def test_entry_setup_smoke_realdata_bad_dataset_fails_closed_at_data() -> None:
     assert summary.audit_stage_statuses["snapshot"] == "missing"
 
 
+def test_entry_setup_smoke_realdata_detector_gap_fails_closed_at_data(
+    tmp_path: Path,
+) -> None:
+    manifest_path = _write_gapped_local_historical_manifest(tmp_path)
+
+    summary = run_entry_setup_smoke(
+        EntrySetup.UNICORN,
+        replay_source=EntrySetupReplaySource.LOCAL_HISTORICAL,
+        manifest_path=manifest_path,
+        dataset_id="unit-gapped-detector-snapshot",
+    )
+
+    assert summary.failure_stage == "data"
+    assert summary.skip_reason is not None
+    assert summary.skip_reason.startswith("[data]")
+    assert "continuity gap" in summary.skip_reason
+    assert summary.replay_source_id == "unit-local-historical-candles-v1"
+    assert summary.data_slice_id == "unit-gapped-detector-snapshot"
+    assert summary.snapshot_source == EntrySetupSnapshotSource.DETECTOR
+    assert summary.snapshot_provider == "ict_trader.market_state.build_detector_backed_snapshot"
+    assert summary.snapshot_source_id == "unit-gapped-detector-snapshot"
+    assert summary.audit_stage_statuses["data"] == "fail"
+    assert summary.audit_stage_statuses["snapshot"] == "missing"
+    assert summary.audit_stage_subject_statuses["data"] == "local_historical"
+
+
 def test_entry_setup_smoke_cli_local_historical_outputs_fail_closed_json() -> None:
     completed = subprocess.run(
         [
@@ -189,10 +233,12 @@ def test_entry_setup_smoke_cli_local_historical_outputs_fail_closed_json() -> No
     assert completed.stderr == ""
     assert payload["replay_source_kind"] == "local_historical"
     assert payload["data_slice_id"] == M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID
-    assert payload["snapshot_source"] == "none"
+    assert payload["snapshot_source"] == "detector"
     assert payload["plan_source"] == "none"
-    assert payload["failure_stage"] == "snapshot"
-    assert payload["skip_reason"] == "[snapshot] snapshot provider returned None"
+    assert payload["snapshot_provider"] == "ict_trader.market_state.build_detector_backed_snapshot"
+    assert payload["as_of"] is not None
+    assert payload["failure_stage"] == "plan"
+    assert payload["skip_reason"] == "[plan] TradingPlan is required"
 
 
 def _pythonpath_env() -> dict[str, str]:
@@ -202,3 +248,52 @@ def _pythonpath_env() -> dict[str, str]:
         pythonpath.append(env["PYTHONPATH"])
     env["PYTHONPATH"] = os.pathsep.join(pythonpath)
     return env
+
+
+def _write_gapped_local_historical_manifest(tmp_path: Path) -> Path:
+    data_path = tmp_path / "gapped_candles.csv"
+    data_path.write_text(
+        "\n".join(
+            [
+                "symbol,timeframe,ts_utc,open,high,low,close,volume,is_closed",
+                "MNQ,1m,2026-05-01T13:30:00+00:00,100.00,101.00,99.00,100.50,10,true",
+                "MNQ,1m,2026-05-01T13:32:00+00:00,100.50,102.00,100.00,101.50,11,true",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    manifest_path = tmp_path / "local_historical_manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "source_id": "unit-local-historical-candles-v1",
+                "datasets": [
+                    {
+                        "dataset_id": "unit-gapped-detector-snapshot",
+                        "symbol": "MNQ",
+                        "timeframe": "1m",
+                        "timestamp_timezone": "UTC",
+                        "session": {
+                            "name": "NY",
+                            "timezone": "America/New_York",
+                        },
+                        "as_of": "2026-05-01T13:33:00+00:00",
+                        "data_watermark": "2026-05-01T13:32:00+00:00",
+                        "files": [
+                            {
+                                "path": data_path.name,
+                                "format": "csv",
+                            }
+                        ],
+                    }
+                ],
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return manifest_path

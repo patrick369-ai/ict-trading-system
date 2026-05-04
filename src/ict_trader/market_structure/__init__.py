@@ -15,7 +15,10 @@ from .models import (
 )
 
 _LAZY_PROJECTION_EXPORTS: dict[str, tuple[str, str]] = {
+    "M1DetectorStack": (".detector_stack", "M1DetectorStack"),
+    "M1DetectorStackConfig": (".detector_stack", "M1DetectorStackConfig"),
     "UnsupportedLegacyProjectionError": (".projections", "UnsupportedLegacyProjectionError"),
+    "infer_tick_size": (".detector_stack", "infer_tick_size"),
     "project_bpr": (".projections", "project_bpr"),
     "project_breaker_block": (".projections", "project_breaker_block"),
     "project_cisd": (".projections", "project_cisd"),
@@ -31,6 +34,10 @@ _LAZY_PROJECTION_EXPORTS: dict[str, tuple[str, str]] = {
     "project_order_block": (".projections", "project_order_block"),
     "project_ote_zone": (".projections", "project_ote_zone"),
     "project_structure_event": (".projections", "project_structure_event"),
+    "scan_closed_candles_to_market_structure_events": (
+        ".detector_stack",
+        "scan_closed_candles_to_market_structure_events",
+    ),
 }
 
 
@@ -47,6 +54,8 @@ __all__ = [
     "EntityRef",
     "EventFamily",
     "EventStatus",
+    "M1DetectorStack",
+    "M1DetectorStackConfig",
     "MarketStructureDetector",
     "MarketStructureError",
     "MarketStructureEvent",
@@ -54,6 +63,7 @@ __all__ = [
     "PriceZone",
     "QualityFlags",
     "UnsupportedLegacyProjectionError",
+    "infer_tick_size",
     "project_bpr",
     "project_breaker_block",
     "project_cisd",
@@ -69,4 +79,5 @@ __all__ = [
     "project_order_block",
     "project_ote_zone",
     "project_structure_event",
+    "scan_closed_candles_to_market_structure_events",
 ]

@@ -23,7 +23,9 @@ from ..data_pipeline import (
 from ..data_pipeline.models import Candle, CandleSeries
 from ..entry_engine.models import TradeCandidate
 from ..execution_engine.models import ExecutionReport
+from ..market_state import build_detector_backed_snapshot
 from ..market_state.models import MarketStateSnapshot
+from ..market_structure import MarketStructureInputError
 from ..order_engine.models import OrderIntent
 from ..planning.models import TradingPlan
 from ..risk_engine.models import RiskDecision
@@ -56,6 +58,7 @@ class EntrySetupReplaySource(StrEnum):
 class EntrySetupSnapshotSource(StrEnum):
     """Snapshot provider sources supported by the local smoke command."""
 
+    DETECTOR = "detector"
     FIXTURE = "fixture"
     NONE = "none"
 
@@ -177,7 +180,10 @@ def run_entry_setup_smoke(
             skip_reason=str(exc),
         )
 
-    result = _run_context(context)
+    try:
+        result = _run_context(context)
+    except MarketStructureInputError as exc:
+        return _build_context_data_failure_summary(context, _data_skip_reason(str(exc)))
     return _build_summary(context, result)
 
 
@@ -240,14 +246,12 @@ def _fixture_context(
         data_slice_id=fixture.replay_scenario_id,
         data_slice_paths=(fixture.replay_source_path,),
         snapshot_source=snapshot_source,
-        snapshot_provider=_snapshot_provider_name(setup)
-        if snapshot_source == EntrySetupSnapshotSource.FIXTURE
-        else None,
+        snapshot_provider=_snapshot_provider_name(setup, snapshot_source),
         snapshot_source_id=fixture.replay_scenario_id
-        if snapshot_source == EntrySetupSnapshotSource.FIXTURE
+        if snapshot_source != EntrySetupSnapshotSource.NONE
         else None,
         snapshot_source_path=fixture.replay_source_path
-        if snapshot_source == EntrySetupSnapshotSource.FIXTURE
+        if snapshot_source != EntrySetupSnapshotSource.NONE
         else None,
         plan_source=plan_source,
         plan_provider=_plan_provider_name(setup)
@@ -298,15 +302,9 @@ def _local_historical_context(
         data_slice_id=dataset.dataset_id,
         data_slice_paths=_local_historical_data_paths(dataset.source_path, dataset.dataset_id),
         snapshot_source=snapshot_source,
-        snapshot_provider=_snapshot_provider_name(setup)
-        if snapshot_source == EntrySetupSnapshotSource.FIXTURE
-        else None,
-        snapshot_source_id=fixture.replay_scenario_id
-        if fixture is not None and snapshot_source == EntrySetupSnapshotSource.FIXTURE
-        else None,
-        snapshot_source_path=fixture.replay_source_path
-        if fixture is not None and snapshot_source == EntrySetupSnapshotSource.FIXTURE
-        else None,
+        snapshot_provider=_snapshot_provider_name(setup, snapshot_source),
+        snapshot_source_id=_snapshot_source_id(dataset, fixture, snapshot_source),
+        snapshot_source_path=_snapshot_source_path(dataset, fixture, snapshot_source),
         plan_source=plan_source,
         plan_provider=_plan_provider_name(setup)
         if plan_source == EntrySetupPlanSource.FIXTURE
@@ -341,12 +339,17 @@ def _load_fixture_for_dataset(
 
 
 def _run_context(context: _EntrySetupSmokeContext) -> M1BarDrivenCandleResult:
-    snapshot = (
+    fixture_snapshot = (
         context.fixture.build_snapshot()
         if (
             context.fixture is not None
             and context.snapshot_source == EntrySetupSnapshotSource.FIXTURE
         )
+        else None
+    )
+    detector_snapshot = (
+        build_detector_backed_snapshot(context.candles)
+        if context.snapshot_source == EntrySetupSnapshotSource.DETECTOR
         else None
     )
     final_candle = context.candles[-1]
@@ -357,7 +360,9 @@ def _run_context(context: _EntrySetupSmokeContext) -> M1BarDrivenCandleResult:
     ) -> MarketStateSnapshot | None:
         if candle.ts_utc != final_candle.ts_utc:
             return None
-        return snapshot
+        if context.snapshot_source == EntrySetupSnapshotSource.DETECTOR:
+            return detector_snapshot
+        return fixture_snapshot
 
     def plan_provider(current_snapshot: MarketStateSnapshot) -> TradingPlan | None:
         if context.fixture is None or context.plan_source == EntrySetupPlanSource.NONE:
@@ -447,15 +452,19 @@ def _build_data_failure_summary(
         manifest_path=str(manifest),
         data_slice_id=data_slice_id,
         snapshot_source=snapshot_source,
-        snapshot_provider=_snapshot_provider_name(setup)
-        if snapshot_source == EntrySetupSnapshotSource.FIXTURE
+        snapshot_provider=_snapshot_provider_name(setup, snapshot_source),
+        snapshot_source_id=data_slice_id
+        if snapshot_source == EntrySetupSnapshotSource.DETECTOR
+        else None,
+        snapshot_source_path=str(manifest)
+        if snapshot_source == EntrySetupSnapshotSource.DETECTOR
         else None,
         plan_source=plan_source,
         plan_provider=_plan_provider_name(setup)
         if plan_source == EntrySetupPlanSource.FIXTURE
         else None,
         failure_stage=ReplayStage.DATA.value,
-        skip_reason=skip_reason,
+        skip_reason=_data_skip_reason(skip_reason),
         audit_stage_statuses={
             "data": "fail",
             "snapshot": "missing",
@@ -481,6 +490,62 @@ def _build_data_failure_summary(
     )
 
 
+def _build_context_data_failure_summary(
+    context: _EntrySetupSmokeContext,
+    skip_reason: str,
+) -> EntrySetupSmokeSummary:
+    return EntrySetupSmokeSummary(
+        setup=context.setup,
+        scenario_id=context.scenario_id,
+        replay_source_kind=context.replay_source_kind,
+        replay_provider=context.replay_provider,
+        replay_source_id=context.replay_source_id,
+        replay_source_path=str(context.replay_source_path),
+        manifest_path=_path_str(context.manifest_path),
+        data_slice_id=context.data_slice_id,
+        data_slice_paths=tuple(str(path) for path in context.data_slice_paths),
+        snapshot_source=context.snapshot_source,
+        snapshot_provider=context.snapshot_provider,
+        snapshot_source_id=context.snapshot_source_id,
+        snapshot_source_path=_path_str(context.snapshot_source_path),
+        plan_source=context.plan_source,
+        plan_provider=context.plan_provider,
+        plan_source_id=context.plan_source_id,
+        plan_source_path=_path_str(context.plan_source_path),
+        symbol=context.candle_series.symbol,
+        failure_stage=ReplayStage.DATA.value,
+        skip_reason=_data_skip_reason(skip_reason),
+        audit_stage_statuses={
+            "data": "fail",
+            "snapshot": "missing",
+            "plan": "missing",
+            "setup": "missing",
+            "risk": "missing",
+            "order": "missing",
+            "execution": "not_applicable",
+            "position": "not_applicable",
+            "review": "not_applicable",
+        },
+        audit_stage_subject_statuses={
+            "data": context.replay_source_kind.value,
+            "snapshot": None,
+            "plan": None,
+            "setup": None,
+            "risk": None,
+            "order": None,
+            "execution": "not_run",
+            "position": "not_run",
+            "review": "not_run",
+        },
+    )
+
+
+def _data_skip_reason(reason: str) -> str:
+    if reason.startswith("[data]"):
+        return reason
+    return f"[data] {reason}"
+
+
 def _resolve_snapshot_source(
     replay_source: EntrySetupReplaySource,
     value: EntrySetupSnapshotSource | str | None,
@@ -489,7 +554,7 @@ def _resolve_snapshot_source(
         return EntrySetupSnapshotSource(value)
     if replay_source == EntrySetupReplaySource.FIXTURE:
         return EntrySetupSnapshotSource.FIXTURE
-    return EntrySetupSnapshotSource.NONE
+    return EntrySetupSnapshotSource.DETECTOR
 
 
 def _resolve_plan_source(
@@ -555,8 +620,39 @@ def _fixture_provider_name(setup: EntrySetup) -> str:
     return "tests.fixtures.m1_ote_replay.m1_ote_bullish_replay_fixture"
 
 
-def _snapshot_provider_name(setup: EntrySetup) -> str:
-    return f"{_fixture_provider_name(setup)}.build_snapshot"
+def _snapshot_source_id(
+    dataset: LocalHistoricalCandleDataset,
+    fixture: _EntrySetupReplayFixture | None,
+    snapshot_source: EntrySetupSnapshotSource,
+) -> str | None:
+    if snapshot_source == EntrySetupSnapshotSource.DETECTOR:
+        return dataset.dataset_id
+    if snapshot_source == EntrySetupSnapshotSource.FIXTURE and fixture is not None:
+        return fixture.replay_scenario_id
+    return None
+
+
+def _snapshot_source_path(
+    dataset: LocalHistoricalCandleDataset,
+    fixture: _EntrySetupReplayFixture | None,
+    snapshot_source: EntrySetupSnapshotSource,
+) -> Path | None:
+    if snapshot_source == EntrySetupSnapshotSource.DETECTOR:
+        return dataset.source_path
+    if snapshot_source == EntrySetupSnapshotSource.FIXTURE and fixture is not None:
+        return fixture.replay_source_path
+    return None
+
+
+def _snapshot_provider_name(
+    setup: EntrySetup,
+    snapshot_source: EntrySetupSnapshotSource,
+) -> str | None:
+    if snapshot_source == EntrySetupSnapshotSource.DETECTOR:
+        return "ict_trader.market_state.build_detector_backed_snapshot"
+    if snapshot_source == EntrySetupSnapshotSource.FIXTURE:
+        return f"{_fixture_provider_name(setup)}.build_snapshot"
+    return None
 
 
 def _plan_provider_name(setup: EntrySetup) -> str:
@@ -635,7 +731,7 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
         "--snapshot-source",
         choices=[source.value for source in EntrySetupSnapshotSource],
         default=None,
-        help="Snapshot provider source; defaults to fixture for fixture replay and none for local historical replay.",
+        help="Snapshot provider source; defaults to fixture for fixture replay and detector for local historical replay.",
     )
     parser.add_argument(
         "--plan-source",

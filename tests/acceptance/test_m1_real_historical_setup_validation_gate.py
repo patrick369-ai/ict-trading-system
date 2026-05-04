@@ -56,7 +56,7 @@ def test_repo_fixture_setup_smoke_still_reaches_review(setup: str) -> None:
     assert all(status == "pass" for status in summary["audit_stage_statuses"].values())
 
 
-def test_real_historical_replay_fails_closed_at_snapshot_with_source_metadata() -> None:
+def test_real_historical_replay_hydrates_detector_snapshot_and_fails_closed_at_plan() -> None:
     completed = _run_cli(
         "--setup",
         "unicorn",
@@ -68,26 +68,31 @@ def test_real_historical_replay_fails_closed_at_snapshot_with_source_metadata() 
     summary = _load_single_json_object(completed.stdout)
 
     _assert_realdata_source_metadata(summary)
-    assert summary["snapshot_source"] == "none", "[snapshot] default real-data source is none"
-    assert summary["snapshot_provider"] is None, "[snapshot] no detector snapshot provider is wired"
+    assert summary["snapshot_source"] == "detector", "[snapshot] default real-data source is detector"
+    assert (
+        summary["snapshot_provider"] == "ict_trader.market_state.build_detector_backed_snapshot"
+    ), "[snapshot] detector-backed snapshot provider must be wired"
+    assert summary["snapshot_source_id"] == M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID
+    assert summary["snapshot_source_path"] == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
     assert summary["plan_source"] == "none", "[plan] default real-data plan source is none"
     assert summary["plan_provider"] is None, "[plan] no manual TradingPlan provider is wired"
-    assert summary["as_of"] is None, "[snapshot] no snapshot means no snapshot as_of"
-    assert summary["failure_stage"] == "snapshot", "[snapshot] expected fail-closed stage"
-    assert summary["skip_reason"] == "[snapshot] snapshot provider returned None"
+    assert summary["as_of"] is not None, "[snapshot] detector snapshot must expose as_of"
+    assert summary["failure_stage"] == "plan", "[plan] expected fail-closed stage"
+    assert summary["skip_reason"] == "[plan] TradingPlan is required"
     assert summary["setup_decision_status"] is None, "[setup] setup must not run without snapshot"
     assert summary["candidate_id"] is None, "[setup] candidate must not exist without snapshot"
-    assert summary["risk_status"] is None, "[risk] risk must not run without snapshot"
-    assert summary["order_status"] is None, "[order] order must not run without snapshot"
+    assert summary["risk_status"] is None, "[risk] risk must not run without plan"
+    assert summary["order_status"] is None, "[order] order must not run without plan"
     assert summary["execution_status"] is None, "[execution] execution must not run"
     assert summary["position_status"] is None, "[position] position must not open"
     assert summary["review_id"] is None, "[review] review must not be created"
 
     audit_statuses = summary["audit_stage_statuses"]
     assert audit_statuses["data"] == "pass", "[data] real-data slice must load"
-    assert audit_statuses["snapshot"] == "missing", "[snapshot] missing snapshot must be explicit"
+    assert audit_statuses["snapshot"] == "pass", "[snapshot] detector snapshot must load"
     assert audit_statuses["plan"] == "missing", "[plan] plan remains unavailable"
     assert summary["audit_stage_subject_statuses"]["data"] == "local_historical"
+    assert summary["audit_stage_subject_statuses"]["snapshot"] == "ready"
 
 
 def test_real_historical_fixture_snapshot_fails_closed_at_missing_plan() -> None:
