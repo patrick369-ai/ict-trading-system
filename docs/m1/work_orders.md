@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v23 through twelfth-batch entry setup smoke acceptance; `INN-69` through `INN-72` done
+Status: Draft v24 through `INN-78` closed candle stream governance; `INN-74` through `INN-78` done, `INN-79` / `INN-80` in review
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -33,6 +33,8 @@ Update 2026-05-03:
 - `INN-63` through `INN-67` 已完成第十一批 HTF / multi-timeframe readiness 收口并合入 `main@94f1e6f` (`Record eleventh-batch completion handoff`)；阶段验证 baseline 为 `95 passed, 1 warning`，保留既有 `asyncio_mode` warning。
 - `INN-68` 已完成 Databento 数据源旁支调研。结论：Databento 可作为 future production data source candidate；当前 M1 MVP 不接入 live feed、不处理 token / secret、不引入外部依赖到默认 readiness。
 - `INN-69` through `INN-72` 已按第十二批目标完成 Unicorn / OTE entry setup smoke 链路：主会话负责架构编排、review、merge 和归档；Multica agents 分别负责 planning、runner-based smoke CLI、snapshot/fixture boundary review、acceptance/runbook。实现合入 `main@1c603a9`，QA gate 合入 `main@3bb68a0`。该批范围仅限 repo-local offline fixture -> `M1BarDrivenRunner` -> setup/risk/order/paper-sim/review，不接实时行情、Databento、broker、外部 API、LLM、credential 或真实订单。
+- `INN-74` through `INN-77` 已完成真实历史 K 线 setup validation：`local_historical` 可读取 sanitized NQ M1 slice 并进入 `entry_setup_smoke`，但默认必须在 `[snapshot]` fail closed；显式 fixture/manual snapshot 且无 plan 时必须在 `[plan]` fail closed。当前不证明 realtime、Databento、broker、full backtest、detector-generated snapshot 或 executable plan readiness。
+- `INN-78` 由 `ict-architecture-lead` 于 2026-05-04 08:24:43 CST / `2026-05-04T08:24:43+08:00` 确认当前时间后启动，负责把 `local_historical` / future `recorded-live` / future realtime candle adapter 的 closed candle stream 语义写入 contract，并明确 snapshot、plan、flow、QA 职责与依赖顺序；本 issue 不实现 production code，不接 live / broker / external API。
 
 ## 1. Branch Rules
 
@@ -89,6 +91,20 @@ m1-inn-58-local-historical-bar-stream
 m1-inn-59-m1-bar-driven-runner
 m1-inn-60-bar-driven-snapshot-boundary-review
 m1-inn-61-tenth-batch-bar-driven-regression-readiness
+m1-inn-63-htf-multitimeframe-bar-driven-planning
+m1-inn-64-offline-htf-multitimeframe-fixtures
+m1-inn-65-htf-snapshot-boundary-review
+m1-inn-66-bar-driven-mtf-provider-wiring
+m1-inn-67-eleventh-batch-mtf-regression-readiness
+m1-inn-69-entry-setup-smoke-planning
+m1-inn-70-entry-setup-smoke-cli
+m1-inn-71-entry-setup-boundary-review
+m1-inn-72-entry-setup-smoke-acceptance
+m1-inn-74-real-historical-data-profile
+m1-inn-75-real-candle-snapshot-boundary
+m1-inn-76-real-historical-entry-setup-source
+m1-inn-77-real-historical-setup-validation
+m1-inn-78-closed-candle-stream-governance
 ```
 
 如果远端和本地 Git ref namespace 明确支持目录型分支，也可以使用 `m1/inn-15-contracts` 这种形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。
@@ -3068,3 +3084,113 @@ Realtime adapter remaining gap:
   `MarketStateSnapshot` contract.
 - Add accepted `TradingPlan` / narrative provider path; raw candles cannot directly create plan.
 - Keep broker / execution / account permissions behind separate user approval, issue and guards.
+
+## 49. Work Order INN-78
+
+Title: `[M1][LEAD] 第十四批真实K线最小闭环架构边界与执行计划`
+
+Activity Actor: `ict-architecture-lead`
+
+Approved By: User
+
+Owner: `ict-architecture-lead`
+
+Issue ID: `3f9eb454-d5a8-4503-91f7-5f2243b1bcfc`
+
+Status: done; merged by Main Session Codex after review
+
+Branch: `agent/ict-architecture-lead/44e47758`
+
+Current task time confirmed: 2026-05-04 08:24:43 CST / `2026-05-04T08:24:43+08:00`
+
+Current main at checkout: `b2ec5a9` (`Record real historical setup validation handoff`)
+
+### 49.1 Goal
+
+第十四批不改变 M1 主链路，不实现 detector、plan provider、runner、QA tests 或生产代码。目标是把真实 K 线最小闭环的 next-step 边界收紧：
+
+```text
+local_historical / future recorded-live / future realtime adapter
+  -> closed Candle stream
+  -> detector-backed MarketStateSnapshot
+  -> structured MarketNarrative / TradingPlan provider
+  -> M1BarDrivenRunner / entry_setup_smoke
+  -> setup / risk / order / execution / position / review
+```
+
+当前已验证的能力只到这里：
+
+- `local_historical` sanitized real-data slice 可以被读取并进入 smoke CLI。
+- 默认 real-data run 必须在 `[snapshot]` fail closed，因为没有 detector-backed
+  `MarketStateSnapshot` provider。
+- 即使显式使用 fixture/manual snapshot，没有 `TradingPlan` 时也必须在 `[plan]` fail closed。
+
+### 49.2 Closed Candle Stream Boundary
+
+`docs/m1/contracts.md` 的 `Closed Candle Stream` section 是第十四批之后的 data-facing 事实来源：
+
+- `ts_utc` 是 UTC-aware bar open time，不能使用 vendor close/end label 直接进入 core。
+- 只有 `is_closed=True` 的 final OHLCV bar 可进入 `CandleSeries`、`M1BarDrivenRunner`、detector
+  或 snapshot provider。
+- Sequence 必须在 `(source_id, symbol, timeframe)` 内严格递增；timestamp 必须严格递增。
+- Per-bar `data_watermark` 表示当前消费者可见的 latest closed candle `ts_utc`，不能暴露同一
+  finite dataset 的未来 candle。
+- Duplicate、out-of-order、non-UTC、mixed symbol/timeframe、unknown gap、open bar 和 ambiguous
+  reconnect state 都归因到 `[data]` 并 fail closed。
+- Session gap 只有在 explicit versioned session calendar 能解释时才可接受；未知 calendar 不能由
+  snapshot、plan、flow 或 QA 猜测。
+- Future `recorded-live` 只能作为 versioned local capture evidence；future realtime adapter 必须是
+  read-only candle ingestion path，且未在当前 M1 授权中实现。
+
+### 49.3 Agent Boundaries
+
+| Responsibility | Owner | Must do | Must not do |
+| --- | --- | --- | --- |
+| Closed candle source / QA evidence | `ict-qa-replay` | 管理 local / recorded fixtures、closedness、sequence、watermark、duplicate / gap acceptance、runbook 和 regression matrix | 不改 detector、plan、setup、risk、order、execution、position 或 production semantics |
+| Snapshot hydration | `ict-market-structure` | 从 closed candles 和 detector evidence hydration `MarketStateSnapshot`，保持 refs 可在 `active_events + recent_events` 解析 | 不生成 `TradingPlan`、`TradeCandidate`、`RiskDecision`、`OrderIntent` 或 runner output |
+| Structured plan provider | `ict-planning` if later created; otherwise planning sub-scope under `ict-trading-flow` | 只从 structured `MarketNarrative` / profile input、validated DOL 和 snapshot-visible evidence 生成 `TradingPlan` | 不从 raw candles、free text、detector private state 或 fixture shortcuts 直接脑补 executable plan |
+| Flow / smoke orchestration | `ict-trading-flow` | 消费 snapshot + plan，维持 `M1BarDrivenRunner` / `entry_setup_smoke` 的 fail-closed stage attribution | 不做 data ingestion、detector implementation、external LLM、broker、live feed 或真实订单 |
+| Integration gate | `Main Session Codex` | activation guard、review、merge、session break 和最终 go / no-go | 不越过用户授权扩大 realtime / broker / external scope |
+
+### 49.4 Dependency Order
+
+Recommended execution order for a future implementation batch:
+
+1. Data / QA first: define and test closed candle adapter evidence for `local_historical` and future
+   `recorded-live` without network or broker scope.
+2. Snapshot second: `ict-market-structure` hydrates detector-backed `MarketStateSnapshot` from the
+   closed history and fails closed on missing / stale / unresolved evidence.
+3. Plan third: planning provider builds or rejects `TradingPlan` from structured profile / narrative
+   input and snapshot-visible DOL; raw candles alone remain insufficient.
+4. Flow fourth: `ict-trading-flow` wires only existing runner / smoke inputs after snapshot and plan
+   providers are contract-ready.
+5. QA last: `ict-qa-replay` expands regression / runbook after data, snapshot, plan and flow behavior
+   are reviewed.
+
+### 49.5 CCR Decision
+
+No CCR is needed for `INN-78` because this issue documents the semantics of existing public objects
+and boundaries: `Candle`, `CandleSeries`, `LocalHistoricalReplayBar`, `MarketStateSnapshot`,
+`TradingPlan`, `M1BarDrivenRunner` and `ReplayAuditSummary`.
+
+Future work must submit a CCR before implementation if it needs any of the following:
+
+- New or changed fields / statuses on `Candle`, `CandleSeries`, `MarketStateSnapshot`,
+  `TimeframeState`, `MarketNarrative`, `TradingPlan`, `M1BarDrivenCandleResult`,
+  `ReplayAuditSummary`, `ExecutionReport`, `PositionState` or `TradeReview`.
+- A contract-facing realtime adapter state model, reconnect state, correction / revision model,
+  unknown gap state, sequence checkpoint or session calendar object.
+- A new failure-stage enum, runner result field, snapshot provider signature or plan provider
+  signature.
+- Raw vendor payload, adapter diagnostics, detector private state, free-text narrative or broker
+  evidence crossing into core M1 contracts.
+
+### 49.6 No-Go
+
+- 不把 `local_historical` 或 future `recorded-live` 描述成 realtime production readiness。
+- 不接 Databento、TradingView realtime、MCP realtime、broker feed、TV paper broker、Tradovate、
+  external API、external LLM、credentials、account permission、trading permission 或真实订单。
+- 不把真实 M1 candles 直接写成 detector-backed snapshot、bias、DOL、narrative 或 executable
+  `TradingPlan`。
+- 不通过 fixture/manual snapshot 或 manual plan 绕过 `[snapshot]` / `[plan]` blocker。
+- 不修改 production semantics 或 shared contracts 来让 smoke acceptance pass。

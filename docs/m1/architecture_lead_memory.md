@@ -1,6 +1,6 @@
 # Architecture Lead Memory Pack
 
-Date: 2026-05-03
+Date: 2026-05-04
 
 ## 1. 身份
 
@@ -471,3 +471,73 @@ INN-63 activation / planning context:
   `M1BarDrivenCandleResult` and `ReplayAuditSummary` semantics. Any new contract-facing field,
   status, H4 / D1 session calendar model, runner result field, provider contract expansion or
   unresolved HTF ref behavior must trigger a CCR before implementation.
+
+## 13. INN-78 Closed Candle Stream Governance
+
+Activity Actor: `ict-architecture-lead`
+
+Current task time confirmed: 2026-05-04 08:24:43 CST /
+`2026-05-04T08:24:43+08:00`
+
+Issue:
+
+- `INN-78`: `[M1][LEAD] 第十四批真实K线最小闭环架构边界与执行计划`
+- Owner: `ict-architecture-lead`
+- Branch: `agent/ict-architecture-lead/44e47758`
+- Baseline: `b2ec5a9` (`Record real historical setup validation handoff`)
+
+Current real-data truth:
+
+- `INN-74` / `INN-76` / `INN-77` proved the sanitized `NQ 06-26` M1 slice can enter
+  `entry_setup_smoke --replay-source local_historical`.
+- Default `local_historical` still must fail closed at `[snapshot]` because detector-backed
+  `MarketStateSnapshot` provider is not implemented.
+- Explicit fixture/manual snapshot with no plan must fail closed at `[plan]`.
+- This does not prove realtime, Databento, broker, full backtest, detector-generated snapshot,
+  executable `TradingPlan`, credentials, account permission or real order readiness.
+
+Closed candle stream contract now lives in `docs/m1/contracts.md` section `2.7 Closed Candle
+Stream`:
+
+- `ts_utc` is UTC-aware bar open time.
+- Only `Candle.is_closed=True` final OHLCV bars may enter `CandleSeries`, detector input,
+  snapshot hydration, planning or `M1BarDrivenRunner`.
+- Sequence and timestamp must be strictly increasing per `(source_id, symbol, timeframe)`.
+- Per-bar `data_watermark` is the latest closed candle `ts_utc` visible to the consumer; it must
+  not leak future finite-dataset bars.
+- Duplicate, out-of-order, non-UTC, mixed symbol / timeframe, unknown gap, open bar and ambiguous
+  reconnect state fail closed at `[data]`.
+- Session gaps require explicit versioned session calendar evidence.
+- Future `recorded-live` is only versioned local capture evidence; future realtime adapter is
+  read-only candle ingestion and remains unimplemented / unauthorized.
+
+Agent boundary for the next implementation batch:
+
+- `ict-qa-replay`: closed candle fixtures / recorded capture evidence, acceptance, runbook,
+  duplicate / gap / watermark regression; no production semantics changes.
+- `ict-market-structure`: detector-backed `MarketStateSnapshot` hydration from closed candles;
+  no plan, setup, risk, order or runner ownership.
+- `ict-planning` if later created, otherwise planning sub-scope under `ict-trading-flow`: structured
+  `MarketNarrative` / profile -> `TradingPlan` provider only; raw candles cannot directly create
+  executable plan.
+- `ict-trading-flow`: consumes snapshot + plan through existing runner / smoke entry; no data
+  ingestion, detector implementation, external LLM, broker, live feed or real orders.
+- `Main Session Codex`: activation guard, review, merge and final go / no-go.
+
+Dependency order:
+
+1. Data / QA closed candle evidence.
+2. Detector-backed snapshot hydration.
+3. Structured plan provider.
+4. Flow / smoke wiring.
+5. QA regression / runbook.
+
+CCR judgment:
+
+- No CCR is needed for `INN-78` because it clarifies existing `Candle`, `CandleSeries`,
+  `LocalHistoricalReplayBar`, `MarketStateSnapshot`, `TradingPlan`, `M1BarDrivenRunner` and
+  `ReplayAuditSummary` semantics.
+- Future work needs CCR before adding or changing contract-facing fields / statuses, realtime
+  adapter state, reconnect / correction / session calendar objects, new watermark semantics,
+  runner failure stages, provider signatures, or any raw vendor / adapter / detector / free-text /
+  broker evidence path into core M1 contracts.

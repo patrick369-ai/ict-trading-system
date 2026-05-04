@@ -1,8 +1,8 @@
 # M1 Contracts
 
-Date: 2026-05-02
+Date: 2026-05-04
 
-Status: Draft v0 for `INN-15`; plan input boundary extended by `INN-21`; execution boundary extended by `INN-26` / `CCR-0002`; broker projection boundary extended by `INN-32` / `CCR-0003`
+Status: Draft v0 for `INN-15`; plan input boundary extended by `INN-21`; execution boundary extended by `INN-26` / `CCR-0002`; broker projection boundary extended by `INN-32` / `CCR-0003`; closed candle stream semantics clarified by `INN-78`
 
 本文定义 M1 阶段跨 bounded context 传递的第一版 contract。代码实现可以分阶段迁移，但 Agent 讨论、replay fixture、验收断言和 contract change request 必须以本文为事实来源。
 
@@ -102,6 +102,95 @@ RiskBudget
 ```
 
 `allow_new_positions=False` 时，Trading Flow 必须在生成 `TradeCandidate` 后由 risk layer 拒绝，不能绕过 risk 直接提交订单。
+
+### 2.7 Closed Candle Stream
+
+Closed candle stream 是 M1 bar-driven replay、future recorded-live capture 和 future realtime
+candle adapter 进入 core M1 的唯一 data-facing 语义。它不新增 `Candle` 或 `CandleSeries`
+字段；它约束现有字段如何被解释。
+
+Contract-visible path:
+
+```text
+local_historical | future recorded-live capture | future realtime candle adapter
+  -> normalized closed Candle stream
+  -> CandleSeries / per-bar closed history
+  -> MarketStateSnapshot provider
+  -> TradingPlan provider
+  -> setup / risk / order / execution / position / review
+```
+
+Source classes:
+
+| Source | Meaning | Current M1 status |
+| --- | --- | --- |
+| `local_historical` | Versioned repo-local or user-supplied sanitized historical candles replayed deterministically. | Implemented as offline replay provider; historical-only; not realtime. |
+| future `recorded-live` | Versioned local capture of a live adapter's normalized closed candles and adapter diagnostics. | Future local evidence path only; no network call during replay. |
+| future realtime candle adapter | Read-only adapter that observes a live feed and emits normalized closed candles. | Not implemented or authorized for M1 production readiness. |
+
+Closedness:
+
+- A `Candle` is contract-visible only when `is_closed=True`.
+- A closed candle represents the final OHLCV for `[ts_utc, ts_utc + timeframe.seconds())`.
+  `ts_utc` is the UTC-aware bar open time, not a vendor close/end label.
+- Open or still-moving bars may exist inside a future adapter, but they must remain
+  adapter-local diagnostics and must not enter `M1BarDrivenRunner`, detector input,
+  snapshot hydration, planning or setup flow.
+- If a source cannot prove a bar is closed, the stream must fail closed at `[data]`;
+  it must not mark "complete enough" bars as closed.
+
+Timestamp and identity:
+
+- Every stream is scoped by one stable `source_id`, `symbol` and `timeframe`.
+- All emitted candles must have timezone-aware UTC `ts_utc`, matching `symbol` and matching
+  `timeframe`.
+- Vendor close-label datasets must be normalized into UTC open-time `ts_utc` before they become
+  `Candle` objects.
+- Mixed symbol, mixed timeframe, non-UTC timestamp or source identity mismatch fails closed at
+  `[data]`.
+
+Sequence and watermark:
+
+- The emitted sequence is strictly increasing per `(source_id, symbol, timeframe)` and starts at
+  `0` for a finite replay / recorded capture run.
+- Candle timestamps must be strictly increasing. The expected next timestamp inside an active
+  session is `previous.ts_utc + timeframe.seconds()`.
+- Until a CCR introduces a different public watermark model, M1 interprets `data_watermark` as the
+  latest closed candle `ts_utc` visible to the consumer.
+- Per-bar replay must advance `data_watermark` with the emitted candle, not with a later candle from
+  the same finite dataset; this prevents future leakage.
+- Dataset-level `data_watermark` must not be earlier than the latest candle timestamp and must not
+  be later than `as_of`.
+
+Duplicate and reconnect:
+
+- No duplicate `(symbol, timeframe, ts_utc)` candle may reach core M1 in one run.
+- Future realtime reconnect may replay already-seen closed candles, but deduplication must happen
+  before the contract-visible stream. Replayed duplicates are adapter-local evidence, not new M1
+  bars.
+- Conflicting duplicates, revised closed bars, out-of-order bars or ambiguous reconnect state fail
+  closed at `[data]` unless a future accepted CCR defines correction semantics.
+
+Gap and session calendar:
+
+- A missing expected timestamp inside an active session is a gap and fails closed at `[data]`.
+- Gaps are allowed only when explained by an explicit versioned session calendar, such as session
+  boundary, exchange holiday, maintenance break or contract rollover boundary.
+- The calendar must identify session name, timezone and the rule used to classify the gap. Unknown
+  calendar policy cannot be guessed by snapshot, plan, flow or QA.
+- Partial HTF buckets and partial realtime bars remain non-closed or fail closed; no silent fill,
+  backfill inference or future leakage is allowed.
+
+Consumer invariants:
+
+- `ict-market-structure` / snapshot hydration may consume only closed candles and must still expose
+  setup-visible evidence through `MarketStateSnapshot.active_events + recent_events`.
+- `TradingPlan` must come from structured `MarketNarrative` / profile input and validated
+  snapshot-visible DOL evidence. Raw candles cannot directly synthesize an executable plan.
+- `M1BarDrivenRunner` is an orchestration consumer. It must not read source-specific payloads,
+  detector private state, adapter diagnostics or future broker evidence.
+- QA may assert closedness, ordering, duplicate / gap handling, watermark and failure-stage
+  attribution, but QA must not change production semantics to make a replay pass.
 
 ## 3. MarketStructureEvent
 
