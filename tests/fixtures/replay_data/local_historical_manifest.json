@@ -145,6 +145,42 @@
           "format": "csv"
         }
       ]
+    },
+    {
+      "dataset_id": "m1-user-es-06-26-1m-realdata-unicorn-ote-setup-evidence-slice",
+      "symbol": "ES 06-26",
+      "timeframe": "1m",
+      "timestamp_timezone": "UTC",
+      "session": {
+        "name": "CME_GLOBEX_ET_DISPLAY_CLOSE_LABEL",
+        "timezone": "America/New_York"
+      },
+      "as_of": "2025-12-18T02:05:00+00:00",
+      "data_watermark": "2025-12-18T02:04:00+00:00",
+      "files": [
+        {
+          "path": "local_historical_es_06_26_1m_realdata_unicorn_ote_setup_evidence_slice.csv",
+          "format": "csv"
+        }
+      ]
+    },
+    {
+      "dataset_id": "m1-user-ym-06-26-1m-realdata-unicorn-ote-setup-evidence-slice",
+      "symbol": "YM 06-26",
+      "timeframe": "1m",
+      "timestamp_timezone": "UTC",
+      "session": {
+        "name": "CME_GLOBEX_ET_DISPLAY_CLOSE_LABEL",
+        "timezone": "America/New_York"
+      },
+      "as_of": "2025-12-18T02:41:00+00:00",
+      "data_watermark": "2025-12-18T02:40:00+00:00",
+      "files": [
+        {
+          "path": "local_historical_ym_06_26_1m_realdata_unicorn_ote_setup_evidence_slice.csv",
+          "format": "csv"
+        }
+      ]
     }
   ]
 }
