@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import cast
 from uuid import UUID
 
 import pytest
@@ -15,16 +16,15 @@ from ict_trader.core import SetupModel
 from ict_trader.replay.observability import ReplayStage
 from ict_trader.replay.runner import M1BarDrivenReplayMetadata, M1BarDrivenRunner
 from ict_trader.setup_engine.models import SetupDecisionStatus
-from tests.fixtures.m1_unicorn_replay import m1_unicorn_bullish_replay_fixture
 from tests.fixtures.m1_replay_data import (
     M1_LOCAL_HISTORICAL_MANIFEST_PATH,
     M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID,
 )
+from tests.fixtures.m1_unicorn_replay import m1_unicorn_bullish_replay_fixture
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REALDATA_SLICE_PATH = (
-    M1_LOCAL_HISTORICAL_MANIFEST_PATH.parent
-    / "local_historical_nq_06_26_1m_realdata_slice.csv"
+    M1_LOCAL_HISTORICAL_MANIFEST_PATH.parent / "local_historical_nq_06_26_1m_realdata_slice.csv"
 )
 
 EXPECTED_AUDIT_STAGES = {
@@ -46,9 +46,9 @@ def test_repo_fixture_setup_smoke_still_reaches_review(setup: str) -> None:
     summary = _load_single_json_object(completed.stdout)
 
     assert summary["replay_source_kind"] == "fixture", "[data] expected repo fixture source"
-    assert str(summary["replay_provider"]).startswith("tests.fixtures."), (
-        "[data] repo fixture provider must remain explicit"
-    )
+    assert str(summary["replay_provider"]).startswith(
+        "tests.fixtures."
+    ), "[data] repo fixture provider must remain explicit"
     assert summary["snapshot_source"] == "fixture", "[snapshot] expected fixture snapshot source"
     assert summary["plan_source"] == "fixture", "[plan] expected fixture TradingPlan source"
     assert summary["failure_stage"] is None, "[review] fixture smoke must remain happy path"
@@ -60,8 +60,9 @@ def test_repo_fixture_setup_smoke_still_reaches_review(setup: str) -> None:
     assert summary["execution_status"] == "filled", "[execution] paper sim must fill"
     assert summary["position_status"] == "open", "[position] position must open"
     assert _is_uuid(summary["review_id"]), "[review] review_id must be a UUID"
-    assert set(summary["audit_stage_statuses"]) == EXPECTED_AUDIT_STAGES
-    assert all(status == "pass" for status in summary["audit_stage_statuses"].values())
+    audit_statuses = _audit_stage_statuses(summary)
+    assert set(audit_statuses) == EXPECTED_AUDIT_STAGES
+    assert all(status == "pass" for status in audit_statuses.values())
     _assert_no_live_readiness_claims(summary)
 
 
@@ -116,9 +117,7 @@ def test_real_historical_bad_dataset_fails_closed_at_data() -> None:
     assert summary["data_slice_id"] == "missing-realdata-slice"
     assert summary["data_slice_paths"] == []
     assert summary["snapshot_source"] == "detector", "[snapshot] default source remains detector"
-    assert (
-        summary["snapshot_provider"] == "ict_trader.market_state.build_detector_backed_snapshot"
-    )
+    assert summary["snapshot_provider"] == "ict_trader.market_state.build_detector_backed_snapshot"
     assert summary["snapshot_source_id"] == "missing-realdata-slice"
     assert summary["snapshot_source_path"] == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
     assert summary["plan_source"] == "none", "[plan] no plan source is wired after data failure"
@@ -128,10 +127,11 @@ def test_real_historical_bad_dataset_fails_closed_at_data() -> None:
     assert "missing-realdata-slice" in str(summary["skip_reason"])
     _assert_downstream_not_run(summary)
 
-    audit_statuses = summary["audit_stage_statuses"]
+    audit_statuses = _audit_stage_statuses(summary)
     assert audit_statuses["data"] == "fail", "[data] bad dataset must fail"
     assert audit_statuses["snapshot"] == "missing", "[snapshot] must not run after data failure"
-    assert summary["audit_stage_subject_statuses"]["data"] == "unloaded"
+    audit_subject_statuses = _audit_stage_subject_statuses(summary)
+    assert audit_subject_statuses["data"] == "unloaded"
     _assert_no_live_readiness_claims(summary)
 
 
@@ -160,11 +160,12 @@ def test_real_historical_snapshot_none_fails_closed_at_snapshot() -> None:
     assert summary["skip_reason"] == "[snapshot] snapshot provider returned None"
     _assert_downstream_not_run(summary)
 
-    audit_statuses = summary["audit_stage_statuses"]
+    audit_statuses = _audit_stage_statuses(summary)
     assert audit_statuses["data"] == "pass", "[data] real-data slice must load"
     assert audit_statuses["snapshot"] == "missing", "[snapshot] none source must be missing"
-    assert summary["audit_stage_subject_statuses"]["data"] == "local_historical"
-    assert summary["audit_stage_subject_statuses"]["snapshot"] is None
+    audit_subject_statuses = _audit_stage_subject_statuses(summary)
+    assert audit_subject_statuses["data"] == "local_historical"
+    assert audit_subject_statuses["snapshot"] is None
     _assert_no_live_readiness_claims(summary)
 
 
@@ -201,21 +202,27 @@ def test_real_historical_replay_hydrates_detector_snapshot_and_fails_closed_at_p
     assert summary["position_status"] is None, "[position] position must not open"
     assert summary["review_id"] is None, "[review] review must not be created"
 
-    audit_statuses = summary["audit_stage_statuses"]
+    audit_statuses = _audit_stage_statuses(summary)
     assert audit_statuses["data"] == "pass", "[data] real-data slice must load"
     assert audit_statuses["snapshot"] == "pass", "[snapshot] detector snapshot must load"
     assert audit_statuses["plan"] == "missing", "[plan] plan remains unavailable"
-    assert summary["audit_stage_subject_statuses"]["data"] == "local_historical"
-    assert summary["audit_stage_subject_statuses"]["snapshot"] == "ready"
+    audit_subject_statuses = _audit_stage_subject_statuses(summary)
+    assert audit_subject_statuses["data"] == "local_historical"
+    assert audit_subject_statuses["snapshot"] == "ready"
     _assert_no_live_readiness_claims(summary)
 
 
-def test_real_historical_replay_with_structured_plan_fails_closed_on_snapshot_evidence() -> None:
+@pytest.mark.parametrize("setup", ("unicorn", "ote"))
+def test_real_historical_replay_with_structured_plan_fails_closed_at_setup(
+    setup: str,
+) -> None:
     completed = _run_cli(
         "--setup",
-        "unicorn",
+        setup,
         "--replay-source",
         "local_historical",
+        "--snapshot-source",
+        "detector",
         "--plan-source",
         "structured",
         "--compact",
@@ -234,26 +241,40 @@ def test_real_historical_replay_with_structured_plan_fails_closed_on_snapshot_ev
     ), "[plan] deterministic public provider must be wired"
     assert (
         summary["plan_source_id"]
-        == f"{M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID}:structured-profile-input:unicorn"
+        == f"{M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID}:structured-profile-input:{setup}"
     )
     assert summary["plan_source_path"] == str(M1_LOCAL_HISTORICAL_MANIFEST_PATH)
-    assert summary["plan_build_status"] == "rejected", "[plan] provider must reject missing DOL"
-    assert summary["plan_rejection_reasons"] == [
-        "MarketNarrative.draw_on_liquidity is required"
-    ]
-    assert summary["failure_stage"] == "plan", "[plan] expected fail-closed stage"
-    assert summary["skip_reason"] == "[plan] MarketNarrative.draw_on_liquidity is required"
+    assert summary["plan_build_status"] == "accepted", "[plan] provider must accept DOL evidence"
+    assert summary["plan_rejection_reasons"] == [], "[plan] accepted plan must have no rejection"
+    assert summary["failure_stage"] == "setup", "[setup] expected fail-closed stage"
     assert (
-        summary["setup_decision_status"] is None
-    ), "[setup] setup must not run after rejected plan"
-    assert summary["candidate_id"] is None, "[setup] candidate must not exist after rejected plan"
-    assert summary["risk_status"] is None, "[risk] risk must not run after rejected plan"
-    assert summary["order_status"] is None, "[order] order must not run after rejected plan"
+        summary["skip_reason"]
+        == "[setup] MarketStateSnapshot.structure_map.current_direction is not directional"
+    )
+    assert (
+        summary["setup_decision_status"] == "not_applicable"
+    ), "[setup] rejection must be object-captured"
+    assert summary["candidate_id"] is None, "[setup] candidate must not exist after setup rejection"
+    assert summary["risk_status"] is None, "[risk] risk must not run after setup rejection"
+    assert summary["order_status"] is None, "[order] order must not run after setup rejection"
+    assert summary["execution_status"] is None, "[execution] execution must not run"
+    assert summary["position_status"] is None, "[position] position must not open"
+    assert summary["review_id"] is None, "[review] review must not be created"
+    assert summary["flow_rejection_reasons"] == [
+        "MarketStateSnapshot.structure_map.current_direction is not directional"
+    ]
 
-    audit_statuses = summary["audit_stage_statuses"]
+    audit_statuses = _audit_stage_statuses(summary)
     assert audit_statuses["data"] == "pass", "[data] real-data slice must load"
     assert audit_statuses["snapshot"] == "pass", "[snapshot] detector snapshot must load"
-    assert audit_statuses["plan"] == "missing", "[plan] rejected plan remains unavailable"
+    assert audit_statuses["plan"] == "pass", "[plan] structured plan must be captured"
+    assert audit_statuses["setup"] == "pass", "[setup] object capture does not mean business pass"
+    assert audit_statuses["risk"] == "missing", "[risk] risk must not run after setup rejection"
+    audit_subject_statuses = _audit_stage_subject_statuses(summary)
+    assert audit_subject_statuses["data"] == "local_historical"
+    assert audit_subject_statuses["snapshot"] == "ready"
+    assert audit_subject_statuses["plan"] == "ready"
+    assert audit_subject_statuses["setup"] == "not_applicable"
     _assert_no_live_readiness_claims(summary)
 
 
@@ -289,12 +310,13 @@ def test_real_historical_fixture_snapshot_fails_closed_at_missing_plan() -> None
     assert summary["risk_status"] is None, "[risk] risk must not run without plan"
     assert summary["order_status"] is None, "[order] order must not run without plan"
 
-    audit_statuses = summary["audit_stage_statuses"]
+    audit_statuses = _audit_stage_statuses(summary)
     assert audit_statuses["data"] == "pass", "[data] real-data slice must load"
     assert audit_statuses["snapshot"] == "pass", "[snapshot] fixture snapshot must load"
     assert audit_statuses["plan"] == "missing", "[plan] missing plan must be explicit"
-    assert summary["audit_stage_subject_statuses"]["data"] == "local_historical"
-    assert summary["audit_stage_subject_statuses"]["snapshot"] == "ready"
+    audit_subject_statuses = _audit_stage_subject_statuses(summary)
+    assert audit_subject_statuses["data"] == "local_historical"
+    assert audit_subject_statuses["snapshot"] == "ready"
     _assert_no_live_readiness_claims(summary)
 
 
@@ -383,9 +405,21 @@ def _assert_no_live_readiness_claims(summary: dict[str, object]) -> None:
         if value is None:
             continue
         lowered = str(value).lower()
-        assert not any(marker in lowered for marker in forbidden_markers), (
-            f"[data] {field} must not claim realtime/live/broker readiness"
-        )
+        assert not any(
+            marker in lowered for marker in forbidden_markers
+        ), f"[data] {field} must not claim realtime/live/broker readiness"
+
+
+def _audit_stage_statuses(summary: dict[str, object]) -> dict[str, object]:
+    value = summary["audit_stage_statuses"]
+    assert isinstance(value, dict), "[review] audit_stage_statuses must be an object"
+    return cast(dict[str, object], value)
+
+
+def _audit_stage_subject_statuses(summary: dict[str, object]) -> dict[str, object]:
+    value = summary["audit_stage_subject_statuses"]
+    assert isinstance(value, dict), "[review] audit_stage_subject_statuses must be an object"
+    return cast(dict[str, object], value)
 
 
 def _run_cli(*args: str, expected_returncode: int = 0) -> subprocess.CompletedProcess[str]:
@@ -419,7 +453,7 @@ def _pythonpath_env() -> dict[str, str]:
 def _load_single_json_object(stdout: str) -> dict[str, object]:
     parsed = json.loads(stdout)
     assert isinstance(parsed, dict), "[review] smoke CLI stdout must be one JSON object"
-    return parsed
+    return cast(dict[str, object], parsed)
 
 
 def _is_uuid(value: object) -> bool:

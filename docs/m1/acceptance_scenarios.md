@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v23 through `INN-83`; fifteenth-batch real K-line evidence-chain acceptance plan added
+Status: Draft v24 through `INN-87`; fifteenth-batch real K-line setup-boundary acceptance closed
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -1959,16 +1959,17 @@ Manual CLI probes:
 
 ```bash
 PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --compact
-PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --snapshot-source detector --plan-source structured --compact
 PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source none --compact
 PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id missing-realdata-slice --compact
 ```
 
-All four real-data probes are expected to exit `1`; the JSON summary is the acceptance surface.
+All real-data probes are expected to exit `1`; the JSON summary is the acceptance surface.
 Default real-data no longer fails at `[snapshot]`: it hydrates a detector-backed snapshot and then
 fails at `[plan]` because no `TradingPlan` source is wired. The structured plan probe also fails at
-`[plan]` because the current detector snapshot lacks a resolvable
-`MarketNarrative.draw_on_liquidity`.
+`[setup]`: the public provider accepts snapshot-visible BSL / SSL DOL evidence, but setup validation
+rejects `MarketStateSnapshot.structure_map.current_direction is not directional`.
 
 Required evidence:
 
@@ -1987,16 +1988,19 @@ Required evidence:
   `plan_source="none"` and fails at `failure_stage="plan"` with
   `skip_reason="[plan] TradingPlan is required"`.
 - Real-data plus `--plan-source structured` uses the same detector snapshot and public plan
-  provider, exposes `plan_build_status="rejected"`,
-  `plan_rejection_reasons=["MarketNarrative.draw_on_liquidity is required"]`, and fails at
-  `failure_stage="plan"`.
+  provider, exposes `plan_build_status="accepted"` and empty `plan_rejection_reasons`, then fails at
+  `failure_stage="setup"` with
+  `skip_reason="[setup] MarketStateSnapshot.structure_map.current_direction is not directional"`.
+- The structured real-data probe must leave `candidate_id`, `risk_status`, `order_status`,
+  `execution_status`, `position_status` and `review_id` empty; no downstream object is produced.
 - Explicit `--snapshot-source none` fails at `[snapshot]`; missing dataset id fails at `[data]`.
-- `[setup]` negative coverage is expressed through the public `M1BarDrivenRunner` contract with a
-  fixture plan allowlist mismatch. The current `entry_setup_smoke` CLI does not expose a plan
-  allowlist mismatch flag; adding one would be a future QA work order, not a production-semantics
-  change.
+- `[setup]` negative coverage is now expressed both through the real-data structured CLI probe and
+  through the public `M1BarDrivenRunner` contract with a fixture plan allowlist mismatch.
 - `audit_stage_subject_statuses["data"]="local_historical"` distinguishes the local historical
   replay provider from repo-local fixture smoke and from realtime feed.
+- `audit_stage_statuses["setup"]="pass"` in the structured real-data probe is object capture, not
+  business success; business boundary is `failure_stage="setup"`, `[setup]` `skip_reason`,
+  `audit_stage_subject_statuses["setup"]="not_applicable"` and missing downstream objects.
 
 Boundary requirements:
 
@@ -2009,10 +2013,11 @@ Boundary requirements:
   remains an explicit snapshot-negative probe; `snapshot_source="fixture"` is explicit fixture/manual
   snapshot evidence only.
 - `plan_source="none"` remains the default for `local_historical`; `plan_source="structured"` is a
-  deterministic public provider path that must reject missing DOL instead of inventing narrative
-  evidence.
-- Detector-backed snapshot currently proves minimal candle-to-snapshot hydration only. It does not
-  yet prove sufficient structure / liquidity evidence for executable setup validation.
+  deterministic public provider path that may accept only snapshot-visible DOL evidence; it must not
+  invent narrative evidence from raw candles.
+- Detector-backed snapshot currently proves closed-candle BSL / SSL DOL evidence hydration and
+  structured plan acceptance. It still does not prove sufficient directional structure for executable
+  setup validation.
 
 Forbidden:
 
@@ -2031,11 +2036,10 @@ Related issues: `INN-83`, `INN-84`, `INN-85`, `INN-86`, `INN-87`
 
 Purpose:
 
-第十五批的 acceptance 目标是在 `M1-RP-033` 的 `[plan] MarketNarrative.draw_on_liquidity is
-required` 基线上，验证真实 closed candles 能否产生 snapshot-visible DOL evidence，并让 structured
-plan provider 在不脑补 raw candles 的前提下消费该 evidence。该 gate 的结果可以是 setup-stage
-summary，也可以是更具体的 fail-closed reason；不能用 hard-coded DOL 或 fixture/manual path 伪造
-positive。
+第十五批的 acceptance 目标是在 `M1-RP-033` 基础上，验证真实 closed candles 产生的
+snapshot-visible DOL evidence 能被 public structured plan provider 接受，并继续推进到
+setup-stage validation。当前真实边界是 setup-stage fail-closed；不能用 hard-coded DOL 或
+fixture/manual path 伪造 positive。
 
 Target chain:
 
@@ -2047,10 +2051,11 @@ local_historical closed Candle stream
   -> entry_setup_smoke setup-stage summary or specific fail-closed reason
 ```
 
-Target smoke probe after `INN-84` / `INN-85` / `INN-86`:
+Target smoke probes after `INN-84` / `INN-85` / `INN-86`:
 
 ```bash
 PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --snapshot-source detector --plan-source structured --compact
 ```
 
 Required evidence after `INN-87`:
@@ -2058,10 +2063,15 @@ Required evidence after `INN-87`:
 - Existing repo-local Unicorn / OTE fixture smoke still reaches `TradeReview`.
 - Fixture + structured plan provider still reaches review with accepted plan metadata.
 - Local historical default `plan_source="none"` remains fail-closed at `[plan]`.
-- Local historical + detector snapshot + structured plan either:
-  - reaches `[setup]` with `failure_stage` / summary metadata proving snapshot-visible DOL was
-    resolved, or
-  - fails closed with specific, auditable evidence / plan / setup rejection reasons.
+- Local historical + detector snapshot + structured plan reaches `[setup]` for Unicorn and OTE with
+  `plan_build_status="accepted"` and empty `plan_rejection_reasons`.
+- The current business boundary is `failure_stage="setup"` and
+  `skip_reason="[setup] MarketStateSnapshot.structure_map.current_direction is not directional"`.
+- `audit_stage_statuses["setup"]="pass"` only means object capture; it does not mean setup business
+  success.
+- `audit_stage_subject_statuses["setup"]="not_applicable"` plus null `candidate_id`,
+  `risk_status`, `order_status`, `execution_status`, `position_status` and `review_id` proves no
+  downstream trade object is produced.
 - Negative cases cover `[data]`, `[snapshot]`, `[plan]` and `[setup]`.
 - Summary metadata distinguishes `local_historical`, detector snapshot, structured plan, fixture /
   manual source, and realtime / live / broker no-go.

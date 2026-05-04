@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v26 through `INN-83` fifteenth-batch real K-line evidence-chain governance
+Status: Draft v27 through `INN-87` fifteenth-batch real K-line evidence-chain QA closure
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -38,6 +38,7 @@ Update 2026-05-03:
 - `INN-79` / `INN-80` / `INN-81` 已由 Main Session Codex review、merge、push 并标记 done；最新主线为 `e686559` (`Wire structured entry setup plan source`)。当前 default `local_historical` 已使用 detector-backed `MarketStateSnapshot`，`--plan-source structured` 使用 public `ict_trader.planning.DeterministicTradingPlanProvider`，真实 NQ 20-row path 诚实停在 `[plan] MarketNarrative.draw_on_liquidity is required`。
 - `INN-82` 由 `ict-qa-replay` 于 2026-05-04 09:42:03 CST / `2026-05-04T09:42:03+08:00` 确认当前时间后启动，负责第十四批真实 K 线最小闭环 QA acceptance / runbook closure；只修改 `tests/acceptance/` 与 `docs/m1/` QA/runbook surfaces，不改 production semantics 或 shared contracts。
 - `INN-83` 由 `ict-architecture-lead` 于 2026-05-04 18:40:07 CST / `2026-05-04T18:40:07+08:00` 确认当前时间后启动，负责第十五批真实 K 线 evidence-chain work order、职责边界、依赖顺序、no-go 和验收口径同步；本 issue 不实现 detector、plan provider、flow wiring、QA tests 或 production code。第十五批目标是把当前真实 NQ 20-row `local_historical -> detector-backed MarketStateSnapshot -> structured TradingPlan source -> [plan] MarketNarrative.draw_on_liquidity is required` 推进到 snapshot-visible DOL evidence 与更具体的 setup-stage validation。
+- `INN-84` through `INN-87` 已完成第十五批真实 K 线 evidence-chain 收口；最新 QA baseline 为 `origin/main@7650cd9`。当前真实 NQ 20-row path 是 `local_historical -> detector-backed MarketStateSnapshot -> snapshot-visible BSL / SSL DOL evidence -> structured TradingPlan accepted -> [setup] MarketStateSnapshot.structure_map.current_direction is not directional`，下游 candidate / risk / order / execution / position / review 均不产生。
 
 ## 1. Branch Rules
 
@@ -3266,6 +3267,9 @@ order / position / review semantics。
 
 ### 50.3 Acceptance Closure
 
+This section records the `INN-82` baseline. Current `INN-87` behavior supersedes the structured
+real-data `[plan]` rejection with setup-stage fail-closed behavior; see section 51.6.
+
 Focused command:
 
 ```bash
@@ -3293,9 +3297,9 @@ Covered scenarios:
 - `[setup]` negative stage is covered through public `M1BarDrivenRunner` contract with a fixture
   plan allowlist mismatch. Current `entry_setup_smoke` CLI does not expose a setup-negative flag.
 
-### 50.4 Current Capability Boundary
+### 50.4 INN-82 Capability Boundary
 
-Current true K-line setup validation capability:
+`INN-82` true K-line setup validation capability at that baseline:
 
 - Can load the sanitized `NQ 06-26` 1m 20-row local historical slice from the versioned manifest.
 - Can hydrate a minimal detector-backed `MarketStateSnapshot` by default.
@@ -3304,7 +3308,7 @@ Current true K-line setup validation capability:
 - Can localize fail-closed outcomes at `[data]`, `[snapshot]`, `[plan]` and contract-level
   `[setup]` without claiming realtime / live / broker readiness.
 
-Current no-go:
+`INN-82` no-go:
 
 - The detector snapshot does not yet provide enough DOL / structure evidence for an accepted
   executable `TradingPlan` from the real NQ slice.
@@ -3435,3 +3439,46 @@ Submit blocker / CCR before implementation if any issue needs:
   `OrderIntent`、`ExecutionReport`、`PositionState` 或 `TradeReview`。
 - 不使用 fixture/manual snapshot、manual plan、hard-coded DOL 或 fallback provider 绕过 `[snapshot]`
   / `[plan]` / `[setup]` blocker。
+
+### 51.6 INN-87 QA Closure Baseline
+
+Current main baseline for QA closure: `origin/main@7650cd9`
+(`Capture real setup boundary in entry smoke`).
+
+Observed real K-line chain boundary:
+
+```text
+local_historical NQ 06-26 1m 20-row slice
+  -> closed Candle stream
+  -> detector-backed MarketStateSnapshot
+  -> snapshot-visible confirmed BSL / SSL DOL evidence
+  -> structured TradingPlan provider accepted
+  -> setup-stage fail-closed
+```
+
+Current Unicorn / OTE structured real-data smoke behavior:
+
+- `[data]`: `pass`, `audit_stage_subject_statuses["data"]="local_historical"`.
+- `[snapshot]`: `pass`, provider `ict_trader.market_state.build_detector_backed_snapshot`.
+- `[plan]`: `pass`, provider `ict_trader.planning.DeterministicTradingPlanProvider`,
+  `plan_build_status="accepted"` and no plan rejection reasons.
+- `[setup]`: `audit_stage_statuses["setup"]="pass"` only means object capture;
+  business boundary is `failure_stage="setup"`, `setup_decision_status="not_applicable"` and
+  `skip_reason="[setup] MarketStateSnapshot.structure_map.current_direction is not directional"`.
+- Downstream objects remain absent: `candidate_id`, `risk_status`, `order_status`,
+  `execution_status`, `position_status` and `review_id` are all null.
+
+Focused QA commands:
+
+```bash
+python -m pytest tests/unit/replay/test_entry_setup_smoke.py -q
+python -m pytest tests/unit/replay/test_bar_driven_runner.py tests/unit/replay/test_entry_setup_smoke.py -q
+python -m pytest tests/acceptance/test_m1_entry_setup_smoke_gate.py -q
+python -m pytest tests/acceptance/test_m1_real_historical_setup_validation_gate.py -q
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --snapshot-source detector --plan-source structured --compact
+```
+
+This closure keeps the no-go intact: no realtime feed, Databento, broker, external API / LLM,
+credentials, account permission, trading permission or real orders; no production semantics,
+detector, plan provider, flow wiring or shared contract changes for acceptance.

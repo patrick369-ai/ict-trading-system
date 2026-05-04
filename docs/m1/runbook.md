@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v23 through `INN-83`; fifteenth-batch real K-line evidence-chain activation summary added
+Status: Draft v24 through `INN-87`; fifteenth-batch real K-line evidence-chain QA closure added
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -69,9 +69,12 @@ python -m ict_trader.replay.entry_setup_smoke --setup ote --compact
 `skip_reason` 是 fail-closed localization 的权威字段，不能用 audit summary pass 状态伪造成
 happy path。
 
-第十四批 `INN-82` real K-line minimum validation focused commands:
+第十四至十五批 real K-line validation focused commands:
 
 ```bash
+python -m pytest tests/unit/replay/test_entry_setup_smoke.py
+python -m pytest tests/unit/replay/test_bar_driven_runner.py tests/unit/replay/test_entry_setup_smoke.py
+python -m pytest tests/acceptance/test_m1_entry_setup_smoke_gate.py
 python -m pytest tests/acceptance/test_m1_real_historical_setup_validation_gate.py
 python -m pytest tests/acceptance/test_m1_entry_setup_smoke_gate.py tests/acceptance/test_m1_real_historical_setup_validation_gate.py
 ```
@@ -80,7 +83,8 @@ Manual CLI probes:
 
 ```bash
 PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --compact
-PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source detector --plan-source structured --compact
+PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup ote --replay-source local_historical --snapshot-source detector --plan-source structured --compact
 PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --snapshot-source none --compact
 PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --replay-source local_historical --dataset-id missing-realdata-slice --compact
 ```
@@ -89,15 +93,17 @@ PYTHONPATH=src python -m ict_trader.replay.entry_setup_smoke --setup unicorn --r
 默认真实历史 K 线路径现在会 hydrate detector-backed `MarketStateSnapshot`，然后因为
 `plan_source="none"` 在 `failure_stage="plan"` fail closed。显式
 `--plan-source structured` 会使用 public
-`ict_trader.planning.DeterministicTradingPlanProvider`，但当前真实 NQ 20-row detector snapshot
-缺 resolvable `MarketNarrative.draw_on_liquidity`，必须在 `[plan]` 诚实 fail closed。
+`ict_trader.planning.DeterministicTradingPlanProvider`，当前真实 NQ 20-row detector snapshot
+已经提供 snapshot-visible BSL / SSL DOL evidence，plan build 应为 `accepted`，但 Unicorn / OTE
+仍在 `[setup]` fail closed：
+`MarketStateSnapshot.structure_map.current_direction is not directional`。
 显式 `--snapshot-source none` 保留 `[snapshot]` negative probe；missing dataset id 保留
 `[data]` negative probe。该 gate 同时断言 repo-local Unicorn / OTE fixture smoke 与
 fixture + structured plan source 仍然 happy path。
 
-`INN-82` 只证明 sanitized user NQ 真实历史小切片可以作为 local historical replay provider
-被 CLI 读取，并进入 detector-backed snapshot + structured plan fail-closed validation chain。它不证明
-raw full user file 已入库，不证明 detector evidence 足以生成 executable setup，不证明
+`INN-87` 证明 sanitized user NQ 真实历史小切片可以作为 local historical replay provider
+被 CLI 读取，进入 detector-backed snapshot + structured plan，并在 setup boundary 诚实
+fail closed。它不证明 raw full user file 已入库，不证明 detector evidence 足以生成 executable setup，不证明
 full backtest、realtime feed、Databento、broker、external API / LLM、credentials、account、
 trading permission 或真实订单。
 
@@ -769,7 +775,7 @@ No-go:
 
 ### 3.4 Real Historical Entry Setup Validation Summary
 
-`INN-82` 的 real historical gate 使用同一个 `EntrySetupSmokeSummary`，但语义不同：
+`INN-87` 的 real historical gate 使用同一个 `EntrySetupSmokeSummary`，但语义不同：
 
 ```text
 local historical sanitized real-data slice
@@ -777,7 +783,8 @@ local historical sanitized real-data slice
   -> M1BarDrivenRunner
   -> detector-backed MarketStateSnapshot by default
   -> none / structured TradingPlan source
-  -> [plan] fail closed unless accepted TradingPlan exists
+  -> [plan] fail closed when plan_source=none
+  -> [setup] fail closed when structured plan is accepted but setup is not directional
 ```
 
 关键字段判读：
@@ -793,9 +800,9 @@ local historical sanitized real-data slice
 | `snapshot_provider` | 默认 `ict_trader.market_state.build_detector_backed_snapshot`。 |
 | `plan_source` | 默认 `none`；`structured` 是 public deterministic provider path，不是 LLM 或 manual fixture。 |
 | `plan_provider` | `structured` 时为 `ict_trader.planning.DeterministicTradingPlanProvider`。 |
-| `plan_build_status` | `structured` real-data path 当前应为 `rejected`，原因是 missing DOL。 |
-| `failure_stage` | 默认 real-data path 当前应为 `plan`；显式 `snapshot_source=none` 时应为 `snapshot`；missing dataset 时应为 `data`。 |
-| `skip_reason` | 必须带 `[data]`、`[snapshot]` 或 `[plan]` 前缀，作为失败归因的权威字段。 |
+| `plan_build_status` | `structured` real-data path 当前应为 `accepted`，说明 DOL evidence 已经被 structured provider 接受。 |
+| `failure_stage` | 默认 real-data path 当前应为 `plan`；structured real-data path 当前应为 `setup`；显式 `snapshot_source=none` 时应为 `snapshot`；missing dataset 时应为 `data`。 |
+| `skip_reason` | 必须带 `[data]`、`[snapshot]`、`[plan]` 或 `[setup]` 前缀，作为失败归因的权威字段。 |
 
 能力边界：
 
@@ -804,12 +811,13 @@ local historical sanitized real-data slice
 - 可以验证 local historical default 会进入 detector-backed `MarketStateSnapshot`，但无 plan 时
   fail closed，不生成 `SetupDecision`、`TradeCandidate`、`RiskDecision`、`OrderIntent`、
   `ExecutionReport`、`PositionState` 或 `TradeReview`。
-- 可以验证 structured plan source 通过 public provider 拒绝缺
-  `MarketNarrative.draw_on_liquidity` 的 detector snapshot，并停在 `[plan]`。
-- 可以验证 `[data]`、`[snapshot]`、`[plan]` negative stages；`[setup]` negative stage 通过
-  public `M1BarDrivenRunner` contract + fixture plan allowlist mismatch 覆盖。当前
-  `entry_setup_smoke` CLI 没有暴露 plan allowlist mismatch flag。
-- 不能声称 raw real M1 candles alone 已经可以生成 executable setup。
+- 可以验证 structured plan source 通过 public provider 接受 snapshot-visible BSL / SSL DOL
+  evidence，然后在 `[setup]` 因 `MarketStateSnapshot.structure_map.current_direction` 不可判定方向
+  fail closed。
+- 可以验证 `[data]`、`[snapshot]`、`[plan]`、`[setup]` negative stages；其中
+  `audit_stage_statuses["setup"]="pass"` 只说明 setup object capture 完成，不等于业务通过。
+- 不能声称 raw real M1 candles alone 已经可以生成 executable setup；业务边界必须看
+  `failure_stage`、`skip_reason`、`audit_stage_subject_statuses` 和下游对象是否缺失。
 
 距离 realtime candle adapter 的剩余 gap：
 
@@ -817,8 +825,9 @@ local historical sanitized real-data slice
   watermark、symbol / session calendar、disconnect / duplicate / gap 处理。
 - 需要增强 detector-backed `MarketStateSnapshot` generator，把 closed candles 转成足以解析
   DOL 和 setup evidence 的 structure / liquidity evidence，并通过 acceptance 覆盖。
-- 需要 accepted `TradingPlan` provider 或 structured narrative pipeline；不能从 candles 直接合成 plan。
-- 需要独立 live / broker / credentials / account / permission guard；`INN-82` 不授权这些范围。
+- 需要让 `MarketStateSnapshot.structure_map.current_direction` 或等价 public evidence 达到 setup
+  可判定方向；不能从 candles 直接合成 setup。
+- 需要独立 live / broker / credentials / account / permission guard；`INN-87` 不授权这些范围。
 
 ### 3.5 Fifteenth-Batch Real K-Line Evidence Chain Activation Summary
 
@@ -857,11 +866,11 @@ No-go for this batch:
   detector-backed setup readiness;
 - no contract changes without blocker / CCR.
 
-Expected acceptance surface after `INN-87`: fixture Unicorn / OTE smoke still reaches review; local
+Observed acceptance surface after `INN-87`: fixture Unicorn / OTE smoke still reaches review; local
 historical default `plan_source="none"` remains `[plan]`; local historical + detector snapshot +
-structured plan either reaches `[setup]` with resolvable DOL evidence or fails closed with a more
-specific evidence / plan / setup reason; negative stages cover `[data]`, `[snapshot]`, `[plan]` and
-`[setup]`.
+structured plan accepts BSL / SSL DOL evidence, reaches `[setup]`, and fail-closes because
+`MarketStateSnapshot.structure_map.current_direction` is not directional. Negative stages cover
+`[data]`, `[snapshot]`, `[plan]` and `[setup]`.
 
 ## 4. Deterministic Replay Data Source
 

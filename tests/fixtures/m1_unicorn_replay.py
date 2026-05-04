@@ -261,8 +261,8 @@ def _fixture_scenario_id(
     fixture: ReplayCandleFixture | LocalHistoricalCandleDataset | RecordedExternalCandleDataset,
 ) -> str:
     if isinstance(fixture, ReplayCandleFixture):
-        return fixture.scenario_id
-    return fixture.dataset_id
+        return str(fixture.scenario_id)
+    return str(fixture.dataset_id)
 
 
 def _event(
