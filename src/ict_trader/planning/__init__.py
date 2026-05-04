@@ -17,6 +17,13 @@ from .models import (
     TradingPlanBuildStatus,
     WeeklyProfile,
 )
+from .provider import (
+    DeterministicTradingPlanProvider,
+    TradingPlanProviderResult,
+    TradingPlanSourceKind,
+    TradingPlanSourceMetadata,
+    validate_trading_plan_snapshot_boundary,
+)
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "OTETradingFlowResult": (".flow", "OTETradingFlowResult"),
@@ -36,6 +43,7 @@ def __getattr__(name: str) -> Any:
 
 __all__ = [
     "DailyProfile",
+    "DeterministicTradingPlanProvider",
     "MarketNarrative",
     "MarketRegime",
     "ProfileNarrativeInput",
@@ -43,8 +51,11 @@ __all__ = [
     "SessionPermission",
     "SessionState",
     "TradingPlan",
+    "TradingPlanProviderResult",
     "TradingPlanBuildResult",
     "TradingPlanBuildStatus",
+    "TradingPlanSourceKind",
+    "TradingPlanSourceMetadata",
     "OTETradingFlowResult",
     "UnicornTradingFlowResult",
     "WeeklyProfile",
@@ -52,4 +63,5 @@ __all__ = [
     "build_trading_plan_from_profile_inputs",
     "run_ote_trading_flow",
     "run_unicorn_trading_flow",
+    "validate_trading_plan_snapshot_boundary",
 ]
