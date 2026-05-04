@@ -33,6 +33,14 @@ def test_stack_defaults_to_rejecting_unknown_timestamp_gap() -> None:
         scan_closed_candles_to_market_structure_events(_ym_session_gap_bars())
 
 
+def test_stack_rejects_configured_gap_without_explicit_tick_size() -> None:
+    with pytest.raises(MarketStructureInputError, match="tick_size is required"):
+        scan_closed_candles_to_market_structure_events(
+            _ym_session_gap_bars(),
+            config=M1DetectorStackConfig(require_contiguous_timestamps=False),
+        )
+
+
 def test_stack_accepts_configured_data_verified_gap_for_non_nq_symbol() -> None:
     events = scan_closed_candles_to_market_structure_events(
         _ym_session_gap_bars(),

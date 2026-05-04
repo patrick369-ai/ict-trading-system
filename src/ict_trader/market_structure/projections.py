@@ -121,7 +121,7 @@ def project_legacy_event(legacy: object) -> MarketStructureEvent:
 
 
 def project_legacy_events(legacy_events: Iterable[object]) -> list[MarketStructureEvent]:
-    return [project_legacy_event(event) for event in legacy_events]
+    return _drop_unresolved_source_refs([project_legacy_event(event) for event in legacy_events])
 
 
 def project_fvg(fvg: FVG) -> MarketStructureEvent:
@@ -486,6 +486,20 @@ def _pool_ref_kind(direction: FVGDirection) -> str:
         if direction == FVGDirection.BULLISH
         else LiquidityPoolType.SSL.value
     )
+
+
+def _drop_unresolved_source_refs(
+    events: list[MarketStructureEvent],
+) -> list[MarketStructureEvent]:
+    event_refs = {event.ref for event in events}
+    out: list[MarketStructureEvent] = []
+    for event in events:
+        resolved_refs = [ref for ref in event.source_refs if ref in event_refs]
+        if len(resolved_refs) == len(event.source_refs):
+            out.append(event)
+            continue
+        out.append(event.model_copy(update={"source_refs": resolved_refs}))
+    return out
 
 
 __all__ = [

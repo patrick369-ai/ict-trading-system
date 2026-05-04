@@ -184,6 +184,22 @@ def test_detector_backed_hydration_accepts_configured_data_verified_gap() -> Non
     assert opening_gap.price_zone.bottom == Decimal("102")
 
 
+def test_detector_backed_hydration_rejects_configured_gap_without_tick_size() -> None:
+    candles = [
+        _bar(0, "100", "101", "99", "100", symbol="YM 06-26"),
+        _bar(1, "100", "102", "100", "101", symbol="YM 06-26"),
+        _bar(40, "110", "112", "110", "111", symbol="YM 06-26"),
+    ]
+
+    with pytest.raises(MarketStructureInputError, match="tick_size is required"):
+        build_detector_backed_snapshot(
+            candles,
+            config=DetectorBackedSnapshotConfig(
+                detector_config=M1DetectorStackConfig(require_contiguous_timestamps=False)
+            ),
+        )
+
+
 def _bar(
     minute: int,
     open_: str,

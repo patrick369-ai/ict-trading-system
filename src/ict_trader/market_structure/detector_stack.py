@@ -65,12 +65,18 @@ class M1DetectorStack:
     def scan_closed_bars(self, bars: list[Candle]) -> list[MarketStructureEvent]:
         """Scan one closed candle series and return contract-visible events."""
 
-        _validate_closed_series(
+        has_timestamp_gap = _validate_closed_series(
             bars,
             require_contiguous_timestamps=self._config.require_contiguous_timestamps,
         )
         if not bars:
             return []
+        if has_timestamp_gap and self._config.tick_size is None:
+            raise MarketStructureInputError(
+                "tick_size is required when accepting non-contiguous timestamp gaps; "
+                "pass a data/session-calendar verified detector config instead of "
+                "inferring tick_size from gapped OHLC prices"
+            )
 
         tick_size = self._config.resolved_tick_size(bars)
         fvgs = FVGDetector(tick_size).scan_closed_bars(bars)
@@ -159,14 +165,15 @@ def _validate_closed_series(
     bars: list[Candle],
     *,
     require_contiguous_timestamps: bool,
-) -> None:
+) -> bool:
     if not bars:
-        return
+        return False
     symbol = bars[0].symbol
     timeframe = bars[0].timeframe
     expected_step = timedelta(seconds=timeframe.seconds())
     previous_ts = None
     seen_ts = set()
+    has_timestamp_gap = False
     for idx, candle in enumerate(bars):
         if candle.symbol != symbol:
             raise MarketStructureInputError(
@@ -189,18 +196,17 @@ def _validate_closed_series(
             )
         if previous_ts is not None and candle.ts_utc < previous_ts:
             raise MarketStructureInputError("bars must be sorted by ts_utc ascending")
-        if (
-            require_contiguous_timestamps
-            and previous_ts is not None
-            and candle.ts_utc - previous_ts != expected_step
-        ):
-            raise MarketStructureInputError(
-                "timestamp continuity gap between "
-                f"{previous_ts.isoformat()} and {candle.ts_utc.isoformat()}; "
-                f"expected {expected_step.total_seconds():.0f}s step"
-            )
+        if previous_ts is not None and candle.ts_utc - previous_ts != expected_step:
+            has_timestamp_gap = True
+            if require_contiguous_timestamps:
+                raise MarketStructureInputError(
+                    "timestamp continuity gap between "
+                    f"{previous_ts.isoformat()} and {candle.ts_utc.isoformat()}; "
+                    f"expected {expected_step.total_seconds():.0f}s step"
+                )
         seen_ts.add(candle.ts_utc)
         previous_ts = candle.ts_utc
+    return has_timestamp_gap
 
 
 def _event_sort_key(event: MarketStructureEvent) -> tuple[object, str, str]:

@@ -36,6 +36,7 @@ from ict_trader.replay import (
     M1ClosedBarInput,
     ReplayStage,
     ReplayStageStatus,
+    m1_closed_bar_inputs_from_source_steps,
 )
 from ict_trader.replay.runner import TradingFlowRunner
 from ict_trader.risk_engine.models import RiskDecisionStatus
@@ -48,7 +49,9 @@ from tests.fixtures.m1_htf_replay import (
 )
 from tests.fixtures.m1_ote_replay import M1OTEReplayFixture, m1_ote_bullish_replay_fixture
 from tests.fixtures.m1_replay_data import (
+    M1_USER_NQ_06_26_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
     M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID,
+    M1_USER_NQ_06_26_UNICORN_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
     load_m1_local_historical_bar_stream,
     load_m1_local_historical_dataset,
 )
@@ -269,6 +272,122 @@ def test_pseudo_live_steps_skip_forming_and_duplicate_without_advancing_history(
     ]
 
 
+def test_pseudo_live_sequence_gap_fails_at_data_without_advancing_history() -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+    first, second = fixture.candle_series.candles[:2]
+    provider_calls: list[tuple[datetime, tuple[datetime, ...]]] = []
+
+    def snapshot_provider(
+        candle: Candle,
+        closed_candles: tuple[Candle, ...],
+    ) -> MarketStateSnapshot | None:
+        provider_calls.append((candle.ts_utc, tuple(bar.ts_utc for bar in closed_candles)))
+        return None
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=snapshot_provider,
+        plan_provider=lambda snapshot: fixture.build_trading_plan(snapshot),
+        replay_metadata=_metadata(fixture),
+    )
+
+    result = runner.run_pseudo_live(
+        (
+            _step(0, first),
+            _step(2, second),
+            _step(1, second),
+        )
+    )
+
+    assert [item.failure_stage for item in result.results] == [
+        ReplayStage.SNAPSHOT,
+        ReplayStage.DATA,
+        ReplayStage.SNAPSHOT,
+    ]
+    assert result.results[1].skip_reason == (
+        "[data] closed-bar input sequence must advance by one: expected 1, got 2"
+    )
+    assert provider_calls == [
+        (first.ts_utc, (first.ts_utc,)),
+        (second.ts_utc, (first.ts_utc, second.ts_utc)),
+    ]
+
+
+def test_pseudo_live_stale_data_watermark_fails_before_snapshot_provider() -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+    first = fixture.candle_series.candles[0]
+
+    def snapshot_provider(
+        candle: Candle,
+        closed_candles: tuple[Candle, ...],
+    ) -> MarketStateSnapshot | None:
+        raise AssertionError("snapshot provider must not be called for stale watermark")
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=snapshot_provider,
+        plan_provider=lambda snapshot: fixture.build_trading_plan(snapshot),
+        replay_metadata=_metadata(fixture),
+    )
+
+    result = runner.run_pseudo_live(
+        (
+            M1ClosedBarInput(
+                sequence=0,
+                candle=first,
+                data_watermark=first.ts_utc - timedelta(minutes=1),
+                as_of=_closed_bar_as_of(first),
+            ),
+        )
+    ).last_result
+
+    assert result is not None
+    assert result.failure_stage == ReplayStage.DATA
+    assert result.skip_reason == (
+        "[data] closed-bar input data_watermark must equal Candle.ts_utc "
+        f"{first.ts_utc.isoformat()}"
+    )
+    assert result.snapshot is None
+    assert result.plan is None
+    assert result.order_intent is None
+
+
+def test_pseudo_live_as_of_before_close_fails_before_snapshot_provider() -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+    first = fixture.candle_series.candles[0]
+
+    def snapshot_provider(
+        candle: Candle,
+        closed_candles: tuple[Candle, ...],
+    ) -> MarketStateSnapshot | None:
+        raise AssertionError("snapshot provider must not be called before bar close")
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=snapshot_provider,
+        plan_provider=lambda snapshot: fixture.build_trading_plan(snapshot),
+        replay_metadata=_metadata(fixture),
+    )
+
+    result = runner.run_pseudo_live(
+        (
+            M1ClosedBarInput(
+                sequence=0,
+                candle=first,
+                data_watermark=first.ts_utc,
+                as_of=first.ts_utc,
+            ),
+        )
+    ).last_result
+
+    assert result is not None
+    assert result.failure_stage == ReplayStage.DATA
+    assert result.skip_reason == (
+        "[data] closed-bar input as_of must be at or after Candle close "
+        f"{_closed_bar_as_of(first).isoformat()}"
+    )
+    assert result.snapshot is None
+    assert result.plan is None
+    assert result.order_intent is None
+
+
 def test_snapshot_watermark_must_match_processed_closed_bar_to_block_lookahead() -> None:
     fixture = m1_unicorn_bullish_replay_fixture()
     current_candle = fixture.candle_series.candles[-2]
@@ -290,6 +409,33 @@ def test_snapshot_watermark_must_match_processed_closed_bar_to_block_lookahead()
         expected_as_of=_closed_bar_as_of(current_candle),
     )
 
+    assert result.failure_stage == ReplayStage.SNAPSHOT
+    assert result.skip_reason == (
+        "[snapshot] MarketStateSnapshot.data_watermark must equal current closed-bar "
+        f"watermark {current_candle.ts_utc.isoformat()}"
+    )
+    assert result.plan is None
+    assert result.setup_decision is None
+    assert result.order_intent is None
+
+
+def test_pseudo_live_snapshot_watermark_lookahead_stops_before_plan_provider() -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+    current_candle = fixture.candle_series.candles[-2]
+    lookahead_snapshot = fixture.build_snapshot()
+
+    def plan_provider(snapshot: MarketStateSnapshot) -> TradingPlan | None:
+        raise AssertionError("plan provider must not be called for lookahead snapshot")
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=lambda candle, closed_candles: lookahead_snapshot,
+        plan_provider=plan_provider,
+        replay_metadata=_metadata(fixture),
+    )
+
+    result = runner.run_pseudo_live((_step(0, current_candle),)).last_result
+
+    assert result is not None
     assert result.failure_stage == ReplayStage.SNAPSHOT
     assert result.skip_reason == (
         "[snapshot] MarketStateSnapshot.data_watermark must equal current closed-bar "
@@ -337,9 +483,28 @@ def test_snapshot_as_of_must_not_precede_processed_candle_close() -> None:
     assert result.order_intent is None
 
 
-def test_pseudo_live_final_boundary_matches_direct_batch_replay() -> None:
-    dataset = load_m1_local_historical_dataset(M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID)
-    fixture = m1_unicorn_bullish_replay_fixture(dataset)
+@pytest.mark.parametrize(
+    ("dataset_id", "setup_model", "fixture_factory"),
+    [
+        (
+            M1_USER_NQ_06_26_UNICORN_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
+            SetupModel.UNICORN,
+            m1_unicorn_bullish_replay_fixture,
+        ),
+        (
+            M1_USER_NQ_06_26_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID,
+            SetupModel.OTE,
+            m1_ote_bullish_replay_fixture,
+        ),
+    ],
+)
+def test_setup_evidence_pseudo_live_final_boundary_matches_direct_batch_replay(
+    dataset_id: str,
+    setup_model: SetupModel,
+    fixture_factory: Callable[[object], ReplayFixture],
+) -> None:
+    dataset = load_m1_local_historical_dataset(dataset_id)
+    fixture = fixture_factory(dataset)
     final_candle = fixture.candle_series.candles[-1]
     snapshot = fixture.build_snapshot()
 
@@ -347,6 +512,10 @@ def test_pseudo_live_final_boundary_matches_direct_batch_replay() -> None:
         candle: Candle,
         closed_candles: tuple[Candle, ...],
     ) -> MarketStateSnapshot | None:
+        assert closed_candles[-1] == candle
+        assert tuple(bar.ts_utc for bar in closed_candles) == tuple(
+            bar.ts_utc for bar in fixture.candle_series.candles[: len(closed_candles)]
+        )
         if candle.ts_utc != final_candle.ts_utc:
             return None
         return snapshot
@@ -355,7 +524,7 @@ def test_pseudo_live_final_boundary_matches_direct_batch_replay() -> None:
         snapshot_provider=snapshot_provider,
         plan_provider=fixture.build_trading_plan,
         replay_metadata=_metadata(fixture),
-        setup_model=SetupModel.UNICORN,
+        setup_model=setup_model,
     )
 
     pseudo_live = runner.run_pseudo_live(
@@ -370,6 +539,49 @@ def test_pseudo_live_final_boundary_matches_direct_batch_replay() -> None:
 
     assert pseudo_live is not None
     assert _boundary(pseudo_live) == _boundary(batch)
+
+
+def test_closed_bar_source_steps_map_to_pseudo_live_runner_input() -> None:
+    stream = load_m1_local_historical_bar_stream(M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID)
+    dataset = load_m1_local_historical_dataset(M1_USER_NQ_06_26_REALDATA_SLICE_DATASET_ID)
+    fixture = m1_unicorn_bullish_replay_fixture(dataset)
+    final_candle = fixture.candle_series.candles[-1]
+    snapshot = fixture.build_snapshot()
+
+    def snapshot_provider(
+        candle: Candle,
+        closed_candles: tuple[Candle, ...],
+    ) -> MarketStateSnapshot | None:
+        if candle.ts_utc != final_candle.ts_utc:
+            return None
+        assert tuple(bar.ts_utc for bar in closed_candles) == tuple(
+            step.candle.ts_utc for step in stream.iter_closed_bar_steps()
+        )
+        return snapshot
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=snapshot_provider,
+        plan_provider=fixture.build_trading_plan,
+        replay_metadata=_metadata(fixture),
+        setup_model=SetupModel.UNICORN,
+    )
+
+    mapped_steps = tuple(m1_closed_bar_inputs_from_source_steps(stream.iter_closed_bar_steps()))
+    result = runner.run_pseudo_live(mapped_steps).last_result
+    batch = runner.process_candle(
+        final_candle,
+        history=fixture.candle_series.candles[:-1],
+        expected_data_watermark=final_candle.ts_utc,
+        expected_as_of=_closed_bar_as_of(final_candle),
+    )
+
+    assert [step.sequence for step in mapped_steps] == list(range(len(mapped_steps)))
+    assert [step.data_watermark for step in mapped_steps] == [
+        step.candle.ts_utc for step in mapped_steps
+    ]
+    assert all(step.as_of == _closed_bar_as_of(step.candle) for step in mapped_steps)
+    assert result is not None
+    assert _boundary(result) == _boundary(batch)
 
 
 def test_multitimeframe_snapshot_and_plan_provider_wiring_reaches_flow_contracts() -> None:

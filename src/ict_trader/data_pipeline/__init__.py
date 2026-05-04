@@ -8,6 +8,13 @@ from .source.base import (
     DataSourceDataError,
     DataSourceError,
 )
+from .source.closed_bar import (
+    ClosedBarFailurePolicy,
+    ClosedBarSourceError,
+    ClosedBarSourceStep,
+    ClosedBarSourceStream,
+    closed_bar_as_of,
+)
 from .source.local_historical import (
     LocalHistoricalBarStream,
     LocalHistoricalCandleDataset,
@@ -17,17 +24,17 @@ from .source.local_historical import (
     LocalHistoricalDatasetNotFoundError,
     LocalHistoricalReplayBar,
 )
-from .source.replay_fixture import (
-    LocalReplayCandleFixtureSource,
-    ReplayCandleFixture,
-    ReplayFixtureScenarioNotFoundError,
-    ReplayFixtureSourceError,
-)
 from .source.recorded_external import (
     RecordedExternalCandleDataset,
     RecordedExternalCandleSource,
     RecordedExternalDataError,
     RecordedExternalDatasetNotFoundError,
+)
+from .source.replay_fixture import (
+    LocalReplayCandleFixtureSource,
+    ReplayCandleFixture,
+    ReplayFixtureScenarioNotFoundError,
+    ReplayFixtureSourceError,
 )
 from .source.tv_mcp import RealtimePollConfig, TVMCPDataSource
 from .storage.parquet import ParquetStore
@@ -36,6 +43,10 @@ __all__ = [
     "AggregationError",
     "Candle",
     "CandleSeries",
+    "ClosedBarFailurePolicy",
+    "ClosedBarSourceError",
+    "ClosedBarSourceStep",
+    "ClosedBarSourceStream",
     "DataSource",
     "DataSourceConnectionError",
     "DataSourceDataError",
@@ -62,5 +73,6 @@ __all__ = [
     "Timeframe",
     "aggregate_batch",
     "bucket_start",
+    "closed_bar_as_of",
     "update_realtime",
 ]

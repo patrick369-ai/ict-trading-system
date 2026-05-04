@@ -12,7 +12,11 @@ from ..market_structure.detector_stack import (
     M1DetectorStackConfig,
     scan_closed_candles_to_market_structure_events,
 )
-from .builder import build_market_state_snapshot
+from .builder import (
+    SnapshotRefResolutionError,
+    build_market_state_snapshot,
+    find_unresolved_event_source_refs,
+)
 from .models import MarketStateSnapshot
 
 
@@ -47,6 +51,10 @@ def build_detector_backed_snapshot(
         bars,
         config=settings.detector_config,
     )
+    unresolved_source_refs = find_unresolved_event_source_refs(events)
+    if unresolved_source_refs:
+        raise SnapshotRefResolutionError("; ".join(unresolved_source_refs))
+
     recent = _recent_candles(bars, settings.recent_candle_limit)
     latest = bars[-1]
     snapshot_as_of = as_of or _candle_close_at(latest)

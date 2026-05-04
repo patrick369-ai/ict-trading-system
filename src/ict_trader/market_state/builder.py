@@ -86,6 +86,20 @@ def find_unresolved_snapshot_refs(snapshot: MarketStateSnapshot) -> list[str]:
     return unresolved
 
 
+def find_unresolved_event_source_refs(events: Iterable[MarketStructureEvent]) -> list[str]:
+    event_list = list(events)
+    event_index = {event.ref for event in event_list}
+    unresolved: list[str] = []
+    for event_idx, event in enumerate(event_list):
+        for source_idx, ref in enumerate(event.source_refs):
+            if ref not in event_index:
+                unresolved.append(
+                    f"events[{event_idx}].{event.event_type}.source_refs[{source_idx}] "
+                    f"unresolved {ref.context}:{ref.kind}:{ref.id}"
+                )
+    return unresolved
+
+
 def iter_snapshot_visible_refs(snapshot: MarketStateSnapshot) -> Iterator[tuple[str, EntityRef]]:
     for timeframe, state in snapshot.timeframe_states.items():
         prefix = f"timeframe_states[{timeframe.value}]"
@@ -290,6 +304,7 @@ __all__ = [
     "SnapshotRefResolutionError",
     "assert_snapshot_refs_resolve",
     "build_market_state_snapshot",
+    "find_unresolved_event_source_refs",
     "find_unresolved_snapshot_refs",
     "iter_snapshot_visible_refs",
 ]

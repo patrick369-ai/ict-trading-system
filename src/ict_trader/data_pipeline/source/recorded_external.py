@@ -24,6 +24,7 @@ from pydantic import (
 
 from ..models import Candle, CandleSeries, OHLCVQuery, Timeframe
 from .base import DataSourceDataError
+from .closed_bar import ClosedBarSourceStream
 
 _SOURCE_SCHEMA = "tradingview_ohlcv_v1"
 _JSON_ROW_KEYS = ("bars", "candles", "data", "rows")
@@ -119,6 +120,20 @@ class RecordedExternalCandleSource:
             session_name=dataset.session.name,
             session_timezone=dataset.session.timezone,
             series=series,
+        )
+
+    def load_closed_bar_source_stream(
+        self,
+        dataset_id: str | None = None,
+    ) -> ClosedBarSourceStream:
+        dataset = self.load_dataset(dataset_id)
+        return ClosedBarSourceStream(
+            source_id=dataset.source_id,
+            source_path=dataset.source_path,
+            dataset_id=dataset.dataset_id,
+            as_of=dataset.as_of,
+            final_data_watermark=dataset.data_watermark,
+            series=dataset.series,
         )
 
     async def get_historical_ohlcv(self, query: OHLCVQuery) -> list[Candle]:
@@ -342,7 +357,9 @@ def _load_manifest(path: Path) -> _RecordedExternalManifest:
     try:
         return _RecordedExternalManifest.model_validate(payload)
     except ValidationError as exc:
-        raise RecordedExternalDataError(f"invalid recorded external manifest {path}: {exc}") from exc
+        raise RecordedExternalDataError(
+            f"invalid recorded external manifest {path}: {exc}"
+        ) from exc
 
 
 def _load_dataset_rows(
@@ -510,14 +527,11 @@ def _columnar_rows_from_payload(path: Path, payload: dict[str, Any]) -> list[dic
         )
 
     columns = {
-        key: _require_columnar_list(path, key, payload[key])
-        for key in _COLUMNAR_REQUIRED_KEYS
+        key: _require_columnar_list(path, key, payload[key]) for key in _COLUMNAR_REQUIRED_KEYS
     }
     row_count = len(columns["t"])
     if row_count == 0:
-        raise RecordedExternalDataError(
-            f"recorded external columnar JSON file {path} has no bars"
-        )
+        raise RecordedExternalDataError(f"recorded external columnar JSON file {path} has no bars")
     for key, values in columns.items():
         if len(values) != row_count:
             raise RecordedExternalDataError(
@@ -810,6 +824,6 @@ def _build_candle_series(
 __all__ = [
     "RecordedExternalCandleDataset",
     "RecordedExternalCandleSource",
-    "RecordedExternalDatasetNotFoundError",
     "RecordedExternalDataError",
+    "RecordedExternalDatasetNotFoundError",
 ]

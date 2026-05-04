@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal, TypeAlias
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
@@ -24,6 +24,13 @@ from pydantic import (
 
 from ..models import Candle, CandleSeries, OHLCVQuery, Timeframe
 from .base import DataSourceDataError
+from .closed_bar import (
+    ClosedBarFailurePolicy,
+    ClosedBarSourceError,
+    ClosedBarSourceStep,
+    ClosedBarSourceStream,
+    closed_bar_as_of,
+)
 
 
 class LocalHistoricalDataError(DataSourceDataError):
@@ -57,21 +64,12 @@ LocalHistoricalClosedBarPolicy: TypeAlias = Literal["fail", "skip"]
 
 
 @dataclass(frozen=True)
-class LocalHistoricalReplayBar:
+class LocalHistoricalReplayBar(ClosedBarSourceStep):
     """One deterministic local historical replay step.
 
     ``data_watermark`` advances with the emitted candle, not the full dataset,
     so bar-driven replay consumers cannot observe future bars through metadata.
     """
-
-    sequence: int
-    candle: Candle
-    source_id: str
-    source_path: Path | None
-    dataset_id: str
-    series_id: UUID
-    series_source_id: str
-    data_watermark: datetime
 
 
 @dataclass(frozen=True)
@@ -141,7 +139,7 @@ class LocalHistoricalBarStream:
             source_id=source_id or series.source_id,
             source_path=source_path,
             dataset_id=dataset_id or series.source_id,
-            as_of=as_of or watermark,
+            as_of=as_of or closed_bar_as_of(series.candles[-1]),
             final_data_watermark=watermark,
             series=series,
             closed_bar_policy=closed_bar_policy,
@@ -176,12 +174,36 @@ class LocalHistoricalBarStream:
                 series_id=self.series.id,
                 series_source_id=self.series.source_id,
                 data_watermark=candle.ts_utc,
+                as_of=closed_bar_as_of(candle),
             )
             sequence += 1
 
     def iter_candles(self) -> Iterator[Candle]:
         for bar in self.iter_bars():
             yield bar.candle
+
+    def as_closed_bar_source_stream(self) -> ClosedBarSourceStream:
+        return ClosedBarSourceStream(
+            source_id=self.source_id,
+            source_path=self.source_path,
+            dataset_id=self.dataset_id,
+            as_of=self.as_of,
+            final_data_watermark=self.final_data_watermark,
+            series=self.series,
+        )
+
+    def iter_closed_bar_steps(
+        self,
+        *,
+        duplicate_policy: ClosedBarFailurePolicy = "fail",
+    ) -> Iterator[ClosedBarSourceStep]:
+        try:
+            yield from self.as_closed_bar_source_stream().iter_steps(
+                open_bar_policy=self.closed_bar_policy,
+                duplicate_policy=duplicate_policy,
+            )
+        except ClosedBarSourceError as exc:
+            raise LocalHistoricalDataError(str(exc)) from exc
 
 
 class LocalHistoricalCandleSource:
@@ -248,6 +270,12 @@ class LocalHistoricalCandleSource:
             self.load_dataset(dataset_id),
             closed_bar_policy=closed_bar_policy,
         )
+
+    def load_closed_bar_source_stream(
+        self,
+        dataset_id: str | None = None,
+    ) -> ClosedBarSourceStream:
+        return self.load_bar_stream(dataset_id).as_closed_bar_source_stream()
 
     async def get_historical_ohlcv(self, query: OHLCVQuery) -> list[Candle]:
         loaded = self.load_dataset()
@@ -491,13 +519,13 @@ def _infer_format(path: Path) -> Literal["json", "csv"]:
     raise LocalHistoricalDataError(f"cannot infer data file format from {path}")
 
 
-def _load_json_rows(
-    path: Path, dataset: _HistoricalDatasetManifest
-) -> list[_LoadedHistoricalRow]:
+def _load_json_rows(path: Path, dataset: _HistoricalDatasetManifest) -> list[_LoadedHistoricalRow]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
-        raise LocalHistoricalDataError(f"cannot read local historical data file {path}: {exc}") from exc
+        raise LocalHistoricalDataError(
+            f"cannot read local historical data file {path}: {exc}"
+        ) from exc
     except json.JSONDecodeError as exc:
         raise LocalHistoricalDataError(
             f"invalid local historical data JSON in {path}: {exc}"
@@ -520,7 +548,9 @@ def _load_csv_rows(path: Path) -> list[_LoadedHistoricalRow]:
     try:
         raw_text = path.read_text(encoding="utf-8")
     except OSError as exc:
-        raise LocalHistoricalDataError(f"cannot read local historical data file {path}: {exc}") from exc
+        raise LocalHistoricalDataError(
+            f"cannot read local historical data file {path}: {exc}"
+        ) from exc
 
     reader = csv.DictReader(raw_text.splitlines())
     if reader.fieldnames is None:
@@ -683,8 +713,7 @@ def _validate_stream_candle(
         )
     if candle.ts_utc in seen_ts:
         raise LocalHistoricalDataError(
-            "local historical bar stream duplicate candle timestamp "
-            f"{candle.ts_utc.isoformat()}"
+            "local historical bar stream duplicate candle timestamp " f"{candle.ts_utc.isoformat()}"
         )
     if previous_ts is not None and candle.ts_utc <= previous_ts:
         raise LocalHistoricalDataError(
@@ -702,7 +731,7 @@ __all__ = [
     "LocalHistoricalCandleDataset",
     "LocalHistoricalCandleSource",
     "LocalHistoricalClosedBarPolicy",
-    "LocalHistoricalDatasetNotFoundError",
     "LocalHistoricalDataError",
+    "LocalHistoricalDatasetNotFoundError",
     "LocalHistoricalReplayBar",
 ]

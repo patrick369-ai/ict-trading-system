@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v0 for `INN-15`; plan input boundary extended by `INN-21`; execution boundary extended by `INN-26` / `CCR-0002`; broker projection boundary extended by `INN-32` / `CCR-0003`; closed candle stream semantics clarified by `INN-78`; Unicorn / OTE setup evidence clarified by `INN-96`; pseudo-live closed-bar runner clarified by `INN-101`
+Status: Draft v0 for `INN-15`; plan input boundary extended by `INN-21`; execution boundary extended by `INN-26` / `CCR-0002`; broker projection boundary extended by `INN-32` / `CCR-0003`; closed candle stream semantics clarified by `INN-78`; Unicorn / OTE setup evidence clarified by `INN-96`; pseudo-live closed-bar runner clarified by `INN-101`; closed-bar source adapter envelope clarified by `INN-103`
 
 本文定义 M1 阶段跨 bounded context 传递的第一版 contract。代码实现可以分阶段迁移，但 Agent 讨论、replay fixture、验收断言和 contract change request 必须以本文为事实来源。
 
@@ -155,6 +155,11 @@ Sequence and watermark:
   `0` for a finite replay / recorded capture run.
 - Candle timestamps must be strictly increasing. The expected next timestamp inside an active
   session is `previous.ts_utc + timeframe.seconds()`.
+- Data-facing source adapters may expose this as `ClosedBarSourceStep` before runner-specific
+  mapping. It carries the accepted `Candle`, `sequence`, `data_watermark`, `as_of` and source
+  trace fields (`source_id`, `source_path`, `dataset_id`, `series_id`, `series_source_id`).
+  `M1ClosedBarInput` consumes only the runner-facing subset: `sequence`, `candle`,
+  `data_watermark` and `as_of`.
 - Until a CCR introduces a different public watermark model, M1 interprets `data_watermark` as the
   latest closed candle `ts_utc` visible to the consumer.
 - Per-bar replay must advance `data_watermark` with the emitted candle, not with a later candle from

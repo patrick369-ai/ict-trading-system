@@ -114,8 +114,7 @@ def test_recorded_vendor_columnar_fixture_hydrates_canonical_candle_series() -> 
     ]
     assert all(candle.is_closed for candle in loaded.series.candles)
     assert (
-        loaded.series.candles[0].source
-        == "recorded_external:tradingview_recorded_export:"
+        loaded.series.candles[0].source == "recorded_external:tradingview_recorded_export:"
         "m1-recorded-vendor-normalization-v1:m1-recorded-vendor-columnar-normalization"
     )
     assert loaded.series.candles[0].raw == {
@@ -126,6 +125,33 @@ def test_recorded_vendor_columnar_fixture_hydrates_canonical_candle_series() -> 
         "file_path": str(REPLAY_DATA_DIR / "recorded_vendor_columnar_mnq_1m.json"),
         "row_index": 0,
     }
+
+
+def test_recorded_external_dataset_maps_to_closed_bar_source_steps(tmp_path: Path) -> None:
+    data_path = tmp_path / "recorded.json"
+    data_path.write_text(
+        json.dumps({"bars": [_row(30), _row(31, high="102", close="101.25")]}),
+        encoding="utf-8",
+    )
+    manifest_path = _write_manifest(tmp_path, files=[{"path": data_path.name, "format": "json"}])
+
+    stream = RecordedExternalCandleSource(manifest_path).load_closed_bar_source_stream()
+    steps = list(stream.iter_steps())
+
+    assert stream.source_id == "unit-recorded-external"
+    assert stream.dataset_id == "unit-valid"
+    assert [step.sequence for step in steps] == [0, 1]
+    assert [step.data_watermark for step in steps] == [
+        datetime(2026, 5, 1, 13, 30, tzinfo=UTC),
+        datetime(2026, 5, 1, 13, 31, tzinfo=UTC),
+    ]
+    assert [step.as_of for step in steps] == [
+        datetime(2026, 5, 1, 13, 31, tzinfo=UTC),
+        datetime(2026, 5, 1, 13, 32, tzinfo=UTC),
+    ]
+    assert all(step.source_id == stream.source_id for step in steps)
+    assert all(step.dataset_id == stream.dataset_id for step in steps)
+    assert all(step.series_id == stream.series.id for step in steps)
 
 
 def test_recorded_vendor_data_rows_payload_normalizes_alias_fields(tmp_path: Path) -> None:
@@ -433,7 +459,9 @@ def test_recorded_external_source_fails_closed_on_row_symbol_or_timeframe_mismat
     message_fragment: str,
 ) -> None:
     data_path = tmp_path / "recorded.json"
-    data_path.write_text(json.dumps({"bars": [_row(30, **row_overrides)]}), encoding="utf-8")
+    row = _row(30)
+    row.update(row_overrides)
+    data_path.write_text(json.dumps({"bars": [row]}), encoding="utf-8")
     manifest_path = _write_manifest(tmp_path, files=[{"path": data_path.name}])
 
     with pytest.raises(RecordedExternalDataError) as exc:
@@ -473,9 +501,7 @@ def test_recorded_external_source_fails_closed_on_session_gap_mismatch(
     manifest_path = _write_manifest(
         tmp_path,
         files=[{"path": data_path.name}],
-        dataset_overrides={
-            "data_watermark": datetime(2026, 5, 1, 13, 32, tzinfo=UTC).isoformat()
-        },
+        dataset_overrides={"data_watermark": datetime(2026, 5, 1, 13, 32, tzinfo=UTC).isoformat()},
     )
 
     with pytest.raises(RecordedExternalDataError, match=r"^\[data\].*session continuity"):
@@ -502,9 +528,7 @@ def test_recorded_external_source_fails_closed_on_data_watermark_before_latest_c
     manifest_path = _write_manifest(
         tmp_path,
         files=[{"path": data_path.name}],
-        dataset_overrides={
-            "data_watermark": datetime(2026, 5, 1, 13, 30, tzinfo=UTC).isoformat()
-        },
+        dataset_overrides={"data_watermark": datetime(2026, 5, 1, 13, 30, tzinfo=UTC).isoformat()},
     )
 
     with pytest.raises(RecordedExternalDataError) as exc:
@@ -522,9 +546,7 @@ def test_recorded_external_source_fails_closed_on_data_watermark_after_as_of(
     manifest_path = _write_manifest(
         tmp_path,
         files=[{"path": data_path.name}],
-        dataset_overrides={
-            "data_watermark": datetime(2026, 5, 1, 13, 33, tzinfo=UTC).isoformat()
-        },
+        dataset_overrides={"data_watermark": datetime(2026, 5, 1, 13, 33, tzinfo=UTC).isoformat()},
     )
 
     with pytest.raises(RecordedExternalDataError) as exc:
@@ -544,8 +566,8 @@ def test_recorded_external_source_fails_closed_on_manifest_symlink_escape(
     link_path = tmp_path / "escape.json"
     try:
         link_path.symlink_to(outside_path)
-    except OSError as exc:
-        pytest.skip(f"symlink guard cannot be exercised on this filesystem: {exc}")
+    except OSError as os_error:
+        pytest.skip(f"symlink guard cannot be exercised on this filesystem: {os_error}")
     manifest_path = _write_manifest(tmp_path, files=[{"path": link_path.name}])
 
     with pytest.raises(RecordedExternalDataError) as exc:

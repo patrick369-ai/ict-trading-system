@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
+import pytest
+
 from ict_trader.entry_engine import SetupModel
 from ict_trader.market_state import MarketStateSnapshot
 from ict_trader.market_structure import (
@@ -32,6 +34,21 @@ from ict_trader.planning import (
     validate_trading_plan_snapshot_boundary,
 )
 from tests.fixtures.m1_unicorn_replay import m1_unicorn_bullish_replay_fixture
+
+INITIAL_UNIVERSE_SYMBOLS = (
+    "NQ",
+    "MNQ",
+    "ES",
+    "MES",
+    "YM",
+    "MYM",
+    "GC",
+    "MGC",
+    "SI",
+    "SIL",
+    "CL",
+    "MCL",
+)
 
 
 def test_profile_input_provider_builds_plan_with_source_metadata() -> None:
@@ -66,6 +83,105 @@ def test_profile_input_provider_builds_plan_with_source_metadata() -> None:
     assert result.plan.narrative_id == result.narrative.id
     assert result.plan.draw_on_liquidity == snapshot.liquidity_map.nearest_bsl
     assert provider(snapshot) is not None
+
+
+@pytest.mark.parametrize("symbol", INITIAL_UNIVERSE_SYMBOLS)
+def test_profile_input_provider_preserves_snapshot_symbol_for_initial_universe(
+    symbol: str,
+) -> None:
+    snapshot = _snapshot_with_symbol(
+        m1_unicorn_bullish_replay_fixture().build_snapshot(),
+        symbol,
+    )
+    provider = DeterministicTradingPlanProvider.from_profile_input(
+        profile_input=_profile_input(snapshot.liquidity_map.nearest_bsl),
+        risk_budget=_risk_budget(),
+        allowed_setups=[SetupModel.UNICORN],
+        required_setups=[SetupModel.UNICORN],
+        current_session="NY_AM",
+        allowed_sessions=["NY_AM"],
+        source_id=f"{symbol.lower()}-structured-profile-input",
+    )
+
+    result = provider.build(snapshot)
+
+    assert result.accepted is True
+    assert result.plan is not None
+    assert result.plan.symbol == symbol
+
+
+def test_plan_snapshot_boundary_does_not_treat_mini_and_micro_as_equivalent() -> None:
+    snapshot = _snapshot_with_symbol(
+        m1_unicorn_bullish_replay_fixture().build_snapshot(),
+        "MNQ",
+    )
+    plan = TradingPlan(
+        symbol="NQ",
+        trading_date=snapshot.as_of.date(),
+        allowed_directions=[Direction.BULLISH],
+        allowed_setups=[SetupModel.UNICORN],
+        allowed_sessions=["NY_AM"],
+        draw_on_liquidity=snapshot.liquidity_map.nearest_bsl,
+        risk_budget=_risk_budget(),
+        created_at=snapshot.as_of,
+    )
+
+    rejection_reasons = validate_trading_plan_snapshot_boundary(plan, snapshot)
+
+    assert "TradingPlan.symbol must match MarketStateSnapshot.symbol" in rejection_reasons
+
+
+def test_profile_input_provider_uses_injected_session_labels_without_calendar_policy() -> None:
+    snapshot = _snapshot_with_symbol(
+        m1_unicorn_bullish_replay_fixture().build_snapshot(),
+        "GC",
+    )
+    provider = DeterministicTradingPlanProvider.from_profile_input(
+        profile_input=_profile_input(
+            snapshot.liquidity_map.nearest_bsl,
+            session="COMEX_AM",
+        ),
+        risk_budget=_risk_budget(),
+        allowed_setups=[SetupModel.UNICORN],
+        required_setups=[SetupModel.UNICORN],
+        current_session="COMEX_AM",
+        allowed_sessions=["COMEX_AM"],
+        source_id="gc-custom-session-profile-input",
+    )
+
+    result = provider.build(snapshot)
+
+    assert result.accepted is True
+    assert result.plan is not None
+    assert result.plan.symbol == "GC"
+    assert result.plan.allowed_sessions == ["COMEX_AM"]
+
+
+def test_profile_input_provider_does_not_infer_plan_from_symbol_or_raw_candles() -> None:
+    snapshot = _snapshot_with_symbol(
+        m1_unicorn_bullish_replay_fixture().build_snapshot(),
+        "NQ",
+    )
+    provider = DeterministicTradingPlanProvider.from_profile_input(
+        profile_input=_profile_input(
+            snapshot.liquidity_map.nearest_bsl,
+            directional_bias=None,
+        ),
+        risk_budget=_risk_budget(),
+        allowed_setups=[SetupModel.UNICORN],
+        required_setups=[SetupModel.UNICORN],
+        current_session="NY_AM",
+        allowed_sessions=["NY_AM"],
+        source_id="nq-raw-candles-cannot-create-plan",
+    )
+
+    result = provider.build(snapshot)
+
+    assert snapshot.recent_candles[snapshot.base_timeframe]
+    assert result.rejected is True
+    assert result.narrative is None
+    assert result.plan is None
+    assert "ProfileNarrativeInput.directional_bias is required" in result.rejection_reasons
 
 
 def test_market_narrative_provider_builds_plan_with_narrative_metadata() -> None:
@@ -337,6 +453,7 @@ def _profile_input(
     draw_on_liquidity: EntityRef | Decimal | None,
     *,
     directional_bias: Direction | None = Direction.BULLISH,
+    session: str = "NY_AM",
 ) -> ProfileNarrativeInput:
     return ProfileNarrativeInput(
         generated_at=datetime(2026, 5, 1, 13, 30, tzinfo=UTC),
@@ -346,7 +463,7 @@ def _profile_input(
         weekly_profile=WeeklyProfile.I_CLASSIC_TUESDAY_LOW,
         daily_profile=DailyProfile.T1_TREND_BULLISH_OLHC,
         session_state=SessionState(
-            session="NY_AM",
+            session=session,
             permission=SessionPermission.ALLOWED,
             direction=Direction.BULLISH,
         ),
@@ -361,6 +478,27 @@ def _risk_budget() -> RiskBudget:
         max_daily_loss_pct=Decimal("3"),
         max_open_positions=1,
         allow_new_positions=True,
+    )
+
+
+def _snapshot_with_symbol(snapshot: MarketStateSnapshot, symbol: str) -> MarketStateSnapshot:
+    active_events = [
+        event.model_copy(update={"symbol": symbol}) for event in snapshot.active_events
+    ]
+    recent_events = [
+        event.model_copy(update={"symbol": symbol}) for event in snapshot.recent_events
+    ]
+    recent_candles = {
+        timeframe: [candle.model_copy(update={"symbol": symbol}) for candle in candles]
+        for timeframe, candles in snapshot.recent_candles.items()
+    }
+    return snapshot.model_copy(
+        update={
+            "symbol": symbol,
+            "active_events": active_events,
+            "recent_events": recent_events,
+            "recent_candles": recent_candles,
+        }
     )
 
 

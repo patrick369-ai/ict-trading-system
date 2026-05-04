@@ -17,6 +17,7 @@ from ict_trader.market_state import (
     TimeframeState,
     assert_snapshot_refs_resolve,
     build_market_state_snapshot,
+    find_unresolved_event_source_refs,
     find_unresolved_snapshot_refs,
 )
 from ict_trader.market_structure import (
@@ -40,6 +41,7 @@ def _event(
     direction: Direction | None = Direction.BULLISH,
     price_level: Decimal | None = None,
     price_zone: PriceZone | None = None,
+    source_refs: list[EntityRef] | None = None,
 ) -> MarketStructureEvent:
     formed_at = _T0 + timedelta(minutes=offset)
     return MarketStructureEvent(
@@ -53,6 +55,7 @@ def _event(
         confirmed_at=formed_at if status != EventStatus.CANDIDATE else None,
         price_level=price_level,
         price_zone=price_zone,
+        source_refs=source_refs or [],
     )
 
 
@@ -215,6 +218,49 @@ def test_unresolved_visible_refs_fail_invariant() -> None:
     assert "timeframe_states[1m].active_pda_refs[0]" in unresolved[0]
     with pytest.raises(SnapshotRefResolutionError):
         assert_snapshot_refs_resolve(snapshot)
+
+
+def test_event_source_ref_audit_reports_unresolved_refs() -> None:
+    missing_ref = EntityRef(kind="displacement", id=uuid4(), context="market_structure")
+    event = _event(
+        "order_block",
+        EventFamily.PDA,
+        1,
+        price_zone=PriceZone(top=Decimal("105"), bottom=Decimal("100"), ce=Decimal("102.5")),
+        source_refs=[missing_ref],
+    )
+
+    unresolved = find_unresolved_event_source_refs([event])
+    assert len(unresolved) == 1
+    assert "order_block.source_refs[0] unresolved" in unresolved[0]
+
+
+def test_builder_allows_resolved_event_source_refs() -> None:
+    displacement = _event(
+        "displacement",
+        EventFamily.STRUCTURE,
+        1,
+        price_level=Decimal("101"),
+    )
+    order_block = _event(
+        "order_block",
+        EventFamily.PDA,
+        2,
+        price_zone=PriceZone(top=Decimal("105"), bottom=Decimal("100"), ce=Decimal("102.5")),
+        source_refs=[displacement.ref],
+    )
+
+    snapshot = build_market_state_snapshot(
+        symbol="MNQ",
+        as_of=_T0 + timedelta(minutes=3),
+        base_timeframe=Timeframe.M1,
+        data_watermark=_T0 + timedelta(minutes=3),
+        events=[displacement, order_block],
+        latest_price=Decimal("101"),
+    )
+
+    assert find_unresolved_snapshot_refs(snapshot) == []
+    assert snapshot.resolve_ref(order_block.source_refs[0]) == displacement
 
 
 def test_builder_does_not_derive_direction_from_displacement_only() -> None:

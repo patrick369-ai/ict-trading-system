@@ -3,6 +3,7 @@
 from importlib import import_module
 from typing import Any
 
+from .closed_bar_adapter import m1_closed_bar_inputs_from_source_steps
 from .observability import (
     ReplayAuditSummary,
     ReplayStage,
@@ -47,5 +48,6 @@ __all__ = [
     "ReplayStageStatus",
     "ReplayStageSummary",
     "build_replay_audit_summary",
+    "m1_closed_bar_inputs_from_source_steps",
     "run_entry_setup_smoke",
 ]

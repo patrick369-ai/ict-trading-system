@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v31 through `INN-97` eighteenth-batch multi-instrument closed-bar / pseudo-live planning
+Status: Draft v32 through `INN-102` nineteenth-batch `CCR-0004` decision route and closed-bar interface planning
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -45,6 +45,8 @@ Update 2026-05-03:
 - `INN-93` 由 `ict-architecture-lead` 于 2026-05-04 20:17:13 CST / `2026-05-04T20:17:13+08:00` 确认当前时间后启动，负责第十七批 setup-specific evidence 链路 governance。第十七批已由 Main Session Codex 创建并激活 `INN-94` / `INN-95` / `INN-96`，分别覆盖真实 NQ setup evidence window、snapshot-visible FVG / liquidity_sweep / order_block / OTE evidence、以及 Unicorn / OTE setup evaluator evidence contract 与后续 candidate / risk / order 边界。当前无 open CCR；若需要新增 contract-facing 字段、状态、provider signature 或 overlap 语义，必须先 blocker / CCR。
 - `INN-94` through `INN-96` 已完成并由 Main Session Codex review / merge；最新主线为 `origin/main@a696c67` (`Add real K-line setup evidence slices`)。第十七批新增 explicit opt-in NQ real-data setup evidence datasets，Unicorn / OTE 已可经 `local_historical -> detector snapshot -> structured plan -> setup confirmed -> candidate/risk/order/execution/position/review`，但该能力仍是离线 closed M1 historical replay，不代表 realtime / live / broker readiness。
 - `INN-97` 由 `ict-architecture-lead` 于 2026-05-04 20:57:29 CST / `2026-05-04T20:57:29+08:00` 确认当前时间后启动，负责第十八批多品种 closed-bar 数据面与 pseudo-live closed-bar runner contract 路线规划。Main Session Codex 已创建第十八批 `INN-98` / `INN-99` / `INN-100` / `INN-101`：先用 `INN-98` 收口第十七批 QA/runbook，再推进 ES/YM sanitized smoke slices、Structure 多品种兼容审查和 Trading Flow pseudo-live closed-bar harness。当前无 open CCR；tick data 暂不作为 M1 blocker，只保留 future ADR / contract 风险点。
+- `INN-98` through `INN-101` 已完成第十八批多品种 closed-bar / pseudo-live 收口并由 `Main Session Codex` 合入 `main@b733182` (`Archive M1 eighteenth batch handoff`)。当前真实能力边界：NQ explicit setup evidence datasets 可到 review；ES/YM smoke datasets 可进入 `data/snapshot/plan` 并诚实停在 `[setup] MarketStateSnapshot.structure_map.current_direction is not directional`；`M1BarDrivenRunner.run_pseudo_live()` 已锁住 closed bar、sequence、watermark、as_of、dedupe 和 no-lookahead。
+- `INN-100` 提交 `CCR-0004`，说明 instrument registry + session calendar 已成为多品种默认行为的 contract 缺口。`INN-102` 由 `ict-architecture-lead` 于 2026-05-04 21:34:32 CST / `2026-05-04T21:34:32+08:00` 确认当前时间后启动，负责把 `CCR-0004` 推进到可裁决状态，并为第十九批 `INN-103` through `INN-107` 明确 contract 内可执行范围、等待 accepted contract 的范围、依赖顺序、no-go 和 acceptance gate。
 
 ## 1. Branch Rules
 
@@ -135,6 +137,12 @@ m1-inn-98-real-setup-evidence-qa-runbook
 m1-inn-99-es-ym-realdata-slices
 m1-inn-100-multisymbol-detector-snapshot-review
 m1-inn-101-pseudolive-closed-bar-runner
+m1-inn-102-ccr0004-closed-bar-interface-route
+m1-inn-103-closed-bar-source-envelope
+m1-inn-104-pseudolive-equivalence-harness
+m1-inn-105-registry-calendar-consumer-boundary
+m1-inn-106-planning-instrument-boundary
+m1-inn-107-nineteenth-batch-acceptance-runbook
 ```
 
 如果远端和本地 Git ref namespace 明确支持目录型分支，也可以使用 `m1/inn-15-contracts` 这种形式。当前本地执行分支使用 hyphen form，便于 CLI 和 Multica issue ID 对齐。
@@ -3908,3 +3916,139 @@ Tick data decision:
   缺少 instrument registry 或 session policy 时必须 fail closed 或 blocker / CCR。
 - 不通过 issue comment 中的 agent mention 启动额外 agent run；后续 closure issue 需要
   Main Session Codex 显式创建 / 激活。
+
+## 55. Work Order INN-102
+
+Title: `[M1][LEAD] 第十九批CCR-0004裁决准备与closed-bar接口路线`
+
+Activity Actor: `ict-architecture-lead`
+
+Approved By: User
+
+Owner: `ict-architecture-lead`
+
+Issue ID: `64a7ecdd-893d-4e1a-94c7-4b9ef21df88d`
+
+Status: governance sync authored; pending Main Session Codex review / merge
+
+Branch: `agent/ict-architecture-lead/a4e07d43`
+
+Current task time confirmed: 2026-05-04 21:34:32 CST / `2026-05-04T21:34:32+08:00`
+
+Current main at checkout: `b733182` (`Archive M1 eighteenth batch handoff`)
+
+### 55.1 Goal
+
+第十九批不改变 M1 主链路，不实现 production data source、instrument registry、session calendar、
+detector、setup evaluator、runner、broker / live feed、Databento API、credentials 或真实订单。目标是在
+第十八批 `INN-98` through `INN-101` 已完成后，把 `CCR-0004` 从 open `Proposed` 推进到可裁决状态，
+并把当前已创建 / 激活的 execution issue 放进清晰依赖和 contract guard：
+
+```text
+CCR-0004 decision-ready shape
+  -> ClosedBarSource envelope / fail-closed data boundary
+  -> NQ setup evidence pseudo-live equivalence
+  -> registry/session calendar consumer-side Structure boundary
+  -> Planning symbol/session/instrument boundary review
+  -> QA acceptance / runbook closure
+```
+
+当前事实边界：
+
+- NQ explicit setup evidence datasets 仍可经 `local_historical -> detector snapshot ->
+  structured plan -> setup confirmed -> candidate/risk/order/execution/position/review` 跑通。
+- ES / YM smoke datasets 只证明 `data/snapshot/plan` 可达，并诚实停在 `[setup]`；不证明 setup、
+  review、full backtest、realtime、tick 或 broker readiness。
+- `M1BarDrivenRunner.run_pseudo_live()` 已存在；第十九批 Flow 工作是 equivalence / no-lookahead
+  evidence，不是 live feed adapter。
+- `CCR-0004` 尚未 accepted；任何 authoritative registry / session calendar / rollover / point value
+  production implementation 都必须等待裁决。
+
+### 55.2 CCR-0004 Decision Shape
+
+`CCR-0004` 的最小 accepted shape 建议已写入 `docs/m1/contract_change_requests.md`。裁决前置必须覆盖：
+
+- instrument identity: `symbol`, `canonical_symbol`, `root_symbol`, optional `contract_month`。
+- pricing metadata: `tick_size` required, `point_value` optional for future Risk / Order，不进入
+  Structure detector 计算。
+- contract family: `contract_family`, `contract_size_tier` and explicit mini / micro relation；
+  micro / mini 不默认互换。
+- session calendar: versioned `SessionCalendar` with timezone and valid gap reasons。
+- gap classification: explicit `GapClassification` from calendar / registry boundary；Structure、
+  Flow、Planning、QA 不猜测 timestamp gap。
+- rollover boundary: versioned `RolloverBoundary` only explains contract transition gaps，不授权
+  automatic rollover trading 或 broker routing。
+- unknown policy: `unknown` 或 active-session missing bar 必须 fail closed at `[data]`，不能 warning-only。
+
+`INN-102` 不把 `CCR-0004` 标记为 accepted。后续只有用户 / `Main Session Codex` 明确裁决后，才能同步
+`docs/m1/contracts.md` 并授权 registry / calendar production implementation。
+
+### 55.3 Execution Issues And Boundaries
+
+| Issue | Owner | Current status at INN-102 planning | Can execute under current contract | Must wait for `CCR-0004` accepted / blocker |
+| --- | --- | --- | --- | --- |
+| `INN-103` (`0de8df4e-14dc-4245-886c-6b2014c62439`) | `ict-qa-replay` | `in_progress` | 审查 `DataSource.subscribe_realtime()`、`LocalHistoricalBarStream`、`M1ClosedBarInput`；在现有 closed candle stream 语义内做 envelope mapping、closed-only、sequence、duplicate、watermark、`as_of` 和 unknown session gap fail-closed tests。 | authoritative instrument registry / session calendar、holiday / maintenance / rollover pass-through、new public source state、new watermark semantics、recorded-live / realtime adapter contract。 |
+| `INN-104` (`88b559a7-9a18-49ea-afdd-6ab39a450a0e`) | `ict-trading-flow` | `in_progress` | 基于现有 NQ explicit Unicorn / OTE setup evidence datasets 做 pseudo-live final-boundary equivalence 和 no-lookahead / malformed-step tests；继续消费 public snapshot / plan / setup / risk / execution contracts。 | 新 CLI / summary contract fields、runner provider signature、failure-stage enum、realtime adapter state、instrument/session registry assumptions。 |
+| `INN-105` (`de25a306-3175-400f-b3d7-18cddb717231`) | `ict-market-structure` | `in_progress` | 做 Structure consumer-side review：列出现有 symbol/timeframe/tick-size inference/timestamp continuity 依赖；补 fail-closed guard、audit tests 或 local explicit config consumer tests。 | authoritative registry / calendar object、symbol root parsing as contract、exchange calendar logic、holiday / maintenance / rollover acceptance、point value usage。 |
+| `INN-106` (`2b49c8a9-2abe-402a-a5aa-ec27bf191c2c`) | `ict-planning` | `in_progress` | 审查 structured `TradingPlan` provider 对 symbol/session/DOL/allowed setup/allowed direction 的依赖；守住 raw candles 不能直接生成 executable plan；可做 Planning 范围内 no-hard-code tests。 | 新 `TradingPlan` / `MarketNarrative` / session / instrument contract fields，或把 registry / calendar facts 写入 Planning contract。 |
+| `INN-107` (`1d6e771e-ac83-45d7-839c-3e124ff9bee6`) | `ict-qa-replay` | `backlog` | 等前置 issue in_review / merged 或 blocker 后，收口 acceptance、runbook、regression matrix 和 capability boundary。 | 不得提前激活；若前置 blocker 指向 `CCR-0004`，必须等待裁决或明确 deferred policy。 |
+
+### 55.4 Dependency And Parallel Safety
+
+第十九批执行顺序：
+
+```text
+INN-102 CCR/work order decision route
+  -> INN-103 data envelope / fail-closed boundary
+  -> INN-104 pseudo-live equivalence
+  -> INN-105 Structure consumer boundary
+  -> INN-106 Planning boundary
+  -> INN-107 QA closure
+```
+
+Parallel safety:
+
+- `INN-103`, `INN-104`, `INN-105` and `INN-106` are safe to run in parallel after `INN-102`
+  because write scopes are disjoint: data / replay envelope, flow runner equivalence, Structure
+  consumer boundary and Planning provider review。
+- Any of those issues may produce blocker evidence for `CCR-0004`; none may locally accept or
+  implement the cross-context registry / calendar contract.
+- `INN-107` is intentionally backlog until the upstream branch state is known. It is a closure issue,
+  not a production semantics issue。
+- No issue should use issue-comment agent mention links to start additional agent loops. Activation
+  remains with `Main Session Codex`。
+
+### 55.5 Acceptance Gate
+
+第十九批完成态需要同时满足：
+
+- `CCR-0004` is decision-ready in `contract_change_requests.md`, with explicit minimum accepted
+  shape and unknown policy；如果用户 / `Main Session Codex` 未裁决，状态仍保持 `Proposed`。
+- `INN-103` proves or blocks a closed-bar source envelope mapping without claiming realtime /
+  recorded-live readiness。
+- `INN-104` proves pseudo-live NQ explicit setup evidence final boundary matches direct batch replay
+  except object ids / deterministic non-business ids, and malformed bar steps fail closed before
+  plan / setup。
+- `INN-105` proves Structure does not guess unknown gaps, point value, mini / micro equivalence or
+  session calendar from symbol / timestamps。
+- `INN-106` proves Planning does not infer executable plan facts from raw candles, dataset id,
+  instrument name or Structure private state。
+- `INN-107` updates runbook / acceptance with closed-bar envelope, pseudo-live equivalence, unknown
+  session gap fail-closed, NQ / ES / YM non-regression and no-go metadata。
+
+### 55.6 No-Go
+
+- 不接 realtime feed、recorded-live network capture、Databento implementation、TradingView realtime、
+  MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API / LLM、
+  credentials、account permission、trading permission 或真实订单。
+- 不实现 tick data、quote、DOM、intrabar stream、broker orderflow、tick aggregation 或 tick-facing setup
+  evidence。
+- 不复制、移动、改写或提交完整 NQ / ES / YM raw user CSV；只允许 repo-local sanitized minimal
+  slices / manifests。
+- 不把 ES / YM smoke 写成 setup / review readiness；不把 NQ explicit setup evidence 写成 production
+  readiness。
+- 不从 raw candles、instrument name、dataset id、fixture id、test name、plan direction 或 setup allow-list
+  直接生成 detector evidence、`TradingPlan`、`SetupDecision`、`TradeCandidate`、`RiskDecision`,
+  `OrderIntent`, `ExecutionReport`, `PositionState` or `TradeReview`。
+- 不默认 mini / micro contracts equivalent；不默认 tick size、point value、session calendar、holiday /
+  maintenance / rollover gap 可由任何 consumer 猜测。

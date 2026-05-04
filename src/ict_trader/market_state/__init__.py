@@ -7,6 +7,7 @@ from .builder import (
     SnapshotRefResolutionError,
     assert_snapshot_refs_resolve,
     build_market_state_snapshot,
+    find_unresolved_event_source_refs,
     find_unresolved_snapshot_refs,
     iter_snapshot_visible_refs,
 )
@@ -37,6 +38,7 @@ __all__ = [
     "assert_snapshot_refs_resolve",
     "build_detector_backed_snapshot",
     "build_market_state_snapshot",
+    "find_unresolved_event_source_refs",
     "find_unresolved_snapshot_refs",
     "iter_snapshot_visible_refs",
 ]

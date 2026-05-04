@@ -271,3 +271,12 @@ def test_required_m1_event_set_can_be_projected() -> None:
     assert {"fvg", "breaker_block", "mss", "displacement", "bsl", "liquidity_sweep"} <= set(by_type)
     assert by_type["breaker_block"].family == EventFamily.PDA
     assert by_type["breaker_block"].status == EventStatus.CONFIRMED
+
+
+def test_bulk_projection_keeps_only_resolvable_source_refs() -> None:
+    pool = _pool()
+    events = project_legacy_events([pool, _sweep(pool.id), _order_block()])
+
+    by_type = {event.event_type: event for event in events}
+    assert by_type["liquidity_sweep"].source_refs == [by_type["bsl"].ref]
+    assert by_type["order_block"].source_refs == []

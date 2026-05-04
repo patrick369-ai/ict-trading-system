@@ -1,6 +1,13 @@
 """Market data source implementations."""
 
 from .base import DataSource, DataSourceConnectionError, DataSourceDataError, DataSourceError
+from .closed_bar import (
+    ClosedBarFailurePolicy,
+    ClosedBarSourceError,
+    ClosedBarSourceStep,
+    ClosedBarSourceStream,
+    closed_bar_as_of,
+)
 from .local_historical import (
     LocalHistoricalBarStream,
     LocalHistoricalCandleDataset,
@@ -10,21 +17,25 @@ from .local_historical import (
     LocalHistoricalDatasetNotFoundError,
     LocalHistoricalReplayBar,
 )
-from .replay_fixture import (
-    LocalReplayCandleFixtureSource,
-    ReplayCandleFixture,
-    ReplayFixtureScenarioNotFoundError,
-    ReplayFixtureSourceError,
-)
 from .recorded_external import (
     RecordedExternalCandleDataset,
     RecordedExternalCandleSource,
     RecordedExternalDataError,
     RecordedExternalDatasetNotFoundError,
 )
+from .replay_fixture import (
+    LocalReplayCandleFixtureSource,
+    ReplayCandleFixture,
+    ReplayFixtureScenarioNotFoundError,
+    ReplayFixtureSourceError,
+)
 from .tv_mcp import RealtimePollConfig, TVMCPDataSource
 
 __all__ = [
+    "ClosedBarFailurePolicy",
+    "ClosedBarSourceError",
+    "ClosedBarSourceStep",
+    "ClosedBarSourceStream",
     "DataSource",
     "DataSourceConnectionError",
     "DataSourceDataError",
@@ -46,4 +57,5 @@ __all__ = [
     "ReplayFixtureScenarioNotFoundError",
     "ReplayFixtureSourceError",
     "TVMCPDataSource",
+    "closed_bar_as_of",
 ]
