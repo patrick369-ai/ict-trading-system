@@ -4,13 +4,20 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from ict_trader.entry_engine import SetupModel
-from ict_trader.market_structure import Direction, EntityRef
+from ict_trader.market_state import MarketStateSnapshot
+from ict_trader.market_structure import (
+    Direction,
+    EntityRef,
+    EventFamily,
+    EventStatus,
+    MarketStructureEvent,
+)
 from ict_trader.planning import (
-    DeterministicTradingPlanProvider,
     DailyProfile,
+    DeterministicTradingPlanProvider,
     MarketNarrative,
     MarketRegime,
     ProfileNarrativeInput,
@@ -135,6 +142,114 @@ def test_provider_fails_closed_when_dol_ref_is_not_snapshot_visible() -> None:
     assert any("EntityRef cannot be resolved" in reason for reason in result.rejection_reasons)
 
 
+def test_profile_input_provider_resolves_decimal_dol_to_snapshot_liquidity_ref() -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+    snapshot = fixture.build_snapshot()
+    provider = DeterministicTradingPlanProvider.from_profile_input(
+        profile_input=_profile_input(Decimal("18428.00")),
+        risk_budget=_risk_budget(),
+        allowed_setups=[SetupModel.UNICORN],
+        required_setups=[SetupModel.UNICORN],
+        current_session="NY_AM",
+        allowed_sessions=["NY_AM"],
+        source_id="decimal-dol-profile-input",
+    )
+
+    result = provider.build(snapshot)
+
+    assert result.accepted is True
+    assert result.plan is not None
+    assert result.plan.draw_on_liquidity == snapshot.liquidity_map.nearest_bsl
+
+
+def test_profile_input_provider_accepts_snapshot_visible_key_level_dol_ref() -> None:
+    snapshot = m1_unicorn_bullish_replay_fixture().build_snapshot()
+    key_level = _dol_event(
+        snapshot,
+        event_type="pdh",
+        family=EventFamily.KEY_LEVEL,
+        price_level=Decimal("18431.00"),
+        direction=None,
+    )
+    snapshot = snapshot.model_copy(update={"active_events": [*snapshot.active_events, key_level]})
+    provider = DeterministicTradingPlanProvider.from_profile_input(
+        profile_input=_profile_input(key_level.ref),
+        risk_budget=_risk_budget(),
+        allowed_setups=[SetupModel.UNICORN],
+        required_setups=[SetupModel.UNICORN],
+        current_session="NY_AM",
+        allowed_sessions=["NY_AM"],
+        source_id="key-level-dol-profile-input",
+    )
+
+    result = provider.build(snapshot)
+
+    assert result.accepted is True
+    assert result.plan is not None
+    assert result.plan.draw_on_liquidity == key_level.ref
+
+
+def test_provider_decimal_dol_prefers_confirmed_evidence_over_candidate_same_price() -> None:
+    snapshot = m1_unicorn_bullish_replay_fixture().build_snapshot()
+    candidate_bsl = _dol_event(
+        snapshot,
+        event_type="bsl",
+        family=EventFamily.LIQUIDITY,
+        price_level=Decimal("18428.00"),
+        status=EventStatus.CANDIDATE,
+    )
+    snapshot = snapshot.model_copy(
+        update={"active_events": [*snapshot.active_events, candidate_bsl]}
+    )
+    provider = DeterministicTradingPlanProvider.from_profile_input(
+        profile_input=_profile_input(Decimal("18428.00")),
+        risk_budget=_risk_budget(),
+        allowed_setups=[SetupModel.UNICORN],
+        required_setups=[SetupModel.UNICORN],
+        current_session="NY_AM",
+        allowed_sessions=["NY_AM"],
+        source_id="decimal-dol-confirmed-over-candidate",
+    )
+
+    result = provider.build(snapshot)
+
+    assert result.accepted is True
+    assert result.plan is not None
+    assert result.plan.draw_on_liquidity == snapshot.liquidity_map.nearest_bsl
+
+
+def test_provider_fails_closed_when_decimal_dol_only_matches_candidate_evidence() -> None:
+    snapshot = m1_unicorn_bullish_replay_fixture().build_snapshot()
+    candidate_bsl = _dol_event(
+        snapshot,
+        event_type="bsl",
+        family=EventFamily.LIQUIDITY,
+        price_level=Decimal("18429.00"),
+        status=EventStatus.CANDIDATE,
+    )
+    snapshot = snapshot.model_copy(
+        update={"active_events": [*snapshot.active_events, candidate_bsl]}
+    )
+    provider = DeterministicTradingPlanProvider.from_profile_input(
+        profile_input=_profile_input(Decimal("18429.00")),
+        risk_budget=_risk_budget(),
+        allowed_setups=[SetupModel.UNICORN],
+        required_setups=[SetupModel.UNICORN],
+        current_session="NY_AM",
+        allowed_sessions=["NY_AM"],
+        source_id="decimal-dol-candidate-only",
+    )
+
+    result = provider.build(snapshot)
+
+    assert result.rejected is True
+    assert result.plan is None
+    assert (
+        "MarketNarrative.draw_on_liquidity Decimal source is not executable: "
+        "must reference confirmed liquidity/key_level"
+    ) in result.rejection_reasons
+
+
 def test_source_metadata_requires_explicit_source_id() -> None:
     try:
         TradingPlanSourceMetadata(
@@ -168,8 +283,36 @@ def test_plan_snapshot_boundary_rejects_non_executable_plan_fixture() -> None:
     assert "TradingPlan.draw_on_liquidity is required" in rejection_reasons
 
 
+def test_plan_snapshot_boundary_resolves_decimal_dol_to_confirmed_snapshot_evidence() -> None:
+    snapshot = m1_unicorn_bullish_replay_fixture().build_snapshot()
+    candidate_bsl = _dol_event(
+        snapshot,
+        event_type="bsl",
+        family=EventFamily.LIQUIDITY,
+        price_level=Decimal("18428.00"),
+        status=EventStatus.CANDIDATE,
+    )
+    snapshot = snapshot.model_copy(
+        update={"active_events": [*snapshot.active_events, candidate_bsl]}
+    )
+    plan = TradingPlan(
+        symbol=snapshot.symbol,
+        trading_date=snapshot.as_of.date(),
+        allowed_directions=[Direction.BULLISH],
+        allowed_setups=[SetupModel.UNICORN],
+        allowed_sessions=["NY_AM"],
+        draw_on_liquidity=Decimal("18428.00"),
+        risk_budget=_risk_budget(),
+        created_at=snapshot.as_of,
+    )
+
+    rejection_reasons = validate_trading_plan_snapshot_boundary(plan, snapshot)
+
+    assert rejection_reasons == []
+
+
 def _narrative(
-    snapshot_id,
+    snapshot_id: UUID,
     draw_on_liquidity: EntityRef | Decimal | None,
 ) -> MarketNarrative:
     return MarketNarrative(
@@ -218,4 +361,26 @@ def _risk_budget() -> RiskBudget:
         max_daily_loss_pct=Decimal("3"),
         max_open_positions=1,
         allow_new_positions=True,
+    )
+
+
+def _dol_event(
+    snapshot: MarketStateSnapshot,
+    *,
+    event_type: str,
+    family: EventFamily,
+    price_level: Decimal,
+    direction: Direction | None = Direction.BULLISH,
+    status: EventStatus = EventStatus.CONFIRMED,
+) -> MarketStructureEvent:
+    return MarketStructureEvent(
+        symbol=snapshot.symbol,
+        timeframe=snapshot.base_timeframe,
+        family=family,
+        event_type=event_type,
+        direction=direction,
+        status=status,
+        formed_at=snapshot.as_of,
+        confirmed_at=snapshot.as_of if status == EventStatus.CONFIRMED else None,
+        price_level=price_level,
     )

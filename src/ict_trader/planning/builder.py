@@ -260,9 +260,7 @@ def _validate_required_setups(
     missing = [setup for setup in required_setups if setup not in allowed_setups]
     if missing:
         missing_values = ", ".join(setup.value for setup in missing)
-        rejection_reasons.append(
-            f"allowed_setups missing required setup(s): {missing_values}"
-        )
+        rejection_reasons.append(f"allowed_setups missing required setup(s): {missing_values}")
 
 
 def _resolve_draw_on_liquidity(
@@ -282,23 +280,28 @@ def _resolve_draw_on_liquidity(
                 "MarketNarrative.draw_on_liquidity EntityRef cannot be resolved in snapshot"
             )
             return None
-        if not _is_executable_dol_event(event, narrative.directional_bias):
-            rejection_reasons.append(
-                "MarketNarrative.draw_on_liquidity must reference confirmed liquidity/key_level"
-            )
+        rejection_reason = _dol_event_rejection_reason(
+            event,
+            narrative.directional_bias,
+            subject="MarketNarrative.draw_on_liquidity",
+        )
+        if rejection_reason is not None:
+            rejection_reasons.append(rejection_reason)
             return None
         return target
 
-    event = _resolve_decimal_target(snapshot, target)
+    event, rejection_reason = _resolve_decimal_target(
+        snapshot,
+        target,
+        narrative.directional_bias,
+    )
     if event is None:
         rejection_reasons.append(
-            "MarketNarrative.draw_on_liquidity Decimal cannot be traced "
-            "to snapshot liquidity/key_level"
-        )
-        return None
-    if not _is_executable_dol_event(event, narrative.directional_bias):
-        rejection_reasons.append(
-            "MarketNarrative.draw_on_liquidity Decimal source is not executable"
+            rejection_reason
+            or (
+                "MarketNarrative.draw_on_liquidity Decimal cannot be traced "
+                "to snapshot liquidity/key_level"
+            )
         )
         return None
     return event.ref
@@ -307,7 +310,8 @@ def _resolve_draw_on_liquidity(
 def _resolve_decimal_target(
     snapshot: MarketStateSnapshot,
     target: Decimal,
-) -> MarketStructureEvent | None:
+    direction: Direction,
+) -> tuple[MarketStructureEvent | None, str | None]:
     matches = [
         event
         for event in [*snapshot.active_events, *snapshot.recent_events]
@@ -315,8 +319,21 @@ def _resolve_decimal_target(
         and _event_has_price(event, target)
     ]
     if not matches:
-        return None
-    return max(matches, key=lambda event: event.confirmed_at or event.formed_at)
+        return None, None
+
+    executable_matches = [event for event in matches if _is_executable_dol_event(event, direction)]
+    if executable_matches:
+        return max(
+            executable_matches,
+            key=lambda event: event.confirmed_at or event.formed_at,
+        ), None
+
+    latest_match = max(matches, key=lambda event: event.confirmed_at or event.formed_at)
+    return None, _dol_event_rejection_reason(
+        latest_match,
+        direction,
+        subject="MarketNarrative.draw_on_liquidity Decimal source",
+    )
 
 
 def _event_has_price(event: MarketStructureEvent, target: Decimal) -> bool:
@@ -327,11 +344,44 @@ def _event_has_price(event: MarketStructureEvent, target: Decimal) -> bool:
 
 
 def _is_executable_dol_event(event: MarketStructureEvent, direction: Direction) -> bool:
+    return (
+        _dol_event_rejection_reason(
+            event,
+            direction,
+            subject="MarketNarrative.draw_on_liquidity",
+        )
+        is None
+    )
+
+
+def _dol_event_rejection_reason(
+    event: MarketStructureEvent,
+    direction: Direction,
+    *,
+    subject: str,
+) -> str | None:
     if event.status != EventStatus.CONFIRMED:
-        return False
+        return _non_executable_reason(
+            subject,
+            "must reference confirmed liquidity/key_level",
+        )
     if event.family not in {EventFamily.LIQUIDITY, EventFamily.KEY_LEVEL}:
-        return False
-    return event.direction is None or event.direction == direction
+        return _non_executable_reason(
+            subject,
+            "must reference liquidity/key_level",
+        )
+    if event.direction is not None and event.direction != direction:
+        return _non_executable_reason(
+            subject,
+            "direction conflicts with directional_bias",
+        )
+    return None
+
+
+def _non_executable_reason(subject: str, detail: str) -> str:
+    if subject.endswith("Decimal source"):
+        return f"{subject} is not executable: {detail}"
+    return f"{subject} {detail}"
 
 
 def _profile_implied_directions(

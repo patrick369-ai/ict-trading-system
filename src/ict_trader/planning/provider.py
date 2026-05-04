@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from ..core import SetupModel
 from ..market_state.models import MarketStateSnapshot
 from ..market_structure.models import (
+    Direction,
     EntityRef,
     EventFamily,
     EventStatus,
@@ -342,26 +343,25 @@ def _plan_draw_on_liquidity_error(
         if event is None:
             return "TradingPlan.draw_on_liquidity EntityRef cannot be resolved in snapshot"
     else:
-        event = _resolve_plan_decimal_target(snapshot, target)
+        event, rejection_reason = _resolve_plan_decimal_target(
+            snapshot,
+            target,
+            plan.allowed_directions,
+        )
         if event is None:
-            return (
+            return rejection_reason or (
                 "TradingPlan.draw_on_liquidity Decimal cannot be traced to "
                 "snapshot liquidity/key_level"
             )
 
-    if event.status != EventStatus.CONFIRMED:
-        return "TradingPlan.draw_on_liquidity must reference confirmed liquidity/key_level"
-    if event.family not in {EventFamily.LIQUIDITY, EventFamily.KEY_LEVEL}:
-        return "TradingPlan.draw_on_liquidity must reference liquidity/key_level"
-    if event.direction is not None and event.direction not in plan.allowed_directions:
-        return "TradingPlan.draw_on_liquidity direction conflicts with allowed_directions"
-    return None
+    return _plan_dol_event_error(event, plan.allowed_directions)
 
 
 def _resolve_plan_decimal_target(
     snapshot: MarketStateSnapshot,
     target: Decimal,
-) -> MarketStructureEvent | None:
+    allowed_directions: Iterable[Direction],
+) -> tuple[MarketStructureEvent | None, str | None]:
     matches = [
         event
         for event in [*snapshot.active_events, *snapshot.recent_events]
@@ -369,8 +369,23 @@ def _resolve_plan_decimal_target(
         and _event_has_price(event, target)
     ]
     if not matches:
-        return None
-    return max(matches, key=lambda event: event.confirmed_at or event.formed_at)
+        return None, None
+
+    executable_matches = [
+        event for event in matches if _plan_dol_event_error(event, allowed_directions) is None
+    ]
+    if executable_matches:
+        return max(
+            executable_matches,
+            key=lambda event: event.confirmed_at or event.formed_at,
+        ), None
+
+    latest_match = max(matches, key=lambda event: event.confirmed_at or event.formed_at)
+    return None, _plan_dol_event_error(
+        latest_match,
+        allowed_directions,
+        subject="TradingPlan.draw_on_liquidity Decimal source",
+    )
 
 
 def _event_has_price(event: MarketStructureEvent, target: Decimal) -> bool:
@@ -378,6 +393,37 @@ def _event_has_price(event: MarketStructureEvent, target: Decimal) -> bool:
         return True
     zone = event.price_zone
     return zone is not None and target in {zone.top, zone.bottom, zone.ce}
+
+
+def _plan_dol_event_error(
+    event: MarketStructureEvent,
+    allowed_directions: Iterable[Direction],
+    *,
+    subject: str = "TradingPlan.draw_on_liquidity",
+) -> str | None:
+    direction_list = list(allowed_directions)
+    if event.status != EventStatus.CONFIRMED:
+        return _non_executable_reason(
+            subject,
+            "must reference confirmed liquidity/key_level",
+        )
+    if event.family not in {EventFamily.LIQUIDITY, EventFamily.KEY_LEVEL}:
+        return _non_executable_reason(
+            subject,
+            "must reference liquidity/key_level",
+        )
+    if event.direction is not None and event.direction not in direction_list:
+        return _non_executable_reason(
+            subject,
+            "direction conflicts with allowed_directions",
+        )
+    return None
+
+
+def _non_executable_reason(subject: str, detail: str) -> str:
+    if subject.endswith("Decimal source"):
+        return f"{subject} is not executable: {detail}"
+    return f"{subject} {detail}"
 
 
 __all__ = [
