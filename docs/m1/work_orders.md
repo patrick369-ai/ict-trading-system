@@ -2,7 +2,7 @@
 
 Date: 2026-05-04
 
-Status: Draft v32 through `INN-102` nineteenth-batch `CCR-0004` decision route and closed-bar interface planning
+Status: Draft v33 through `INN-108` twentieth-batch offline closed-bar setup evidence acceleration planning
 
 本文把 Multica issue 转成可执行 work order。Multica 负责派发和状态跟踪，仓库文档负责事实来源。
 
@@ -47,6 +47,8 @@ Update 2026-05-03:
 - `INN-97` 由 `ict-architecture-lead` 于 2026-05-04 20:57:29 CST / `2026-05-04T20:57:29+08:00` 确认当前时间后启动，负责第十八批多品种 closed-bar 数据面与 pseudo-live closed-bar runner contract 路线规划。Main Session Codex 已创建第十八批 `INN-98` / `INN-99` / `INN-100` / `INN-101`：先用 `INN-98` 收口第十七批 QA/runbook，再推进 ES/YM sanitized smoke slices、Structure 多品种兼容审查和 Trading Flow pseudo-live closed-bar harness。当前无 open CCR；tick data 暂不作为 M1 blocker，只保留 future ADR / contract 风险点。
 - `INN-98` through `INN-101` 已完成第十八批多品种 closed-bar / pseudo-live 收口并由 `Main Session Codex` 合入 `main@b733182` (`Archive M1 eighteenth batch handoff`)。当前真实能力边界：NQ explicit setup evidence datasets 可到 review；ES/YM smoke datasets 可进入 `data/snapshot/plan` 并诚实停在 `[setup] MarketStateSnapshot.structure_map.current_direction is not directional`；`M1BarDrivenRunner.run_pseudo_live()` 已锁住 closed bar、sequence、watermark、as_of、dedupe 和 no-lookahead。
 - `INN-100` 提交 `CCR-0004`，说明 instrument registry + session calendar 已成为多品种默认行为的 contract 缺口。`INN-102` 由 `ict-architecture-lead` 于 2026-05-04 21:34:32 CST / `2026-05-04T21:34:32+08:00` 确认当前时间后启动，负责把 `CCR-0004` 推进到可裁决状态，并为第十九批 `INN-103` through `INN-107` 明确 contract 内可执行范围、等待 accepted contract 的范围、依赖顺序、no-go 和 acceptance gate。
+- `INN-103` through `INN-107` 已完成第十九批 closed-bar interface / pseudo-live equivalence / QA runbook 收口并合入 `main@09b78a3` (`Close nineteenth-batch QA runbook`)。当前 closed-bar interface 已明确为 `ClosedBarSourceStep` / `ClosedBarSourceStream` -> runner-facing `M1ClosedBarInput`，NQ explicit Unicorn / OTE setup evidence datasets 已证明 direct batch vs pseudo-live final business boundary equivalence；`CCR-0004` 仍保持 `Proposed`，instrument registry / session calendar 只处于 decision-ready，不作为第二十批主路径 blocker。
+- `INN-108` 由 `ict-architecture-lead` 于 2026-05-04 22:20:29 CST / `2026-05-04T22:20:29+08:00` 确认当前时间后启动，负责第二十批真实 setup evidence 快速路径治理与依赖排序。主会话已创建 `INN-109` / `INN-110` 并置为 `in_progress`，`INN-111` / `INN-112` / `INN-113` 保持 backlog activation gate；本批目标是 offline closed-bar setup evidence acceleration，不是 realtime / live / broker / production readiness。
 
 ## 1. Branch Rules
 
@@ -4050,5 +4052,163 @@ Parallel safety:
 - 不从 raw candles、instrument name、dataset id、fixture id、test name、plan direction 或 setup allow-list
   直接生成 detector evidence、`TradingPlan`、`SetupDecision`、`TradeCandidate`、`RiskDecision`,
   `OrderIntent`, `ExecutionReport`, `PositionState` or `TradeReview`。
+- 不默认 mini / micro contracts equivalent；不默认 tick size、point value、session calendar、holiday /
+  maintenance / rollover gap 可由任何 consumer 猜测。
+
+## 56. Work Order INN-108
+
+Title: `[M1][LEAD] 第二十批真实setup evidence快速路径治理与依赖排序`
+
+Activity Actor: `ict-architecture-lead`
+
+Approved By: User
+
+Owner: `ict-architecture-lead`
+
+Issue ID: `4aa6f686-0874-4db4-abc5-a2cef1179d0d`
+
+Status: governance sync authored; pending Main Session Codex review / merge
+
+Branch: `agent/ict-architecture-lead/1dd08952`
+
+Current task time confirmed: 2026-05-04 22:20:29 CST / `2026-05-04T22:20:29+08:00`
+
+Current main at checkout: `09b78a3` (`Close nineteenth-batch QA runbook`)
+
+### 56.1 Goal
+
+第二十批不改变 M1 主链路，不接受 `CCR-0004`，不实现 production data source、instrument registry、
+session calendar、detector、setup evaluator、TradingPlan provider、broker / live feed、Databento API、
+credentials 或真实订单。目标是在第十九批 closed-bar interface 和 NQ explicit setup evidence
+pseudo-live equivalence 已收口后，把真实 closed-bar Unicorn / OTE evidence 搜索和回归验证推进到
+更快、更清晰的离线路径：
+
+```text
+offline closed-bar setup evidence acceleration
+  -> Data read-only profile and sanitized candidate slices
+  -> reusable Flow pseudo-live regression harness on existing NQ evidence
+  -> Structure public snapshot evidence review for new slices
+  -> Flow wiring only after Data + Structure evidence
+  -> QA runbook / acceptance closure
+```
+
+本批目标是 offline closed-bar setup evidence acceleration，不是 realtime feed、recorded-live capture、
+production live readiness、broker readiness 或 full backtest readiness。
+
+Current facts:
+
+- `ClosedBarSourceStep` / `ClosedBarSourceStream` -> `M1ClosedBarInput` 已由第十九批收口。
+- NQ explicit Unicorn / OTE setup evidence datasets 已可证明 direct batch vs pseudo-live final
+  business boundary equivalence。
+- ES / YM 既有 smoke datasets 仍只证明 `data/snapshot/plan` 可达，不能写成 setup / review readiness。
+- `CCR-0004` 仍为 `Proposed`；instrument registry / session calendar 只保持 decision-ready，不进入
+  第二十批主路径实现。
+
+### 56.2 Execution Issues And Boundaries
+
+| Issue | Owner | Current status at INN-108 planning | Can execute under current contract | Must wait / must not do |
+| --- | --- | --- | --- | --- |
+| `INN-109` (`64cee2b2-7e92-4416-b034-6fdf7e2dc456`) | `ict-qa-replay` / Data | `in_progress` | 只读 profile NQ / ES / YM 用户真实 M1 文件；寻找可解释 Unicorn / OTE candidate windows；提交 repo-local sanitized minimal slices / manifest / candidate evidence inventory，或提交 no-candidate / blocker 结论。 | 不复制、移动、改写或提交完整 raw CSV；不实现 detector、snapshot hydration、setup evaluator、TradingPlan provider、runner harness、risk / order / position / review；不从 raw candles 直接生成 executable plan 或 setup evidence。 |
+| `INN-110` (`dff31b08-c093-4185-8916-339fe547fe1a`) | `ict-trading-flow` | `in_progress` | 基于现有 NQ explicit Unicorn / OTE setup evidence datasets，强化 reusable pseudo-live regression harness、helper、parameterized tests 和 malformed-step guards；设计未来 dataset 接入点。 | 不读取 raw CSV，不创建 sanitized slices，不实现 detector evidence，不改 TradingPlan provider / setup evaluator / risk / order business semantics；不依赖 `INN-109` 尚未交付的新 slices；不新增 contract-facing summary 字段，除非先 blocker / CCR。 |
+| `INN-111` (`37c710de-5b4e-4f7e-8156-aae79aaa7e12`) | `ict-market-structure` | `backlog` | 等 `INN-109` 提供 candidate slices / inventory 后，审查 detector-backed `MarketStateSnapshot` public evidence 是否足够支持 Unicorn / OTE setup evidence，并可做 Structure 范围内 focused tests 或 blocker。 | 不读取完整 raw CSV，不创建 slices，不实现 plan / setup / runner / risk / order / review；不为了迎合 slice 修改 detector 语义；不从 symbol / timestamp 猜 session calendar、tick size、point value 或 mini / micro equivalence。 |
+| `INN-112` (`f14f37b5-05eb-4ac7-95af-14fdde7e28fc`) | `ict-trading-flow` | `backlog` | 仅在 `INN-109` 给出 candidate dataset ids 且 `INN-111` 确认 public snapshot evidence 或明确边界后，把 accepted new slices 接入 existing Unicorn / OTE smoke / pseudo-live path；如果证据不足，保留 fail-closed 并写清 `failure_stage` / missing evidence。 | 不创建 data slices，不读 raw CSV，不实现 detector/snapshot evidence，不改 setup evaluator / plan provider / risk / order / position / review semantics；没有 accepted setup 不得产生 downstream objects。 |
+| `INN-113` (`d04e04dc-e0ba-4db9-9e8c-2c94f80ac745`) | `ict-qa-replay` | `backlog` | 等第二十批前置 issue in_review / blocker 后，收口 acceptance scenarios、runbook、session break、regression matrix 和 NQ / ES / YM 最远 stage。 | 不提前激活；不修改 production semantics，不制造 data / detector / flow evidence；不把 negative smoke 或 offline closed-bar validation 写成 setup / live / production readiness。 |
+
+### 56.3 Dependency And Parallel Safety
+
+第二十批执行顺序：
+
+```text
+INN-108 governance / dependency route
+  -> INN-109 DATA candidate profile / sanitized slices
+  -> INN-110 FLOW reusable pseudo-live harness
+  -> INN-111 STRUCTURE public snapshot evidence review
+  -> INN-112 FLOW-WIRE accepted new slices into smoke path
+  -> INN-113 QA closure / runbook / regression matrix
+```
+
+Parallel safety:
+
+- `INN-109` and `INN-110` are safe to run in parallel after `INN-108` because write scopes are
+  disjoint: Data owns raw-file profile / sanitized slice facts, while Flow owns reusable harness on
+  existing NQ evidence only。
+- `INN-111` must wait until `INN-109` provides at least one candidate dataset id / time range /
+  expected setup family / candidate evidence inventory, or a clear no-candidate blocker。
+- `INN-112` must wait for both `INN-109` and `INN-111`; it is integration wiring, not data discovery
+  or detector implementation。
+- `INN-113` must wait for `INN-108`, `INN-109` and `INN-110`; if `INN-111` / `INN-112` are activated,
+  it also waits for their in_review / blocker outcome。
+- If `INN-109` finds no usable candidate, `INN-111` / `INN-112` should remain backlog or receive a
+  precise blocker, and `INN-113` should close the batch with no-new-evidence / negative boundary
+  instead of forcing a setup-ready claim。
+- No issue should use issue-comment agent mention links to start additional agent loops. Activation
+  remains with `Main Session Codex`。
+
+### 56.4 CCR-0004 And Contract Guard
+
+No new CCR is required at planning time if `INN-109` through `INN-113` reuse existing public contracts:
+`Candle`, `CandleSeries`, closed candle stream semantics, `ClosedBarSourceStep`,
+`M1ClosedBarInput`, `MarketStructureEvent`, `MarketStateSnapshot`, `TradingPlan`, `SetupDecision`,
+`TradeCandidate`, `RiskDecision`, `OrderIntent`, `ExecutionReport`, `PositionState`, `TradeReview`,
+`M1BarDrivenRunner`, `M1BarDrivenCandleResult`, `EntrySetupSmokeSummary` and
+`ReplayAuditSummary`。
+
+`CCR-0004` remains `Proposed` in this batch. It must not be marked accepted unless the user /
+`Main Session Codex` explicitly decides the registry / calendar contract. The batch may continue
+because its main path uses explicit offline datasets and existing closed-bar contracts, not
+authoritative multi-symbol default registry / session-calendar behavior.
+
+Submit blocker / CCR before implementation if any issue needs:
+
+- new or changed contract-facing fields / statuses on `Candle`, `CandleSeries`,
+  `MarketStructureEvent`, `MarketStateSnapshot`, `StructureMap`, `TradingPlan`,
+  `SetupDecision`, `M1BarDrivenCandleResult`, `EntrySetupSmokeSummary` or
+  `ReplayAuditSummary`;
+- authoritative instrument registry, mini / micro equivalence, contract month / rollover,
+  session calendar, holiday / maintenance gap classification, tick size default or point value as
+  core contract rather than explicit fixture / local config metadata;
+- realtime adapter state, recorded-live source state, alternate watermark semantics, tick /
+  intrabar evidence, broker fill evidence or account / portfolio risk evidence crossing into core
+  M1 contracts;
+- raw candle, dataset id, fixture id, symbol name, test name, plan direction or setup allow-list to
+  become setup, plan, detector, risk or order evidence.
+
+### 56.5 Acceptance Gate
+
+第二十批完成态需要同时满足：
+
+- `INN-109` records actual raw file path(s), header / schema, row count, timestamp range,
+  timezone / close-label conclusion, quality observations and either minimal sanitized candidate
+  slices / manifest entries or an explicit no-candidate / blocker result。
+- `INN-110` proves existing NQ explicit Unicorn / OTE setup evidence datasets keep direct batch vs
+  pseudo-live final business boundary equivalence, with malformed-step / no-lookahead guards intact。
+- `INN-111`, if activated, gives a per-candidate conclusion about public `MarketStructureEvent` /
+  `MarketStateSnapshot` evidence sufficiency for Unicorn / OTE, or a precise blocker / evidence gap。
+- `INN-112`, if activated, wires only accepted new slices into existing smoke / pseudo-live paths and
+  either reaches review or fails closed with contract-visible `failure_stage`, `skip_reason` and
+  missing evidence; no accepted setup means no candidate / risk / order / execution / position /
+  review。
+- `INN-113` updates acceptance / runbook / session break with final capability boundaries,
+  regression command, NQ / ES / YM farthest-stage facts and `CCR-0004` status。
+- Summary metadata must distinguish existing NQ explicit setup evidence, newly accepted candidate
+  slices, negative smoke slices and blockers. It must not claim realtime / live / broker /
+  production readiness。
+
+### 56.6 No-Go
+
+- 不接 realtime feed、recorded-live network capture、Databento implementation、TradingView realtime、
+  MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API / LLM、
+  credentials、account permission、trading permission 或真实订单。
+- 不实现 tick data、quote、DOM、intrabar stream、broker orderflow、tick aggregation 或 tick-facing setup
+  evidence。
+- 不接受 `CCR-0004`，不实现 authoritative instrument registry / session calendar / rollover /
+  holiday / maintenance / point value production contract。
+- 不读取、复制、移动、改写或提交完整 NQ / ES / YM raw user CSV；只允许只读 profile 和 repo-local
+  sanitized minimal slices / manifests。
+- 不把 ES / YM smoke 或 negative windows 写成 setup / review readiness；不把 NQ explicit setup
+  evidence 写成 production readiness。
+- 不从 raw candles、instrument name、dataset id、fixture id、test name、plan direction 或 setup
+  allow-list 直接生成 detector evidence、`TradingPlan`、`SetupDecision`、`TradeCandidate`,
+  `RiskDecision`, `OrderIntent`, `ExecutionReport`, `PositionState` or `TradeReview`。
 - 不默认 mini / micro contracts equivalent；不默认 tick size、point value、session calendar、holiday /
   maintenance / rollover gap 可由任何 consumer 猜测。
