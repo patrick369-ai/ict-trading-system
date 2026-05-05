@@ -706,6 +706,151 @@ Broker status mapping:
 
 Future broker adapter implementation must first prove this projection with local / fake adapter evidence tests before any TV paper broker、Tradovate、live broker、external API、token、secret or real order handling is activated.
 
+### 6.5.2 Post-Fill Bar-Step Monitoring
+
+`6.5.2` 是 M2 `INN-121` spec patch。本节定义 entry fill 之后，由 closed bar 驱动的 SL / TP / trailing / EOD 出场如何机械、可复现地落到 `ExecutionReport` 与 `PositionState` 上。本节是 contract spec（**WHAT**）；executor / monitor 实现归 `INN-EXEC-A`，acceptance / regression 归 `INN-EXEC-B`。
+
+#### 6.5.2.1 Range And Non-Goals
+
+In-range:
+
+- 由 `Candle.is_closed=True` 的 closed bar 驱动 SL / TP1 / TP2 / trailing SL / EOD force-close。
+- 数据来源仅限 §2.7 Closed Candle Stream。
+- 触发后产出 exit phase `ExecutionReport`，并驱动 `PositionState` 转移。
+
+Out-of-range（明确不接）：
+
+- real-time tick / sub-bar momentum / open bar 推断。
+- live broker / TV paper broker / Tradovate / external API / 真实订单。
+- 重新设计 entry executor；entry phase 语义保持 §6.5 现状不变。
+- 新 setup model（M2 仍只覆盖 Unicorn / OTE）。
+- 任何对 detector / snapshot / plan / setup_engine / risk_engine / order_engine 语义的修改。
+
+#### 6.5.2.2 ExecutionReport Phase / Reason / Triggered-By Extension
+
+`ExecutionReport` 在 §6.5 现有 fields 之外新增三个 fields，用以区分 entry 与 exit phase：
+
+```text
+ExecutionReport
+  ...
+  intent_phase: "entry" | "exit"        # default "entry"; 兼容 §6.5 历史报告
+  exit_reason: ExecutionExitReason | None  # 仅在 intent_phase="exit" 时填
+  triggered_by: EntityRef | None           # 仅在 intent_phase="exit" 时填
+```
+
+`ExecutionExitReason` 是封闭枚举：
+
+| Value | 触发条件 |
+| --- | --- |
+| `sl_hit` | 当根 closed bar 触及 `OrderIntent.stop_price`（long: `bar.low <= stop_price`；short: `bar.high >= stop_price`）。 |
+| `tp1_hit` | 当根 closed bar 触及 `OrderIntent.target_prices[0]`，且本仓 TP1 partial 尚未已扣减。long: `bar.high >= tp1`；short: `bar.low <= tp1`。 |
+| `tp2_hit` | 当根 closed bar 触及 `OrderIntent.target_prices[1]`（或 final target），long: `bar.high >= tp2`；short: `bar.low <= tp2`。当只配置 TP1 时，本 reason 不适用。 |
+| `trailing_sl` | trailing SL 在 TP1 之后被推到 break-even 或锁利位置后被 closed bar 触及。trailing 是否启用由 `OrderIntent.metadata` / 未来 RiskPolicy 决定；M2 spec 默认 `disabled`，启用必须先走 CCR 扩 metadata。 |
+| `eod_force_close` | 当根 closed bar 在 ADR-009 NY 15:55 ET force-close 边界内，使 `PositionState` 从 `open` / `partial` 强制 `closed`。 |
+
+`triggered_by`：
+
+- 必须存在；指向触发本次 exit 的 closed bar，使用 `EntityRef(kind="candle", context="market_data", id=Candle.id)`。
+- 不得由 fixture / manual 覆盖；必须来自 §2.7 Closed Candle Stream。
+- 当 monitor 同根 bar 产生多份 exit `ExecutionReport`（先 SL 再 EOD 等极端情况）时，每份必须各自 `triggered_by` 同一根 bar，并按 §6.5.2.4 优先级排序。
+
+`reported_at` 与 `filled_at`：
+
+- exit phase `ExecutionReport.filled_at` 必须等于 `triggered_by` 所指 closed bar 的 close 时刻 `ts_utc + timeframe.seconds()`，timezone-aware UTC。
+- `reported_at >= filled_at`，monitor 一般在同一调用内立即生成。
+
+Validation rules（在 §6.5 已有规则之上叠加）：
+
+- `intent_phase="entry"` 报告：`exit_reason` 与 `triggered_by` **必须**为 `None`；其余约束沿用 §6.5。已存在的历史 `ExecutionReport` 默认满足该不变量。
+- `intent_phase="exit"` 报告：`exit_reason` 与 `triggered_by` **必须**非 `None`；`status` 必须 ∈ `{"filled", "partially_filled"}`（exit fill 永远代表数量，不允许 exit phase 出 `accepted` / `rejected` / `cancelled` / `expired`）。
+- exit phase 的 `filled_quantity` 是本次 exit 从当前持仓中扣减的数量，而非订单初始 quantity。`status="partially_filled"` 当且仅当扣减后剩余仓位仍 `> 0`；`status="filled"` 当且仅当扣减后剩余仓位 `== 0`。
+- 同一 `OrderIntent` 的 exit phase 报告，`filled_quantity` 累加不得超过该 OrderIntent 上一次 entry phase `filled` / `partially_filled` 报告所示的 entry filled total。
+- exit phase `source` 不得为 `broker`，**除非**未来 broker monitor 走 CCR 扩边界；`INN-EXEC-A` 仅允许 `paper_sim` 或 `replay`。
+- exit phase `raw_ref` 在 paper-sim 路径下指向触发 bar 所在 `CandleSeries`（即 `EntityRef(kind="candle_series", context="market_data", ...)`），与 entry 一致；不得指向 broker confirmation。
+
+兼容性：
+
+- 历史已存在的 `ExecutionReport`（来自 M1 entry-only path）等价于 `intent_phase="entry"`、`exit_reason=None`、`triggered_by=None`。schema 默认值保证向后兼容；不需要数据迁移。
+- §6.5.1 Broker Projection Boundary 不在本节扩展范围；future broker post-fill projection 必须先走 CCR。
+
+#### 6.5.2.3 PostFillBarStepMonitor Contract
+
+`PostFillBarStepMonitor` 是新增 contract-facing 抽象，归属 `execution` context。它不替代 `DeterministicPaperSimExecutor`；二者职责互补：
+
+- `DeterministicPaperSimExecutor`：entry phase。给定 `OrderIntent` + 历史 candle window，决定是否 fill 入场。
+- `PostFillBarStepMonitor`：exit phase。给定一组 `(OrderIntent, RiskDecision, PositionState)` 当前 `open` / `partial` 持仓，加一根新 closed bar，决定是否产出 exit `ExecutionReport`。
+
+签名（参考；具体类型由 `INN-EXEC-A` 落实）：
+
+```text
+PostFillBarStepMonitor.evaluate(
+    bar: Candle,                                 # closed bar；is_closed=True
+    open_positions: Iterable[OpenPositionView],  # (OrderIntent, RiskDecision, PositionState)
+) -> list[ExecutionReport]                       # exit phase reports, deterministic order
+```
+
+Inputs invariants（fail-closed conditions — 触发 blocker，不得静默跳过）：
+
+- `bar.is_closed` 必须为 `True`；否则 monitor 拒绝输入。
+- `bar.high` / `bar.low` / `bar.close` / `bar.ts_utc` 必须存在且为有效 `Decimal` / aware UTC `datetime`。
+- 每个 `OpenPositionView` 必须满足：`PositionState.status in {"open", "partial"}`；`OrderIntent.stop_price` 必须存在；`OrderIntent.target_prices` 至少有 1 个元素；`OrderIntent.symbol == bar.symbol`。
+- 任何 `OrderIntent` 缺 SL（`stop_price is None`）、缺 entry filled 历史、symbol mismatch、or `OrderIntent.expires_at`（若引入）已过期 → monitor 必须 raise 或返回 fail-closed 报告，不得静默忽略。该项不得通过 fixture / monkeypatch 绕过。
+
+Statefulness：
+
+- monitor 自身 **stateless**：不持有 `dict[order_intent_id, partial_state]`。caller（runner / paper-sim 集成层）负责把当前 `PositionState`、`OrderIntent` 及"该仓 TP1 是否已 partial"等已知事实通过 `OpenPositionView` 暴露给 monitor。
+- 同一根 bar 内，monitor 的 evaluation 必须是 pure function：相同输入永远产出相同输出（含触发顺序与 `ExecutionReport.id` 之外的所有字段）。
+
+#### 6.5.2.4 Trigger Priority And Same-Bar Determinism
+
+Bar-step monitor 在同根 bar 内必须按以下 **deterministic order** 评估每个仓位（高 → 低）：
+
+1. **SL hit**（含 trailing SL 已激活后被触及）。
+2. **TP1 hit**（仅当 `tp1_partial_filled=False`）。
+3. **TP2 / final TP hit**。
+4. **Trailing SL update**（不产生 exit；可能在本 bar 重设 trailing 价位，影响下一 bar 的 SL 评估）。
+5. **EOD force close**（NY 15:55 ET 边界）。
+
+同一根 bar 内 SL 与 TP 同时被 high/low 包络命中时，**conservative pessimistic**：先 SL，再 TP。理由：closed bar 不告诉我们 intra-bar 的 path；conservative 假设最坏路径，与 `setup_engine/engine.py::_step_filled` 现行 v0 行为一致，避免 paper-sim 与 simulator 行为分叉。本规则锁定，不得在 fixture 里反向。
+
+Same-bar 多 exit 行为：
+
+- 同一仓位、同一 bar 内最多产生 **一份完整 close** 与 **零或一份 TP1 partial**。组合矩阵（按优先级求值，先触发的 reason 终止本仓本 bar 评估）：
+  - SL hit → 一份 `status="filled"`、`exit_reason="sl_hit"`，本仓本 bar 终止。
+  - TP1 hit（未 partial）→ 一份 `status="partially_filled"`、`exit_reason="tp1_hit"`；继续评估本 bar 的 TP2 / EOD。
+  - TP2 hit → 一份 `status="filled"`、`exit_reason="tp2_hit"`，本仓本 bar 终止。
+  - 同 bar 先 TP1 后被 EOD 关：两份 report — TP1 partial + EOD final close。
+  - SL 触发后，TP1 / TP2 / trailing / EOD 在本仓本 bar 一律忽略（仓已平）。
+
+Cross-position：每个仓位独立按上面优先级评估，仓位之间不互相影响。Cross-position 顺序按 `OrderIntent.id` UUID 升序，保证 deterministic。
+
+#### 6.5.2.5 Fail-Closed Edge Cases
+
+Monitor 必须对以下情况 fail-closed（要么抛错、要么产出明确 blocker 报告，不得"通过"或静默）：
+
+| Case | 处理 |
+| --- | --- |
+| `bar.is_closed=False` 进入 monitor | raise；本 bar 不得驱动任何仓位转移。 |
+| `bar.high` / `bar.low` 缺失或非 finite Decimal | raise。 |
+| `bar.ts_utc` 不是 timezone-aware UTC | raise。 |
+| `OrderIntent.stop_price is None` | raise；该仓位禁止进入 monitor。 |
+| `OrderIntent.target_prices` 为空 | raise。 |
+| `OrderIntent.symbol != bar.symbol` | raise；caller 必须按 symbol 分桶。 |
+| `PositionState.status not in {"open","partial"}` | raise；caller 责任。 |
+| 同一 OrderIntent 累计 exit `filled_quantity` 即将超过 entry filled total | raise；防止超额平仓。 |
+| `OrderIntent.expires_at`（如未来引入）已早于 `bar.ts_utc` | raise；过期仓位必须由 caller 先收拢，不进入 monitor。 |
+| Trailing SL 启用但 `trailing_policy` 字段未通过 CCR 扩 metadata | raise；M2 默认 trailing 禁用，禁止 fixture 直插。 |
+
+monitor 不得用 try/except 把以上 case 转为静默忽略；caller / runner 责任是把异常映射成 ReplayStage `EXECUTION` 或 `POSITION` 阶段的 fail-closed 结果。
+
+#### 6.5.2.6 Boundaries And Forbidden Paths
+
+- monitor 不读取 detector 私有结构、`MarketStateSnapshot.timeframe_states`、`structure_map`、`MarketNarrative` 或 `TradingPlan`。它只读 `OrderIntent` / `RiskDecision` / `PositionState` / closed `Candle`。
+- monitor 不创建 `OrderIntent`、`TradeCandidate`、`SetupDecision`、`RiskDecision` 或新 plan；它只产 exit `ExecutionReport`。
+- monitor 不调用 LLM、broker、external API；不写日志到外部系统；不读 token / secret。
+- 触发逻辑不允许使用 `bar.close` 作为 SL / TP 包络判定的主键；必须使用 `bar.high` / `bar.low`。`bar.close` 仅用于 trailing 更新与 `eod_force_close` 时的退出价（参考 `setup_engine/engine.py::EOD_FORCE_CLOSE` 现行做法）。
+- exit `ExecutionReport.avg_fill_price`：spec 默认使用 SL / TP 触发价（`OrderIntent.stop_price` / `target_prices[i]`），不使用 `bar.close`。`eod_force_close` 例外，使用 `bar.close`。slippage / fees 与 §6.5 相同字段语义；M2 paper-sim 默认 `slippage=0`、`fees=0`，broker projection 留 future CCR。
+
 ## 7. Position And Review Contracts
 
 ### 7.1 PositionState
@@ -724,6 +869,38 @@ PositionState
 ```
 
 Paper-sim / broker execution path 中，`open` / `partial` `PositionState.lifecycle_events` 必须包含对应的 `ExecutionReport` ref。Legacy replay skeleton 可继续无 execution report，但第四批 paper-sim gate 必须要求该追溯。
+
+### 7.1.1 Post-Fill Position Transitions
+
+`7.1.1` 是 M2 `INN-121` spec patch，定义 §6.5.2 Bar-Step Monitor 产出的 exit phase `ExecutionReport` 如何驱动 `PositionState` 转移。本节不新增 `PositionState` 字段，复用 §7.1 现状结构。
+
+| Trigger（来自 §6.5.2） | 入站 `PositionState.status` | 出站 `PositionState.status` | 必填字段更新 |
+| --- | --- | --- | --- |
+| `tp1_hit` | `open` | `partial` | `lifecycle_events` 追加 exit `ExecutionReport.ref`；`realized_pnl` 累加 `tp1_qty * (exit_price - avg_entry_price) * direction_sign`；`closed_at` 仍为 `None`；`opened_at` 不变。 |
+| `sl_hit` / `tp2_hit` / `trailing_sl` | `open` 或 `partial` | `closed` | `lifecycle_events` 追加 exit `ExecutionReport.ref`；`realized_pnl` 终值；`closed_at = ExecutionReport.filled_at`；`opened_at` 不变。 |
+| `eod_force_close` | `open` 或 `partial` | `closed` | 同上，`avg_fill_price` 来自 `bar.close`（§6.5.2.6 例外）。 |
+
+不变量：
+
+- `PositionState.status` 从 `open` / `partial` 转 `closed` 必须由 exit phase `ExecutionReport` 驱动；`mark_position_closed()` 直接调用，仅允许出现在 entry-only 历史 fixture 与 INN-EXEC-B acceptance 的"对照组"中，不得作为 paper-sim runner 主路径。
+- 同一 `OrderIntent` 的 exit `ExecutionReport` 累计 `filled_quantity` 必须等于 entry phase `filled` / `partially_filled` 报告中 entry filled total，且在 `closed` 状态写入时校验；mismatch → fail-closed。
+- `realized_pnl` 在 M2 spec 中遵循以下 deterministic 公式（点值 / 合约价值 / 单位换算遵守 §6.3.1 Sizing Algorithm）：
+
+  ```text
+  realized_pnl = sum(
+      partial.filled_quantity * (partial.avg_fill_price - position.avg_entry_price)
+      * direction_sign(OrderIntent.side)
+      * point_value
+  )
+  for partial in exit ExecutionReports
+  ```
+
+  `direction_sign(buy) = +1`、`direction_sign(sell) = -1`。`point_value` 来自 `InstrumentSpec` / RiskDecision sizing 已使用的常量；M2 不引入新 instrument metadata。不允许使用 `bar.close` 替代触发价（除 `eod_force_close`）。
+
+- `closed_at` 必须等于 exit `ExecutionReport.filled_at`（即触发 bar 的 close `ts_utc + timeframe.seconds()`，aware UTC）。
+- `lifecycle_events` 追加顺序必须保留按 `ExecutionReport.reported_at` 升序；同 bar 多 exit 按 §6.5.2.4 优先级顺序追加。
+
+`TradeReview` 在 paper-sim post-fill 闭环中，`execution_notes` 必须列出每个 exit `ExecutionReport.id` 与 `exit_reason`，便于 §7.2 审阅时回放本次出场过程。
 
 ### 7.2 TradeReview
 
