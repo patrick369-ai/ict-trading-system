@@ -27,17 +27,31 @@ Project purpose:
 
 当前可用的 M1 执行 runtime：
 
+- Runtime: `Claude (DESKTOP-RPUJLRL)`
+- Runtime ID: `b162d63e-d274-4448-8564-0088361eea4a`
+- Provider: `claude`
+- Mode: `local`
+- Status: `online`
+
+历史 runtime（已停用，保留 ID 以便回溯）：
+
 - Runtime: `Codex (DESKTOP-RPUJLRL)`
 - Runtime ID: `ec63e8a3-4855-4115-9d72-2ec636f5ddae`
 - Provider: `codex`
 - Mode: `local`
-- Status: `online`
+- Status: `online`（daemon 仍在跑，但 Codex 订阅过期，不再分配新任务）
 
 说明：
 
 - 旧 Agent `Orion` 已归档，不再复用。
-- 新 M1 Agent 全部绑定到新的 `codex` runtime。
+- 5 个 M1 Agent（`ict-architecture-lead` / `ict-market-structure` / `ict-trading-flow` / `ict-qa-replay` / `ict-planning`）全部绑定到 `claude` runtime。
 - 每个 Agent 的 `max_concurrent_tasks` 设置为 `1`。
+
+## 3.1 Runtime Swap Log
+
+| 时间 | 操作 | 由 | 备注 |
+| --- | --- | --- | --- |
+| 2026-05-05 17:13 CST / `2026-05-05T09:13:39Z` | 5 个 M1 Agent 的 `runtime_id` 从 `ec63e8a3-4855-4115-9d72-2ec636f5ddae` (Codex) 切到 `b162d63e-d274-4448-8564-0088361eea4a` (Claude) | `Main Session Claude`（接替 `Main Session Codex`，`Approved By: User`） | Codex 订阅过期；Claude runtime 已 online，token 用量 0，做接力。Agent 实例 ID、`instructions`、`description`、`max_concurrent_tasks` 均未改动；备份在 `/tmp/multica_agent_backup_20260505/<agent-id>.json`。本次只切 runtime 绑定，未跑 smoke 任务，第一个执行任务前需先做 read-only 验证。|
 
 ## 4. Agents
 
@@ -221,12 +235,12 @@ UI read-model / 第十一批 planning 状态：
 - Proposed eleventh-batch issues only: `INN-64` data / fixture policy (`ict-qa-replay`),
   `INN-65` snapshot boundary review (`ict-market-structure`), `INN-66` runner provider wiring
   (`ict-trading-flow`), `INN-67` regression readiness (`ict-qa-replay`)。这些 candidate issue
-  尚未创建或激活，必须由 `Main Session Codex` 另行执行 activation guard。
+  尚未创建或激活，必须由 `Main Session Claude`（自 2026-05-05 起接替 `Main Session Codex`）另行执行 activation guard。
 
 Gate 规则：
 
 - 分配给 Agent 但 status 仍为 backlog 的 issue 不作为启动信号。
-- 只有用户批准并由 `Main Session Codex` 完成编排确认后，才分配 execution owner 并把对应 issue 切到 todo。
+- 只有用户批准并由 `Main Session Claude`（自 2026-05-05 起接替 `Main Session Codex`）完成编排确认后，才分配 execution owner 并把对应 issue 切到 todo。
 - 切到 todo 前应再次确认 branch name、write scope、forbidden scope 和是否存在 open CCR。
 - `INN-32` 治理任务已完成 broker projection CCR 裁决；`INN-33` 已读取 `INN-30` / `INN-31` 交付物和 `INN-32` / `CCR-0003` 结论并完成验收。
 - 已完成的 `INN-35` / `INN-36` / `INN-37` / `INN-38` 不再重新激活。
@@ -236,18 +250,19 @@ Gate 规则：
 - `INN-57` 是治理 / planning issue，不是 runner 实现授权；`INN-58` / `INN-59` / `INN-60` / `INN-61` 已由 `Main Session Codex` 单独创建、激活、review、merge / 收口并切为 `done`。后续第十一批 execution issue 仍必须由主会话显式切状态才作为启动信号。
 - `INN-63` 是治理 / planning issue，不是 HTF fixture、snapshot hydration、runner provider
   wiring 或 regression 实现授权；`INN-64` through `INN-67` 目前只是候选 work orders。
-- 不通过 issue comment 中的 agent mention 启动下一批，除非用户明确要求并由 `Main Session Codex` 执行。
+- 不通过 issue comment 中的 agent mention 启动下一批，除非用户明确要求并由 `Main Session Claude`（自 2026-05-05 起接替 `Main Session Codex`）执行。
 
 ## 6.1 Activity Attribution
 
 Multica activity、issue comment 和仓库 handoff 必须明确创建方：
 
-- `Activity Actor: Main Session Codex` 用于主会话编排、review、merge、归档、状态同步和代写 issue/comment。
+- `Activity Actor: Main Session Claude` 用于当前主会话（2026-05-05 起接替）编排、review、merge、归档、状态同步和代写 issue/comment。
+- `Activity Actor: Main Session Codex` 用于 2026-05-05 之前主会话产出的历史活动（保留以便回溯，不再用于新活动）。
 - `Activity Actor: ict-architecture-lead` 用于 Multica 架构 Lead 分身创建的治理台账、work order、CCR、ADR 或 blocker 记录。
-- `Activity Actor: ict-market-structure`、`ict-trading-flow`、`ict-qa-replay` 用于对应执行 Agent 的交付或状态记录。
+- `Activity Actor: ict-market-structure`、`ict-trading-flow`、`ict-qa-replay`、`ict-planning` 用于对应执行 Agent 的交付或状态记录。
 - `Approved By: User` 只记录用户批准或业务裁决，不作为自动化活动创建方。
 
-禁止把自动化创建的 issue、comment 或 handoff 写成用户个人名称创建。需要说明来源时，用 `User instruction relayed by Main Session Codex`。
+禁止把自动化创建的 issue、comment 或 handoff 写成用户个人名称创建。需要说明来源时，用 `User instruction relayed by Main Session Claude`（历史活动可继续标 `User instruction relayed by Main Session Codex`）。
 
 ## 6.2 Branch Rules
 
