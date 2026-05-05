@@ -2,8 +2,12 @@
 
 - Activity Actor: `Main Session Claude`
 - Approved By: User (instruction "我是功能集合不大，但是我要的是生产级别的技术框架选型")
-- Date: 2026-05-05
-- Supersedes: `docs/m2/architecture_questions_2026_05_05.md` §Q4 推荐（in-memory + jsonl）— 改为生产级 SQLite + Redis from day one
+- Date: 2026-05-05 / 2026-05-06 v2 update
+- Supersedes: `docs/m2/architecture_questions_2026_05_05.md` §Q4 推荐（in-memory + jsonl）
+- v2 changes (User pushback 2026-05-06):
+  - Storage: **SQLite → PostgreSQL + pgvector**（SQLite 是 minimize-ops 思路，不是 production-grade；PG 才是；并为未来 RAG / 相似 trade 检索预留 pgvector）
+  - Numerical processing: **新增 §2.X Vectorization** — PDA detector 现状是纯 Python loop（grep 全 src 0 numpy/pandas 依赖），backtest 性能不可接受；引入 numpy + pandas vectorized 层 + streaming/batch 双模设计
+  - Backtest harness: **新增 §2.Y** 提升为 paper 启动前 gate（生产级量化系统不能没有可复现的 backtest）
 - Baseline: `51906be M2 architecture Q&A doc` (#61)
 
 ## 0. 原则
@@ -28,9 +32,10 @@
 | Async loop | asyncio + uvloop | trio | uvloop 性能 + asyncio 生态 |
 | CLI | **Typer** | Click 裸 / argparse | Typer 是 Click 上层，type-hint 优先，自带 help 自动生成 |
 | Config | **Pydantic Settings v2 + YAML** | TOML / hydra | 已用 yaml；Pydantic Settings 加 env-var 覆盖 |
-| Storage (relational) | **SQLite via aiosqlite** | PostgreSQL / DuckDB | 单 trader 单进程；ACID；无 server 运维；async；单文件备份；当 multi-process 真出现再切 Postgres 不破坏 contract |
-| Cache + pub-sub | **Redis 7+ via redis-py async** | in-memory dict / KeyDB | LLM response cache (TTL) + scheduler→engine event bus + cross-engine notification 解耦；Docker 跑本地 instance |
-| Scheduler | **APScheduler 3 (AsyncIOScheduler)** | 自写 asyncio+croniter / Celery / Temporal | 生产级 cron + interval + one-off triggers；jobstore 持久化到 SQLite；lifecycle 完整；Celery / Temporal 对单 trader 过度 |
+| Storage (relational) | **PostgreSQL 16 + pgvector via asyncpg + SQLAlchemy 2 async** | SQLite / DuckDB / MongoDB | 真生产级 ACID + 多进程 writer + JSONB + pgvector 扩展（未来 RAG / 相似 trade 检索）；Docker compose 起本地 instance；alembic migration |
+| Numerical processing | **numpy + pandas vectorized 层** (PDA + backtest)；Polars optional | 纯 Python loop (现状) | PDA detector 纯 Python loop 在 backtest 上 10-100x 慢；引入 array vectorized layer，detector 双模（streaming live / batch backtest）共享业务逻辑 |
+| Cache + pub-sub | **Redis 7+ via redis-py async** | in-memory dict / KeyDB | scheduler→engine event bus + notification retry queue + 跨进程 ephemeral state；LLM response cache 按 §2.4 v0 不引（hit 率太低）；Docker compose 跑本地 instance |
+| Scheduler | **APScheduler 3 (AsyncIOScheduler)** | 自写 asyncio+croniter / Celery / Temporal | 生产级 cron + interval + one-off triggers；jobstore 持久化到 PostgreSQL；lifecycle 完整；Celery / Temporal 对单 trader 过度 |
 | Logging | **structlog + python-json-logger** | loguru / stdlib | structlog 已部分接入；JSON 输出 ready for 未来 ship 到 Loki / Datadog；contextvars 支持 trade_id / position_id 上下文 |
 | Metrics | **prometheus_client + /metrics endpoint** | OpenTelemetry / statsd | prometheus_client 是事实标准；本地 scrape 即可；未来直接接 Grafana 不改代码 |
 | Tracing | OpenTelemetry SDK (defer 到 paper 跑稳后) | Jaeger 客户端 | 不立即接，但 log 字段保留 trace_id / span_id 占位 |
@@ -47,7 +52,8 @@
 | Lint / format | **ruff + ruff-format** | black + flake8 + isort | 已用；ruff 一站式 |
 | Pre-commit | pre-commit ✅ | husky | 已配 |
 | Testing | **pytest + pytest-asyncio + pytest-mock** | unittest | 已用 |
-| DB testing | **pytest-asyncio + aiosqlite in-memory db fixture** | testcontainers | 单 trader 用 in-memory SQLite 即可；不引 docker fixture |
+| DB testing | **pytest-postgresql + asyncpg fixture**（local docker pg）；可选 SQLite in-memory for fast unit | 纯 SQLite | unit test 速度优先用 SQLite in-memory；integration / migration test 用 pgsql 真实 instance |
+| Backtest harness | **vectorbt-style streaming-batch dual-mode** (in-house) | backtesting.py / vectorbt / zipline | 重 framework 都假设 own data model，与我们 contract layer 冲突；自研 lightweight 双模 runner（同 PDA 业务逻辑两 backend） |
 | Redis testing | **fakeredis (async)** | testcontainers + real redis | fakeredis 够单测 |
 | HTTP recording for QA | **vcrpy** | mitmproxy | LLM call recording for offline orchestration（INN-45/50 已用） |
 | Time mocking | **freezegun** + asyncio loop time fakeclock | — | scheduler / cron 测试必须 |
@@ -57,34 +63,66 @@
 
 ## 2. 每一层为什么选这个（关键决策详释）
 
-### 2.1 Storage = SQLite + aiosqlite（不是 in-memory，也不是 Postgres）
+### 2.1 Storage = PostgreSQL 16 + pgvector + asyncpg + SQLAlchemy 2 async（不是 SQLite）
 
-**决策**：从 day one 上 SQLite (file-based, ACID, single-writer)。
+**决策（v2）**：从 day one 上 PostgreSQL 16，本地 docker compose instance；ORM 用 SQLAlchemy 2 async + asyncpg driver；migration 用 Alembic。
+
+**v1 → v2 修正原因**：
+- v1 选 SQLite 是 minimize-ops 思路；Patrick 2026-05-06 反问"为什么不 PG" — 我答错
+- 真生产级 = PostgreSQL：concurrent writer 安全 / replication / 真 backup（pg_dump + pg_basebackup）/ JSONB / 全文搜索 / **pgvector 扩展**（未来 RAG / 相似 trade 检索）
+- Docker compose 一个 service 加 ~5 分钟 setup；不是阻塞
+- "未来再切 PG" 是骗自己 — 切 DB 在金融系统里非常痛（schema migration + 数据迁移 + 验证 ACID 边界）；从 day one 用 PG 反而省事
 
 **用途**：
 - `trade_history`（每笔 entry / exit `ExecutionReport` 永久存档）
 - `position_state_snapshots`（每根 bar 后的 PositionState 状态机变迁）
-- `daily_pnl`（按日聚合）
-- `audit_log`（每个 stage 的关键决策 trace）
-- `llm_call_log`（provider / model / tokens / cost / latency / cache hit）
-- `scheduler_jobstore`（APScheduler 持久化 jobs）
+- `daily_pnl` / `weekly_pnl` 聚合
+- `audit_log`（每个 stage 的关键决策 trace + JSONB context）
+- `llm_call_log`（provider / model / tokens / cost / latency）
+- `scheduler_jobstore`（APScheduler PostgreSQLJobStore）
+- `notification_dlq`（飞书推送失败 DLQ）
+- 未来：`pgvector` 扩展存 ICT 知识库 embedding / trade narrative embedding for similarity search
 
-**为什么不 in-memory**：
-- 进程重启就丢
-- 24×7 paper 跑了一周，崩一次重启就没历史，无法回溯
-- 不能 backtest "我上周交易表现"
+**实现**：
+- `src/ict_trader/storage/db.py`：asyncpg engine + SQLAlchemy 2 async session factory
+- `src/ict_trader/storage/repositories/`：每个领域 entity 一个 repo（TradeHistoryRepo / PnLRepo / AuditRepo / LLMCallLogRepo / NotificationDLQRepo）
+- `migrations/`：Alembic envs + 初始 migration
+- `docker/postgres-compose.yaml`：本地 dev / paper PG instance（postgres:16 + pgvector preinstall image，例如 `pgvector/pgvector:pg16`）
+- `scripts/db_backup.sh`：nightly `pg_dump` + 7 天保留
 
-**为什么不 Postgres**：
-- 单 trader 单进程，concurrent writer 不需要
-- 多一层 server 运维（pg_ctl / replication / backup pg_dump）
-- 真到 multi-process（multi-strategy / multi-broker）再切，ORM 层（SQLAlchemy）让切换可控
+**测试**：
+- unit test：SQLAlchemy 用 SQLite in-memory（速度优先）
+- integration / migration test：用 `pytest-postgresql` 起 ephemeral pg instance（验证 PG-specific 行为如 JSONB / pgvector）
 
-**实现**：`src/ict_trader/storage/sqlite_repo.py` + Alembic migrations + 每个领域 entity 一个 repo 类（TradeHistoryRepo / PnLRepo / AuditRepo / LLMCallLogRepo）。
+**为什么不 SQLite**（自我修正）：
+- 单 trader 也会有 metrics scraper / monitoring worker / backup worker 跑（multi-process）
+- pgvector 提供未来 RAG / similarity search 单一 stack（不需要再引 Pinecone / Weaviate）
+- 真生产级 backup / replication / failure recovery 标准都建在 PG 上
+- `pg_dump` 是金融系统标配审计需求
 
-**风险防御**：
-- WAL mode (`PRAGMA journal_mode=WAL`) 让 reader 不阻塞 writer
-- 每日 file 级 backup 到 `~/InnerCircleTrader/backup/sqlite-YYYYMMDD.db`
-- Schema migration via Alembic，所有 contract 字段变更走 migration
+**为什么不 MongoDB / NoSQL**：
+- 我们的 contract 是关系型（PositionState ← OrderIntent ← TradeCandidate ← SetupDecision ← TradingPlan）；外键 + JOIN 需要
+- ACID 必须（trade history 不能丢）
+- JSONB 已能装 semi-structured payload（quality_flags / raw_ref.context）
+
+**Docker compose 起本地 PG**：
+```yaml
+# docker/postgres-compose.yaml
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: ict-trader-pg
+    environment:
+      POSTGRES_DB: ict_trader
+      POSTGRES_USER: ict_trader
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports: ["5432:5432"]
+    volumes: ["pg-data:/var/lib/postgresql/data"]
+    restart: unless-stopped
+volumes: { pg-data: }
+```
+
+`scripts/setup_local_pg.sh` 起 + `alembic upgrade head` + smoke check。
 
 ### 2.2 Cache + Pub-Sub = Redis（不是 in-memory dict）
 
@@ -93,7 +131,7 @@
 **用途**：
 - **LLM response cache**：daily_bias 一天调 1 次，TTL 24h；session_bias TTL 4h；prompt hash → response. 命中率 → 节省 cost
 - **Scheduler → engine event bus**：scheduler 把 job 触发塞 Redis stream，engine consumer 读。**解耦 scheduler 和 engine 生命周期**（engine crash 时 scheduler 不阻塞）
-- **Notification retry queue**：飞书 webhook 失败时 push 到 Redis list，独立 worker retry，DLQ 写 SQLite `notification_dlq`
+- **Notification retry queue**：飞书 webhook 失败时 push 到 Redis list，独立 worker retry，DLQ 写 PostgreSQL `notification_dlq`
 - **Cross-engine 状态共享**：daily_bias engine 出 bias → 写 redis key `bias:nq:2026-05-06`，setup engine 读
 
 **为什么不 in-memory dict**：
@@ -102,6 +140,75 @@
 - 没法跨进程（未来加 metrics scraper / 监控 worker）
 
 **实现**：`src/ict_trader/cache/redis_client.py` 单例 + 每个用途一个命名空间（`cache:llm:` / `events:scheduler:` / `queue:notif:`）。
+
+### 2.2.5 Numerical Vectorization = numpy + pandas（PDA 双模 + backtest 必备）
+
+**决策（v2 新增）**：引入 numpy + pandas 作为 detector / backtest 数值层。PDA detector 提供两套 backend：
+- **Streaming live mode**：逐 bar 的 incremental 实现（现有 `scan_closed_bars(bars: list[Candle])`，1 bar/min 实时跑）
+- **Batch backtest mode**：基于 numpy/pandas 的 array vectorized 实现（处理 history 整段，参数 sweep）
+
+**v2 新增原因**：
+- Patrick 2026-05-06 反问"PDA 计算不需要向量化么" — 我答错（之前只想 embeddings）
+- 实证：grep 全 src `import numpy` / `import pandas` = **0 处**；PDA 全是 `for i in range(len(bars))` 纯 Python loop
+- 影响：MVP-Paper 实时（1 bar/min）detector loop 是 ms 级不卡；**backtest 1 年 1m bar = 98k 根 → 10-30s/strategy**，参数 sweep 100 组 = 1 小时（vectorized 应该 1 分钟）；多品种 / 多周期 / tick 数据放大 N 倍不可接受
+- 标准 quant 系统都是 pandas DataFrame backtest + streaming live 双模
+
+**架构原则（双模等价性锁）**：
+
+- 同一业务逻辑（FVG / OB / Breaker / OTEZone / MSS / Sweep / CISD geometry）**只描述一次**（Pine reference + Decision #21/#26 锁），实施时双 backend 必须 acceptance equivalence test 100% 一致
+- streaming mode 输出 `list[FVG]`（现有 contract 不变）
+- batch mode 输出 `pandas.DataFrame[fvg_index, top, bottom, formation_ts, status, ...]`，可 to_dict('records') → list[FVG] 等价
+- batch mode 在 backtest harness 内调用；live mode 在 `M1BarDrivenRunner` 内调用
+- equivalence acceptance gate：fixture 同 candles 跑两套，输出 set 完全一致（excluding `id` UUID）
+
+**实现路径（INN-EXEC 拆）**：
+
+1. `src/ict_trader/numerical/` 新模块：`candles_to_arrays(bars) -> dict[str, np.ndarray]`（统一 OHLCVT 转换）
+2. 每个 detector 加 `scan_closed_bars_batch(arrays: dict, **config) -> pd.DataFrame` 方法（与 existing `scan_closed_bars` 并列）
+3. backtest harness 调 batch；live runner 调 streaming
+4. equivalence test 在 `tests/acceptance/test_pda_streaming_batch_equivalence.py`
+
+**为什么不一步到位 batch only**：
+- live runner 真实 1 bar/min 来一根新 bar，重跑全 history batch 是浪费
+- streaming 增量更新天然适合 live；batch 适合 backtest
+- 两套 backend 各自 simple，equivalence test 锁住语义不分叉
+- 与现有 `setup_engine/engine.py` 双轨（legacy SetupStateEngine vs M1 paper-sim）对照管理经验一致
+
+**为什么不 Polars**：
+- pandas 生态成熟、文档多、AI agent 训练数据丰富
+- Polars 性能更好但单 trader scale 上 pandas 够；未来真有性能瓶颈再切 Polars 不破坏 contract（DataFrame 接口相近）
+
+**为什么不 vectorbt / backtesting.py / zipline**：
+- 这些 framework 假设 own data model（Universe / Strategy / Algorithm 抽象）
+- 与我们 contract layer（`MarketStateSnapshot` / `SetupDecision` / `TradeCandidate` / `RiskDecision` / `OrderIntent` / `ExecutionReport` / `PositionState` / `TradeReview`）冲突；硬接是 wrapping 噩梦
+- 自研 lightweight backtest harness（§2.2.6）调 batch detector + 走完整 contract 链路
+
+### 2.2.6 Backtest Harness（生产级量化系统不可少）
+
+**决策（v2 新增）**：自研 lightweight backtest harness，paper 启动前必须 ready。
+
+**用途**：
+- 参数 sweep（risk %, SL/TP RR, killzone 边界, displacement threshold）
+- 历史多日复盘（"过去 6 个月 NQ Unicorn 胜率 / RR / max DD"）
+- regression（每次 detector / setup 改动跑 full backtest 看是否退化）
+- 给 LLM Bias 提供 ground-truth labels（80% 硬闸 backtest harness 是 Phase 7 v1 必需）
+
+**技术栈**：
+- numpy / pandas batch detector（§2.2.5）
+- DataFrame-based PnL aggregator
+- HTML report (jinja2 + plotly) 输出胜率 / RR / equity curve / drawdown
+- 不引入新 ML / 优化框架
+
+**为什么 paper 启动前必须做**：
+- 不知道历史表现就上 paper = 飞行中调相机
+- "我以为 Unicorn 胜率 60%" vs 实际 backtest 出 40% → paper 之前必须知道
+- backtest 跑通也是 detector / sizing / setup 链路的最强 acceptance（比单 fixture 替代）
+
+**Issue 切分**：
+- INN-LEAD batch backtest harness spec
+- INN-FLOW PDA batch backend (vectorized) 实施
+- INN-FLOW backtest runner + report 实施
+- INN-QA equivalence acceptance + sample backtest report
 
 ### 2.3 Scheduler = APScheduler AsyncIOScheduler（不自写）
 
@@ -211,8 +318,9 @@ unit file 模板放 `deployment/systemd/`，install 脚本 `scripts/install_syst
 | ruff + mypy strict | ✅ 已用 | — |
 | Anthropic SDK | ✅ 已 dep | DeepSeek 加 OpenAI SDK |
 | redis-py | ✅ 已 dep 但未用 | 真接入（cache + queue） |
-| SQLite | 🟡 config 提及但无代码 | 上 aiosqlite + Alembic |
-| APScheduler | ❌ 未引入 | 加 dep + scheduler 落地 |
+| PostgreSQL 16 + pgvector | ❌ 未引入 | docker compose + asyncpg + SQLAlchemy 2 async + Alembic |
+| numpy + pandas | ❌ 未引入 | 加 dep + PDA 双模 batch backend + backtest harness |
+| APScheduler | ❌ 未引入 | 加 dep + scheduler 落地（jobstore PostgreSQL） |
 | Typer | ❌ 未引入 | 加 dep + CLI 落地 |
 | FastAPI + uvicorn | ❌ 未引入 | 加 dep + /metrics /health endpoint |
 | prometheus_client | ❌ 未引入 | 加 dep + metrics emission |
@@ -222,49 +330,86 @@ unit file 模板放 `deployment/systemd/`，install 脚本 `scripts/install_syst
 | python-json-logger | ❌ 未引入 | 加 dep |
 | systemd unit files | ❌ 未引入 | 写 unit 模板 + install script |
 | Feishu webhook | 🟡 在 handoff scripts 里 | 移入 src + retry queue |
+| pytest-postgresql | ❌ 未引入 | 加 dep（integration / migration test） |
 
 ---
 
-## 4. 与 architecture_questions Q1-Q8 对照
+## 4. 与 architecture_questions Q1-Q8 对照（v2 update）
 
-| Q | 之前文档结论 | 本文档修正 |
+| Q | v1 结论 | v2 修正 |
 |---|---|---|
-| Q1 LLM | DeepSeek primary, Anthropic fallback | ✅ 不变；caching 走 Redis（不再"disabled for non-Anthropic"）|
-| Q2 historical | 短期 pseudo_live + slice 够 | ✅ 不变 |
-| Q3 deployment | 新 session deferred | ✅ 不变；但 systemd unit 现在就写（本机部署用） |
-| Q4 DB/Redis | 推荐 in-memory + jsonl | ❌ **撤销**。从 day one 上 SQLite + Redis |
-| Q5 scheduler | cron-based 落地 | ✅ 选 APScheduler |
+| Q1 LLM | DeepSeek primary, Anthropic fallback | ✅ 不变；caching INN-123 spec 决议 v0 不引（hit 率 0%）；Redis 只做 queue / pub-sub |
+| Q2 historical | 短期 pseudo_live + slice 够 | 🟡 升级：**backtest harness 必备 (§2.2.6)**；recorded-live capture 仍 P1 |
+| Q3 deployment | 新 session deferred | ✅ 不变；systemd unit 本机即用 |
+| Q4 DB/Redis | v1: SQLite + Redis from day one | ❌ **再修正**：**PostgreSQL 16 + pgvector + Redis** from day one（SQLite 是 minimize-ops 思路，PG 才是 production-grade；pgvector 预留未来 RAG / 相似 trade 检索） |
+| Q5 scheduler | cron-based 落地 | ✅ APScheduler；jobstore 改 PostgreSQL（不是 SQLite） |
 | Q6 external data QA | 接外部源前再做 | ✅ 不变；Tradovate 数据接入时一并 |
-| Q7 CLI/API | CLI Typer 优先，API 后置 | 🟡 调整：CLI Typer + 同时 FastAPI /metrics（轻量）从 day one |
-| Q8 logging/metrics | post P0 | 🟡 升级到 P0 — structlog + prometheus 是生产级先决条件 |
+| Q7 CLI/API | CLI Typer 优先 | 🟡 CLI Typer + FastAPI /metrics 一起，day one |
+| Q8 logging/metrics | post P0 | 🟡 升级到 P0 |
+| Q-NEW (2026-05-06 user pushback) | — | **PDA 数值向量化必备**：grep 全 src 0 numpy/pandas；纯 Python loop 在 backtest 上 10-100x 慢；加 numpy + pandas batch backend（§2.2.5），与 streaming live 双模等价 |
 
 ---
 
-## 5. 转 Issue 计划（更新版）
+## 5. 转 Issue 计划（v2 更新）
 
-P0 — 立即转，doc-first，每项一个 LEAD spec → FLOW impl → QA acceptance：
+**两条独立 stream 并行**（写域 disjoint，分配不同 agent）：
 
-| # | Issue | 备注 |
+### Stream A — Main path（Unicorn/OTE paper 主链路），on `ict-trading-flow`
+
+| # | Issue | 状态 |
 |---|---|---|
-| 1 | INN-123 [LEAD] DeepSeek LLM provider spec | **已 in-flight**；comment 通知 Lead 用 Redis cache（本文档 §2.2 / §2.4） |
-| 2 | INN-XXX [LEAD] Storage layer spec (SQLite + aiosqlite + Alembic + repo pattern) | post INN-122 / 123 |
-| 3 | INN-XXX [LEAD] Redis cache + queue + pub-sub spec | post INN-storage |
-| 4 | INN-XXX [LEAD] APScheduler-based scheduler spec | post INN-storage (jobstore 依赖 SQLite) |
-| 5 | INN-XXX [LEAD] Typer CLI + FastAPI /metrics spec | post INN-scheduler |
-| 6 | INN-XXX [LEAD] structlog + prometheus_client observability spec | post INN-CLI |
-| 7 | INN-XXX [LEAD] Feishu notification + Redis queue + DLQ spec | post INN-redis |
-| 8 | INN-XXX [LEAD] systemd unit files spec (4 services) | post 全部 |
+| A1 | INN-122 [FLOW] Post-fill bar-step monitor 实施 | **已 in-flight** |
+| A2 | INN-EXEC-B [QA] Post-fill acceptance | post INN-122 merged |
+| A3 | INN-123 [LEAD] DeepSeek spec | ✅ done, PR #63 merged `f6d9f37` |
+| A4 | INN-124 [FLOW] DeepSeek 实施 | **已 dispatched**, queued post INN-122 |
+| A5 | INN-LEAD Storage (PostgreSQL + pgvector + asyncpg + SQLAlchemy 2 + Alembic) spec | post DeepSeek |
+| A6 | INN-LEAD Redis cache + queue + pub-sub spec | post storage |
+| A7 | INN-LEAD APScheduler spec (jobstore PG) | post redis |
+| A8 | INN-LEAD Typer CLI + FastAPI /metrics spec | post scheduler |
+| A9 | INN-LEAD structlog + prometheus observability spec | post CLI |
+| A10 | INN-LEAD Feishu notification + DLQ spec | post redis |
+| A11 | INN-LEAD systemd 4 unit files spec | post all |
+
+### Stream B — PDA Vectorization 优化（独立 stream，不阻塞主链路），on `ict-market-structure`
+
+Patrick 2026-05-06 指令："PDA 向量化拆单独 issue，委派单独 agent 进行纠偏，不影响当前主链路，独立优化"。
+
+写域 = `src/ict_trader/pda_engine/` + 新 `src/ict_trader/numerical/` + `tests/`，与 Stream A disjoint。
+
+| # | Issue | 状态 |
+|---|---|---|
+| B1 | INN-LEAD PDA vectorization + backtest harness spec | dispatch now |
+| B2 | INN-MARKET-STRUCTURE PDA batch backend (numpy/pandas) 实施 | post B1 |
+| B3 | INN-MARKET-STRUCTURE backtest harness runner + report 实施 | post B2 |
+| B4 | INN-QA equivalence acceptance (streaming vs batch 100% 一致) | post B2 |
+| B5 | INN-QA backtest sample report + regression acceptance | post B3 |
+
+**Stream A / B 锁**：
+- Stream B 任何工作**禁止**修改 `src/ict_trader/` 下 Stream A 的写域（`execution_engine/` / `trade_manager/` / `replay/runner.py` / `adapters/` / `bias_engine/` / `planning/` / `risk_engine/` / `order_engine/` / `setup_engine/` / `entry_engine/`）
+- Stream B 加新 `numerical/` 模块 + 在 `pda_engine/<detector>.py` 内部 **append** `scan_closed_bars_batch` 方法（不修改 existing `scan_closed_bars`）
+- Equivalence acceptance 保证两 backend 输出一致；任何 streaming 行为变化 → blocker
 
 **依赖偏序**：
+
 ```
-INN-123 (DeepSeek)  ──┐
-                       │
-INN-storage (SQLite) ──┼──> INN-scheduler ──> INN-CLI ──> INN-observability
-                       │                                       │
-INN-redis ─────────────┘                                       └──> INN-notification ──> INN-systemd
+Stream A:  INN-122 → INN-EXEC-B
+              ↓ (FLOW agent free)
+           INN-124 (DeepSeek FLOW)
+              ↓
+           Storage spec → Redis spec → Scheduler spec → CLI spec → Observability spec → Notification spec → systemd spec
+
+Stream B:  PDA vectorization LEAD spec
+              ↓ (MARKET-STRUCTURE agent)
+           PDA batch backend impl → Backtest harness impl
+              ↓ (QA agent)
+           Equivalence acceptance + backtest sample report
 ```
 
-实际并行受 agent `max_concurrent_tasks=1` 限制串行执行；Main Session Claude 按依赖偏序 dispatch。
+Agent `max_concurrent_tasks=1`，但 Stream A/B 用不同 agent，**真并行**：
+- ict-trading-flow: Stream A 任务串行
+- ict-architecture-lead: Stream A spec 起草串行（也起 Stream B 的 LEAD spec）
+- ict-market-structure: Stream B 实施
+- ict-qa-replay: Stream A QA + Stream B QA（QA agent 是瓶颈，Main Session 调度避免冲突）
 
 ---
 
@@ -277,13 +422,17 @@ INN-redis ─────────────┘                            
 
 ---
 
-## 7. User 确认事项
+## 7. User 确认事项（v2）
 
-本文档落地前请你回应（一句话即可）：
+v2 已纳入 Patrick 2026-05-06 反馈：
+- Storage 改 PostgreSQL + pgvector
+- 加 PDA numpy/pandas 向量化层 + backtest harness
+- PDA vectorization 拆 Stream B 委派 ict-market-structure 独立优化
 
-1. **SQLite + Redis from day one** 你认可吗？（替代之前 Q4 in-memory 的方向）
-2. **APScheduler vs 自写**：默认 APScheduler；如果你有强烈反对（例如想自己 own 调度器），告诉我
-3. **systemd vs Docker**：默认 systemd 单机起；Docker 推到 Phase 12
-4. **DeepSeek provider 主推**：INN-123 spec 在跑，default 已 deepseek primary
+无需新 User 拍板项。Main Session Claude 按 §5 dispatch 顺序自 own：
+- Stream A 继续走（INN-122 in_review → review/merge → INN-EXEC-B → INN-124 → 后续 storage/redis/scheduler/CLI/observability/notification/systemd）
+- Stream B 立即 dispatch B1 INN-LEAD PDA vectorization spec → B2-B5 顺序
 
-如果你都 OK，下次回复说"按这个走"或类似的简短认可，我就按 §5 顺序 dispatch 后续 LEAD specs。
+User 在的事项：
+- `~/.deepseek.env` → 复制到 project `.env`（让 INN-124 smoke test 能跑）
+- 其他生产级技术栈方向已对齐
