@@ -5,9 +5,14 @@
 - Dispatched by: Main Session Claude
 - Issue: `INN-123 [M2][LEAD] DeepSeek v4 pro LLM provider spec`
 - Branch: `m2-inn-123-deepseek-llm-provider-spec`
-- Baseline: `51906be` (`M2 architecture Q&A doc — 8 questions prioritized P0..P3 (#61)`)
-- Current task time: `2026-05-06T00:00:27+08:00` / 2026-05-06 00:00:27 CST
+- Baseline: `ab48a01` (`M2 production-grade tech stack selection (full layer-by-layer) (#62)`)
+- Current task time: `2026-05-06T00:05:26+08:00` / 2026-05-06 00:05:26 CST
 - Scope: spec-only (provider contract + INN-EXEC draft)；不触 src 业务代码、不改 `.env`、不创建执行 issue。
+
+Revision history:
+
+- v0 (2026-05-05 23:55 CST)：初版 spec，caching v0 不为非 Anthropic provider 实现 client-side cache。PR #63 提交。
+- v0.1 (2026-05-06 00:05 CST)：Main Session Claude reviewer 修正 (`6040253b-...` comment) + production tech stack §2.2 / §2.4 锁定后，caching 重写为 Redis-backed cross-provider shared response cache，TTL by tier，fakeredis 单测。spec §6 + §10 INN-EXEC scope 同步更新。Self-question Q1.2 答案重写。
 
 ---
 
@@ -33,20 +38,24 @@
 
 ---
 
-### Q1.2 DeepSeek 没有 `cache_control` ephemeral marker，caching 怎么办？
+### Q1.2 DeepSeek 没有 `cache_control` ephemeral marker，caching 怎么办？(v0.1 重写)
 
-**v0 不为 DeepSeek 实现 client-side cache，原因写在 spec §6**：
+**Caching 走 Redis：所有 provider 共用一层 Redis response cache，按 tier TTL；不依赖任何 provider 专有 cache 特性**。详见 spec §6 + production_tech_stack.md §2.2 / §2.4。
 
-1. **业务调用频率支持当前结论**。DailyBiasEngine 一天 1 次 (`config/schedule.yaml` `daily_bias: 0 0 * * *`)；orderflow `*/15` 一天 96 次但每根 bar 输入不同，prompt hash 不会命中。client-side cache 对当前 caller 收益极小。
-2. **跨 provider cache 命中语义不对等**。Anthropic 服务端 ephemeral cache（5min TTL，自动 prefix 匹配）与"in-memory dict by prompt hash"不是同一种东西，混合后 telemetry 解释成本高于收益。
-3. **cross-process 持久化 cache 需要 Redis**。Q4 (DB / Redis) 的 P2 决议还未出（`docs/m2/architecture_questions_2026_05_05.md` §2.4），v0 不引入预设依赖。
-4. **DeepSeek 服务端自动有 prompt prefix cache**（公开声明），客户端无 opt-in marker，"什么都不做"等于"享受免费服务端 cache"。
+权威决策来自 `docs/m2/production_tech_stack.md` §2.2 / §2.4 与 Main Session Claude reviewer 修正 (issue `INN-123` comment `6040253b-...` 2026-05-05 16:01 UTC)：
 
-spec §6 锁定的策略：
+1. **架构定位**：从 day one 就上 Redis (production_tech_stack §4 撤销了之前 Q4 "in-memory + jsonl" 方向)。LLM response cache 是 Redis 多用途之一 (其他：scheduler event bus / notification retry queue / 跨 engine 状态共享)。本 spec 只用 KV cache，不碰 pub-sub / queue (留 INN-redis)。
+2. **两层正交 cache** (spec §6.1)：
+   - **Redis shared response cache** (跨 provider, 全 caller, 命中即跳 LLM)：key = `cache:llm:{tier_short}:{prompt_sha256}`；TTL by tier (`weekly` 24h / `daily` 24h / `session` 4h / `orderflow` 15min)。`LLMResponse.response_cache_hit` 字段表示。
+   - **Anthropic prompt prefix cache** (单 provider, input token 折扣, 仍调 LLM)：现有 `cache_control: ephemeral` marker 保留。`LLMResponse.prompt_cache_hit` 字段表示。
+3. **DeepSeek 处理**：transport 不需要做特殊 caching 处理 (服务端自带 prefix cache 透明享受)；Redis response cache 在 `LLMClient.complete(...)` 层处理，对 DeepSeek transport 透明。
+4. **跨 provider 共享 cache**：key 不含 `provider`，DeepSeek 答完 cache 住后切回 Anthropic 也直接命中。`LLMResponse.provider` 反映**当初产生此响应的 provider**。
+5. **fail-open**：Redis down → cache layer 降级 + warning log，不阻塞 LLM 调用。
+6. **测试**：fakeredis>=2.20 单测覆盖 cache miss / hit / TTL / fail-open / `prompt_cache=False` 跳过 / 空 text 不写。
+7. **scope 边界**：INN-EXEC 创建最小可用 `src/ict_trader/cache/redis_client.py` (production_tech_stack §2.2 锁定文件位置) 与 `adapters/llm/redis_cache.py` LLM 专用 wrapper；future `INN-redis` issue 由同 owner (`ict-trading-flow`) 扩展该 singleton 支持 pub-sub + queue，不重写文件。spec §10 显式 declare 该 file 共享所有权，避免 INN-redis spec 阶段双方写撞。
+8. **CCR 触发**：cache key 加 `prompt_version` 分段 / 加 cache stampede 锁 / cache 层加 pub-sub / queue 用法 → 都要 CCR。
 
-- DeepSeek transport 接受 `prompt_cache: bool` 参数但**忽略**（pass-through 给 SDK，不显式 marker），`LLMResponse.prompt_cache_hit` 填 `None`。
-- Anthropic 路径继续显式 marker + `usage.cache_read_input_tokens` 推断 hit。
-- 任何未来引入 client-side cache 必须先提 CCR，描述 cache key、TTL、命中语义、observability。
+旧 v0 答案 ("v0 不为非 Anthropic provider 实现 client-side cache") 已 obsolete，仅保留在 revision history 中。
 
 ---
 
@@ -102,35 +111,36 @@ spec §6 锁定的策略：
 - DeepSeek **不需要**修改这个文件 —— 它是 fake / recorded fixture preflight，与 online provider transport 解耦。spec §8 不变量 4 显式禁止 `INN-EXEC` 触碰。
 - 若未来需要 "online provider preflight"（启动前 ping DeepSeek `/v1/models`），必须放新模块（如 `online_provider_preflight.py`），不污染现有 offline 语义。**v0 不引入。**
 
-### 2.5 caching 当前对 Anthropic 的 `cache_control` ephemeral marker 怎么用？换 DeepSeek 后这个 caching 还能用吗？
+### 2.5 caching 当前对 Anthropic 的 `cache_control` ephemeral marker 怎么用？换 DeepSeek 后这个 caching 还能用吗？(v0.1 修正)
 
-- `_call_anthropic` (line 363-365)：`system_block = {"type": "text", "text": system}`，`prompt_cache=True` 时附加 `"cache_control": {"type": "ephemeral"}` (5min TTL，Anthropic 默认)。读 `usage.cache_read_input_tokens` 推 `prompt_cache_hit`。
-- `config/llm.yaml caching.enabled: true` + `keep_alive_interval_seconds: 240` (4 分钟) —— 当前只对 Anthropic 有效。DeepSeek 不支持显式 marker；spec §6 锁定 v0 不实现 client-side cache，DeepSeek transport 忽略 `prompt_cache` 参数（pass-through，不抛错）；`prompt_cache_hit=None`。
-- Anthropic 退到 fallback chain 后 caching 仍工作（cache_control marker 仍发，命中率取决于 5min TTL 是否覆盖前次调用）。
+- `_call_anthropic` (line 363-365)：`system_block = {"type": "text", "text": system}`，`prompt_cache=True` 时附加 `"cache_control": {"type": "ephemeral"}` (5min TTL，Anthropic 默认)。读 `usage.cache_read_input_tokens` 推 `prompt_cache_hit`。**v0.1 保留** —— 这是 input token 折扣 prefix cache，与 Redis response cache 正交。
+- `config/llm.yaml caching.enabled: true` + `keep_alive_interval_seconds: 240` (4 分钟) —— **v0.1 新 shape** (spec §6.4)：增 `redis_url_env` / `key_namespace` / `ttl_seconds_per_tier` / `prompt_prefix_cache.anthropic_ephemeral_keep_alive_seconds`。INN-EXEC 必须把 yaml 全部 load 路径切到新 shape (Pydantic `extra="forbid"` 保留)。
+- DeepSeek / Gemini 路径不发 marker，由 Redis response cache (跨 provider 共享) 提供等价 cost saving。
+- Anthropic 退到 fallback chain 时 cache_control marker 继续发；如 Redis cache 已命中此 prompt，根本不会进入任何 provider transport。
 
 ---
 
-## 3. Step 2 Spec 摘要
+## 3. Step 2 Spec 摘要 (v0.1)
 
-完整 spec：`docs/m2/llm_provider_contract.md`（11 个章节，~370 lines）。
+完整 spec：`docs/m2/llm_provider_contract.md` (11 个章节)。
 
 11 个锁定项：
 
 | § | 锁定内容 |
 | --- | --- |
-| §1 | transport-only 不变量（不注入 prompt 内容）/ caller transparency / cache provider-aware / telemetry as contract / env-var convention |
-| §2 | `_ProviderCallable` Protocol + `LLMResponse` 字段集 / `None` vs `0` token 语义 / TimeoutError → `_TransientLLMError` / 不吞异常返回空 response |
+| §1 | transport-only 不变量（不注入 prompt 内容）/ caller transparency / **cache provider-agnostic shared layer (Redis)** / telemetry as contract / env-var convention |
+| §2 | `_ProviderCallable` Protocol + `LLMResponse` 字段集 (含 v0.1 新增 `response_cache_hit: bool`) / `None` vs `0` token 语义 / TimeoutError → `_TransientLLMError` / 不吞异常返回空 response |
 | §3 | Provider name registry (`deepseek` / `anthropic_primary` / `anthropic_backup` / `gemini`) + 修正现有 `provider="anthropic"` 字符串字面量歧义 |
 | §4 | tier short name 集合不变 (`opus` / `sonnet` / `haiku`) / DeepSeek mapping (`opus→reasoner`, `sonnet→chat`, `haiku→chat`) / yaml `providers.primary: deepseek` / fallback chain `[anthropic_primary, anthropic_backup, gemini]` |
 | §5 | fallback semantics: skip 缺 key、retry transient、break non-transient、empty text 视为 transient、final exhaust 抛 `LLMClientError` |
-| §6 | caching policy: 不为非 Anthropic provider 实现 client-side cache；DeepSeek pass-through `prompt_cache` 参数 |
-| §7 | telemetry log event shape (`event=llm.call`, 9 字段) + emit 责任在 `LLMClient.complete(...)` / 与 Q8 Prometheus metric 留接口 |
-| §8 | env var registry + secret 不进 git / log / exception message / preflight 不读 env |
+| **§6** | **caching policy 重写 (v0.1)**: Redis-backed cross-provider shared response cache, key = `cache:llm:{tier_short}:{prompt_sha256}`, TTL by tier (24h / 24h / 4h / 15min), JSON-encoded `LLMResponse` value, fail-open when Redis down, `LLMCacheLike` Protocol 注入接口, fakeredis 单测, `caching` yaml 块新 shape (含 `redis_url_env` / `key_namespace` / `ttl_seconds_per_tier`), Anthropic prompt prefix cache (ephemeral) 与 Redis response cache 正交保留。指向 `production_tech_stack.md` §2.2 / §2.4 |
+| §7 | telemetry log event shape (`event=llm.call`, 11 字段含 v0.1 新增 `tier_short` / `response_cache_hit`) + emit 责任在 `LLMClient.complete(...)` / 与 Q8 Prometheus metric (含 `llm_cache_hit_ratio`) 留接口 |
+| §8 | env var registry (`DEEPSEEK_API_KEY` / `ANTHROPIC_API_KEY` / `ANTHROPIC_BACKUP_API_KEY` / `GEMINI_API_KEY` / **v0.1 新增 `REDIS_URL`**) + secret 不进 git / log / exception |
 | §9 | 与 M1 contracts 关系：不修改任何 M1 domain contract 字段 |
-| §10 | INN-EXEC 写域 / 不得动域 / 验收门 / CCR 触发条件 |
-| §11 | 已知未决项 (defer to future): retry backoff / cost USD / circuit breaker / 非 OpenAI-compatible SDK / streaming / 动态路由 |
+| §10 | INN-EXEC 写域 (含 v0.1 新增 `cache/redis_client.py` 共享 singleton + `adapters/llm/redis_cache.py` + fakeredis test extra) / 不得动域 / 验收门 (含真 Redis smoke + Redis down fail-open smoke) / CCR 触发条件 |
+| §11 | 已知未决项 (defer to future): tenacity / circuitbreaker / cost USD / cache invalidation / cache pub-sub / 非 OpenAI-compatible SDK / streaming / 动态路由 |
 
-涵盖 issue 验收要求的 6 项：provider Protocol (§2) / routing (§4) / fallback (§5) / caching policy (§6) / cost telemetry (§7) / env var convention (§8)。
+涵盖 issue 验收要求的 6 项：provider Protocol (§2) / routing (§4) / fallback (§5) / **caching policy (§6, v0.1 Redis)** / cost telemetry (§7) / env var convention (§8)。
 
 ---
 
@@ -139,7 +149,7 @@ spec §6 锁定的策略：
 **本 LEAD 不创建该 issue**。Main Session Claude 在 spec PR review / merge 后按下文 draft 创建。
 
 ```markdown
-Title: [M2][FLOW] DeepSeek v4 pro provider 实施
+Title: [M2][FLOW] DeepSeek v4 pro provider + Redis response cache 实施
 Owner: ict-trading-flow
 Priority: high
 Labels: M2, P0
@@ -147,93 +157,145 @@ Parent / depends on: INN-123 (本 spec issue) merge
 
 ## 目标
 
-按 docs/m2/llm_provider_contract.md spec 把 DeepSeek 升为 LLMClient primary provider，
-Anthropic primary / backup + Gemini 推到 fallback chain，DailyBiasEngine 和后续 caller
-透明享有新 chain。
+按 docs/m2/llm_provider_contract.md (v0.1) spec 把 DeepSeek 升为 LLMClient primary
+provider，Anthropic primary / backup + Gemini 推到 fallback chain，DailyBiasEngine 和
+后续 caller 透明享有新 chain；同时落地 Redis-backed cross-provider shared response
+cache (production_tech_stack.md §2.2 / §2.4)，所有 caller 通过 LLMClient.complete(...)
+透明享受 cache hit。
 
 具体交付物：
+
+DeepSeek transport:
 - src/ict_trader/adapters/llm/client.py 新增 _call_deepseek transport
-  + _DEEPSEEK_MODEL_MAP 常量 (opus→deepseek-reasoner, sonnet→deepseek-chat, haiku→deepseek-chat)
+  + _DEEPSEEK_MODEL_MAP 常量 (opus→deepseek-reasoner, sonnet→deepseek-chat,
+    haiku→deepseek-chat)
 - LLMClient.from_default_config 改成 yaml-driven 顺序组装 _ProviderEntry
 - LLMResponse.provider 取值切换到 spec §3 registry 名称
   (anthropic_primary / anthropic_backup / deepseek / gemini)
-- LLMClient.complete(...) 内部成功 / 失败统一 emit 结构化 log
-  事件 (spec §7)
+- LLMResponse.response_cache_hit: bool 字段新增 (默认 False)
+- LLMClient.complete(...) 内部串接 cache lookup → dispatch → write 流程
+  (spec §6.2)；统一 emit llm.call 结构化 log (spec §7, 11 字段含 tier_short
+   + response_cache_hit)
+
+Redis cache layer:
+- src/ict_trader/cache/redis_client.py (新建, 共享基础设施) — redis-py async
+  singleton；本 INN-EXEC 提供最小可用版本 (单连接 + healthcheck + aclose)；
+  后续 INN-redis spec 由同 owner 扩展为 pub-sub + queue 复用此文件
+- src/ict_trader/cache/__init__.py
+- src/ict_trader/adapters/llm/redis_cache.py (新建) — 实现 LLMCacheLike
+  Protocol (spec §6.3)：JSON 编解码 + namespace 校验 + fail-open
+- src/ict_trader/adapters/llm/__init__.py — re-export LLMCacheLike
+
+Config:
 - config/llm.yaml: providers.primary: deepseek / fallback_chain:
-  [anthropic_primary, anthropic_backup, gemini]
-- .env.example 新增 DEEPSEEK_API_KEY= placeholder
-- pyproject.toml 加 openai>=1.30 (如尚未存在)
-- tests/unit/adapters/llm/ 新增 / 调整 fake _ProviderEntry 测试覆盖：
-  yaml-driven 顺序、新 provider name 字段、fallback chain、telemetry log
-  shape、缺 key skip、empty text → transient
+  [anthropic_primary, anthropic_backup, gemini]；caching 块迁移到 spec §6.4
+  新 shape (含 redis_url_env / key_namespace / ttl_seconds_per_tier /
+  prompt_prefix_cache.anthropic_ephemeral_keep_alive_seconds)
+- .env.example 新增 DEEPSEEK_API_KEY=；确认 REDIS_URL=redis://localhost:6379/0
+  存在
+- pyproject.toml 加 openai>=1.30；确认 redis>=5.0 (已 dep)；
+  新增 fakeredis>=2.20 进 dev / test extra
+
+Tests:
+- tests/unit/adapters/llm/ — fake _ProviderEntry 覆盖：yaml-driven 顺序、
+  provider name 字段、fallback chain、telemetry log shape、缺 key skip、
+  empty text → transient
+- tests/unit/adapters/llm/ — fakeredis 覆盖：cache miss → dispatch → write、
+  cache hit → 不调 LLM (mock provider 断言不被 invoke)、TTL by tier
+  (fakeredis time-travel)、Redis down → fail-open + warning log、
+  prompt_cache=False 跳 cache、空 text 不写 cache、response_cache_hit
+  字段语义、cache hit 时 LLMResponse.provider 反映原始 provider
+- tests/unit/cache/ (新建) — redis_client singleton init / aclose 测试 (fakeredis)
 
 ## 输入
 
-1. docs/m2/llm_provider_contract.md (本 spec)
-2. docs/m2/architecture_questions_2026_05_05.md Q1
-3. src/ict_trader/adapters/llm/client.py 现状
-4. src/ict_trader/bias_engine/daily.py LLM 接入点 (caller 不需要改)
-5. config/llm.yaml 现状
-6. .env.example 现状
-7. DeepSeek API docs https://api.deepseek.com/v1 (OpenAI-compatible)
+1. docs/m2/llm_provider_contract.md v0.1 (本 spec, 含 §6 Redis 详细契约)
+2. docs/m2/production_tech_stack.md §2.2 / §2.4 (caching 与 LLM gateway 决策源)
+3. docs/m2/architecture_questions_2026_05_05.md Q1
+4. src/ict_trader/adapters/llm/client.py 现状
+5. src/ict_trader/bias_engine/daily.py LLM 接入点 (caller 不需要改)
+6. config/llm.yaml 现状
+7. .env.example 现状 (REDIS_URL 已存在)
+8. DeepSeek API docs https://api.deepseek.com/v1 (OpenAI-compatible)
+9. redis-py async docs (https://redis.readthedocs.io/en/latest/)
+10. fakeredis>=2.20 docs (https://github.com/cunla/fakeredis-py)
 
 ## 负责范围
 
-允许修改：
+允许修改 / 创建：
 - src/ict_trader/adapters/llm/client.py
-- src/ict_trader/adapters/llm/__init__.py (仅 re-export 调整)
+- src/ict_trader/adapters/llm/__init__.py (re-export 调整)
+- src/ict_trader/adapters/llm/redis_cache.py (新建)
+- src/ict_trader/cache/__init__.py (新建)
+- src/ict_trader/cache/redis_client.py (新建, 共享 singleton 最小可用版)
 - config/llm.yaml
 - .env.example
-- pyproject.toml (+openai 依赖, +可能的 lock 文件刷新)
+- pyproject.toml (+openai, +fakeredis dev/test extra)
 - tests/unit/adapters/llm/ 子目录
+- tests/unit/cache/ 子目录 (新建)
 
 ## 不负责范围
 
-- ❌ 不动 src/ict_trader/bias_engine/daily.py 业务逻辑
+- ❌ 不动 src/ict_trader/bias_engine/daily.py 业务逻辑 (caller 不感知 cache)
 - ❌ 不动 src/ict_trader/planning/ 任何业务模块
-- ❌ 不动 src/ict_trader/adapters/llm/recorded_response.py
-- ❌ 不动 src/ict_trader/adapters/llm/provider_preflight.py
-  (offline fixture-only,  与 online provider 解耦)
+- ❌ 不动 src/ict_trader/adapters/llm/recorded_response.py /
+   provider_preflight.py (offline fixture-only)
 - ❌ 不动 MarketNarrative / TradingPlan / DailyBiasOutput contract
 - ❌ 不接 broker / 不动 detector / 不动 trade_manager
 - ❌ 不写真实 .env (只动 .env.example placeholder)
-- ❌ 不把真实 DEEPSEEK_API_KEY commit 进 git
-- ❌ 不引入 client-side cache 层 (违反 spec §6)
-- ❌ 不引入 retry backoff / circuit breaker (out-of-scope, spec §11)
+- ❌ 不把真实 DEEPSEEK_API_KEY / 真实 REDIS_URL commit 进 git
+- ❌ 不实现 cache invalidation hook / cache stampede 锁 / prompt_version
+   分段 (out-of-scope, spec §11)
+- ❌ 不实现 Redis pub-sub / queue / scheduler event bus 用法
+   (属于 INN-redis scope；INN-EXEC 只用 KV cache)
+- ❌ 不引入 tenacity / circuitbreaker / rate limit guard
+   (out-of-scope, spec §11；future LLM Gateway hardening issue)
 - ❌ 不实现 streaming / 动态路由 (违反 spec §1 不变量 1)
+- ❌ 不动 SQLite / Alembic (INN-storage scope)
+- ❌ 不动 APScheduler (INN-scheduler scope)
 
 ## 交付物
 
 - 代码变更 (上述 src / config / .env.example / pyproject)
-- unit test 覆盖
-- README / runbook 更新不在本批 (M2 charter 后续 doc 同步 issue)
+- unit test 覆盖 (含 fakeredis 矩阵)
+- README / runbook 不在本批 (后续 doc-sync issue 统一)
 - 完成 comment 含：
-  - 真实 DEEPSEEK_API_KEY (本地, 不进 PR) 跑一次 DailyBiasEngine.run(...)
-    smoke evidence (bias_direction / narrative_reason / 调用 latency)
-  - tests/unit/adapters/llm/ pytest 输出
+  - 真实 DEEPSEEK_API_KEY + 本地 Redis (Docker redis:7-alpine 一行起) 跑
+    DailyBiasEngine.run(...) smoke：第一次 cache miss → DeepSeek 真调，
+    response_cache_hit=False；立刻第二次同 prompt → response_cache_hit=True，
+    无 LLM round-trip，latency < 50ms
+  - 关掉本地 Redis 再调一次：cache fail-open，warning log 出现，DeepSeek
+    真调成功，response_cache_hit=False
+  - tests/unit/adapters/llm/ tests/unit/cache/ tests/unit/bias_engine/ pytest 输出
   - tests/acceptance pytest 输出 (不退化)
   - mypy / ruff 输出 (如本仓库 CI 已配)
 
 ## 验收标准
 
-- pytest tests/unit/adapters/llm/ tests/unit/bias_engine/ 全 pass
+- pytest tests/unit/adapters/llm/ tests/unit/cache/ tests/unit/bias_engine/ 全 pass
 - pytest tests/acceptance 不退化
-- 本地真实 DeepSeek key 跑一次 daily_bias 拿到非空 bias_direction +
-  narrative_reason，无未捕获异常
+- fakeredis 测试矩阵覆盖：miss → dispatch → write、hit → 不调 LLM、TTL
+  by tier、Redis down → fail-open、prompt_cache=False 跳 cache、空 text
+  不写、response_cache_hit 字段、cache hit 后 LLMResponse.provider 反映
+  原始 provider
+- 真 Redis smoke：第一次调 cache miss，第二次同 prompt cache hit
+  (无 LLM 调用，latency < 50ms)
+- Redis down smoke：fail-open + warning log，DeepSeek 真调成功
 - fallback chain 测试覆盖：DeepSeek transient fail → Anthropic primary →
-  Anthropic backup → Gemini 顺序逐个尝试
-- 缺 DEEPSEEK_API_KEY 时 fallback chain skip 到下一个 provider，
-  不抛启动期异常
+  Anthropic backup → Gemini 顺序逐个尝试 (cache miss 路径)
+- 缺 DEEPSEEK_API_KEY 时 fallback chain skip 到下一个 provider
 - LLMResponse.provider 取值在 {deepseek, anthropic_primary,
   anthropic_backup, gemini} 集合内
-- llm.call log event 含 9 字段 (spec §7) 且不含 api key 全文
-- 不变量：DailyBiasEngine 业务接口 / 行为不变；MarketNarrative /
-  TradingPlan contract 不变
+- llm.call log event 11 字段且不含 api key / Redis URL 全文
+- caching yaml 块成功 load 为 spec §6.4 新 shape (Pydantic 校验)
+- 不变量：DailyBiasEngine 业务接口 / 行为不变 (caller 不感知 cache)；
+  MarketNarrative / TradingPlan contract 不变；INN-redis 后续扩展不需要
+  rewrite cache/redis_client.py 文件位置
 
 ## 契约变更
 
-不允许。本 spec 已落地全部 transport contract；任何 caller-facing
-变更必须先提 CCR (spec §10 触发条件)。
+不允许。本 spec v0.1 已落地全部 transport + cache contract；任何
+caller-facing / cache 行为变更必须先提 CCR (spec §10 触发条件)。
 
 ## Activity Attribution
 
@@ -247,14 +309,14 @@ Anthropic primary / backup + Gemini 推到 fallback chain，DailyBiasEngine 和�
 
 ## 5. 不变量与 No-go
 
-本 LEAD 不写 src 代码、不动 `.env`、不跑真实 DeepSeek call、不创建 INN-EXEC issue、不动 M1 contracts.md、不动 detector / runner / broker / trade_manager。第十六批 / 第十七批 / 第十八批 / 第十九批 fake / recorded / local / 真实 K 线 boundary 全部不变。
+本 LEAD 不写 src 代码、不动 `.env`、不跑真实 DeepSeek call、不接真 Redis、不创建 INN-EXEC issue、不动 M1 contracts.md、不动 detector / runner / broker / trade_manager。第十六批 / 第十七批 / 第十八批 / 第十九批 fake / recorded / local / 真实 K 线 boundary 全部不变。Redis cache 仅 KV 用法，pub-sub / queue 不在本 spec scope (留 INN-redis)。
 
 ---
 
 ## 6. 后续节奏
 
-1. 本 LEAD 切 `in_review` 并附 PR 链接 + Self-question 答案到 `INN-123` comment。
-2. Main Session Claude review spec patch（重点 §3 provider registry / §4.3 yaml-driven 组装 / §6 caching policy 决策 / §10 INN-EXEC 写域）。
-3. spec PR merge 后由 Main Session Claude 创建 `[M2][FLOW] DeepSeek v4 pro provider 实施` 执行 issue 派给 `ict-trading-flow`。
+1. v0.1 修正 commit + force-push 到现有 PR #63；issue comment reply Main Session Claude (`6040253b-...`) 说明已修正。
+2. Main Session Claude review spec patch v0.1（重点 §6 Redis caching 全部 / §10 INN-EXEC 新增 cache 写域 / §11 known unsolved 与 INN-redis / Q8 / future LLM Gateway hardening 边界）。
+3. spec PR merge 后由 Main Session Claude 创建 `[M2][FLOW] DeepSeek v4 pro provider + Redis response cache 实施` 执行 issue 派给 `ict-trading-flow`。
 4. 实施完成后 QA / Main Session 验收，merge → P0 Q1 完成。
-5. 同步推进 P0 Q5 (scheduler) / Q7 (CLI) spec issue（按 M2 architecture Q&A doc §3 串行）。
+5. 同步推进 P0 Q5 (scheduler / APScheduler) / Q7 (CLI / Typer + FastAPI) / Q8 (observability) spec issue（按 production_tech_stack §5 顺序串行）。INN-redis（cache 共享 singleton 扩展为 pub-sub + queue）排在 INN-storage 之后。
