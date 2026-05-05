@@ -1,8 +1,8 @@
 # M1 Replay Runbook
 
-Date: 2026-05-05
+Date: 2026-05-06
 
-Status: Draft v31 through `INN-117`; twenty-first-batch source-agnostic closed-bar entry closure recorded
+Status: Draft v32 through `INN-126`; M2 INN-EXEC-B post-fill bar-step monitor acceptance recorded on top of `INN-122` (PR #64) and the twenty-first-batch source-agnostic closed-bar entry closure
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -22,6 +22,76 @@ Status: Draft v31 through `INN-117`; twenty-first-batch source-agnostic closed-b
 contract 变更，先提交 Contract Change Request。
 
 ## 2. Gate 命令与 Regression Matrix
+
+M2 `INN-EXEC-B` post-fill bar-step monitor acceptance (`INN-126`) activation route:
+
+```text
+INN-121 contract spec lock §6.5.2 / §7.1.1 (PR #60, merged)
+  -> INN-122 INN-EXEC-A bar-step monitor implementation (PR #64, merged at a74eca2)
+  -> INN-126 INN-EXEC-B acceptance + replay regression + runbook gate
+```
+
+Activation state at 2026-05-06 00:32 CST / 2026-05-05 16:32:50 UTC:
+
+| Issue | Owner | Status | Runbook role |
+| --- | --- | --- | --- |
+| `INN-121` | `ict-architecture-lead` | done, merged at `676dc6d` (PR #60) | spec lock for §6.5.2 / §7.1.1; freezes WHAT for the monitor |
+| `INN-122` | `ict-execution` | done, merged at `a74eca2` (PR #64) | `PostFillBarStepMonitor`, lifecycle exit-phase apply, runner cross-bar wiring |
+| `INN-126` | `ict-qa-replay` | this issue | acceptance + replay regression + readiness command + failure-localization guidance |
+
+`INN-126` does not modify `src/ict_trader/`. It only adds `tests/acceptance/`,
+`tests/fixtures/m1_post_fill_replay.py`, runbook §2.1.5 / §3.9 / §8.11 sections
+and the `M1-RP-005` acceptance scenario.
+
+M2 INN-EXEC-B focused readiness command (single line, no external dependency):
+
+```bash
+PYTHONPATH=src:. python -m pytest tests/acceptance/test_m1_post_fill_bar_step_monitor_gate.py tests/unit/trade_manager/test_lifecycle_post_fill.py tests/unit/replay/test_post_fill_runner.py tests/acceptance/test_m1_paper_sim_execution_gate.py tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py -q
+```
+
+Latest local verification on 2026-05-06 00:39 CST / 2026-05-05 16:39 UTC:
+`39 passed in 0.83s` with no warnings. Composition:
+
+- `tests/acceptance/test_m1_post_fill_bar_step_monitor_gate.py` — new INN-126
+  gate, 14 tests covering §6.5.2.4 priority matrix (SL hit / TP1 partial /
+  TP1 → TP2 / TP1 → SL trim / EOD force close / same-bar SL+TP envelope) and
+  §6.5.2.5 fail-closed table (≥ 6 items: open bar via runner [data] +
+  direct monitor, malformed envelope via runner [position] + direct monitor,
+  naive ts_utc, symbol mismatch, closed PositionState, exit overflow,
+  trailing-active without CCR).
+- `tests/unit/trade_manager/test_lifecycle_post_fill.py` — `INN-122`
+  exit-phase lifecycle unit tests (TP1 partial, SL close, TP2 after TP1,
+  EOD bar.close price, short-side direction sign, overflow guard,
+  TP1-cannot-fully-close guard, idempotent apply, explicit point_value
+  override, entry-phase regression guard).
+- `tests/unit/replay/test_post_fill_runner.py` — `INN-122` cross-bar runner
+  integration (cross-bar SL, TP1 → TP2, EOD, no-monitor regression).
+- `tests/acceptance/test_m1_paper_sim_execution_gate.py` and
+  `tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py` /
+  `tests/acceptance/test_m1_ote_lifecycle_replay_gate.py` — entry-only paths
+  must keep passing; `INN-126` must not regress `INN-25` /
+  `INN-27` baseline.
+
+Broader M2 INN-EXEC-B regression baseline (full suite) verified locally on
+the same date as `815 passed in 43.60s`:
+
+```bash
+PYTHONPATH=src:. python -m pytest tests/acceptance tests/unit -q
+```
+
+Go / no-go:
+
+- Go: closed-bar fixture-driven acceptance, `M1BarDrivenRunner` cross-bar
+  state, deterministic `realized_pnl` per `trade_manager.lifecycle`,
+  per-bar exit `ExecutionReport` 字段对齐到 `triggered_by` 指向触发 bar
+  (`uuid5(NAMESPACE_URL, "candle:{symbol}:{timeframe.value}:{ts_utc.isoformat()}")`).
+- No-go: 任何 `INN-126` 对 `src/ict_trader/` 业务代码的修改、对
+  `docs/m1/contracts.md` §6.5.2 / §7.1.1 的私改、用 mock 替换
+  `PostFillBarStepMonitor` 来"通过测试"、用 `mark_position_closed()`
+  绕过 exit `ExecutionReport` 驱动的 `PositionState` 转移、接 live broker /
+  TV paper broker / Tradovate / external API / token / secret，或把
+  `INN-122` 引入的 `tests/unit/.../test_lifecycle_post_fill.py` /
+  `test_post_fill_runner.py` 改写成 acceptance 替代品。
 
 第二十一批 `INN-114` quasi-realtime closed-bar entry activation route:
 
@@ -816,6 +886,72 @@ No-go remains:
 - 把 synthetic HTF fixture、small local real-data slice 或 recorded payload 写成 live capability。
 - 用 production semantic change 绕过 failing regression matrix。
 
+### 2.1.5 M2 INN-EXEC-B Post-Fill Bar-Step Monitor Acceptance Readiness
+
+`INN-126` 是 M2 `INN-EXEC-B` 唯一的 acceptance / replay regression / runbook
+batch。它在 `INN-121` spec 与 `INN-122` 实施基础上落地：closed-bar 驱动的
+SL / TP1 / TP2 / EOD / same-bar 优先级路径、§7.1.1 PositionState 转移、§6.5.2.5
+fail-closed table，以及 runner-level `[data]` / `[position]` skip_reason 路由。
+
+完成态满足：
+
+1. `tests/acceptance/test_m1_post_fill_bar_step_monitor_gate.py` 14 项断言
+   覆盖 §6.5.2.4 优先级矩阵 6 个场景（SL hit、TP1 partial、TP1 → TP2
+   full close、TP1 → SL trim、EOD force close、same-bar SL+TP envelope
+   conservative pessimistic）和 §6.5.2.5 fail-closed table ≥ 6 项
+   （open bar via runner [data]、malformed envelope via runner [position]、
+   open bar direct monitor、naive ts_utc、symbol mismatch、closed PositionState、
+   exit overflow、trailing-active without CCR，及 high<low envelope 直测）。
+2. 每个 priority 场景断言 exit `ExecutionReport` 的 `intent_phase=exit`、
+   `exit_reason`、`status`、`filled_quantity`、`avg_fill_price`、`triggered_by`
+   指向 `uuid5(NAMESPACE_URL, "candle:{symbol}:{timeframe.value}:{ts_utc.isoformat()}")`
+   且 `kind=candle` / `context=market_data`、`source=paper_sim`、`fees=0`、
+   `slippage=0`、`reported_at >= filled_at`、`filled_at = bar.ts_utc + timeframe.seconds()`。
+3. 每个 priority 场景断言 §7.1.1 转移：`status` 由 `open` 走到 `partial` /
+   `closed`、`closed_at = ExecutionReport.filled_at`、`realized_pnl` 为
+   `sum(filled_quantity * (avg_fill_price - avg_entry_price) * direction_sign * point_value)`，
+   point_value 默认 MNQ `$2`。
+4. fail-closed 场景必须断言失败阶段（`[data]` / `[position]`）和 `skip_reason`
+   字符串前缀，禁止只断言"通过/不通过"；direct monitor 失败必须 `pytest.raises`
+   带 spec-derived match string。
+5. fixtures 完全 in-memory（no new raw CSV），`tests/fixtures/replay_data/`
+   保持只读；`tests/fixtures/m1_post_fill_replay.py` 是新增 helper，复用
+   M1 closed-bar / OrderIntent / RiskDecision / PositionState / TradingPlan
+   public contracts，不读 detector 私有结构、broker、LLM 或 external API。
+6. 不修改 `INN-122` 引入的 `tests/unit/trade_manager/test_lifecycle_post_fill.py`
+   / `tests/unit/replay/test_post_fill_runner.py`。它们仍在 readiness command
+   中作为 cross-check unit baseline。
+7. 不修改 `tests/fixtures/m1_unicorn_replay.py` /
+   `tests/fixtures/m1_ote_replay.py` / `tests/fixtures/m1_replay_data.py`
+   及对应 sample CSV。`INN-126` 的 fixture 使用独立 fixed-flow stub 与
+   合成 closed-bar，不污染 entry-only gate。
+
+保持 `backlog` / blocked 的条件：
+
+- 任何场景需要修改 `src/ict_trader/` 业务代码、`docs/m1/contracts.md` §6.5.2 /
+  §7.1.1、detector / planning / setup_engine / risk / order / lifecycle /
+  monitor / runner 实现来通过测试。
+- 任何场景需要 mock `PostFillBarStepMonitor`、用 `mark_position_closed()`
+  绕过 exit `ExecutionReport` 路径、或在 fixture 里反向 §6.5.2.4 conservative
+  pessimistic 优先级。
+- 任何场景需要 trailing SL 在 M2 spec 启用 / 真实 broker post-fill
+  projection / live feed / TV paper broker / Tradovate / external API /
+  external LLM / credentials / account permission / trading permission 或真实订单。
+- 任何场景把 closed-bar fixture / pseudo-live evidence 写成 realtime / live /
+  broker / production readiness。
+
+Go / no-go:
+
+- Go: deterministic closed-bar fixture（in-memory）-> `M1BarDrivenRunner.run`
+  -> `paper_executor.execute` entry fill -> `PostFillBarStepMonitor.evaluate`
+  -> `apply_execution_report_to_position_state` -> 断言 exit
+  `ExecutionReport` + `PositionState` + `realized_pnl` 全字段。
+- No-go: 接 broker / live feed / external API / LLM / credentials / 真实
+  订单；改 `src/ict_trader/`；改 `docs/m1/contracts.md` §6.5.2 / §7.1.1；
+  改 `tests/unit/.../test_lifecycle_post_fill.py` 或 `test_post_fill_runner.py`；
+  改 sample fixtures `m1_unicorn_replay_fixture` / `m1_ote_replay_fixture`；
+  在 fixture 中倒推 trigger 顺序绕过 §6.5.2.4 priority。
+
 ### 2.2 Individual Gate Commands
 
 Unicorn detector -> snapshot gate:
@@ -1342,6 +1478,39 @@ Observed acceptance surface after `INN-113`:
 - No realtime feed, Databento, broker, external API / LLM, credentials, account permission,
   trading permission, full backtest or real order readiness is implied.
 
+### 3.9 M2 INN-EXEC-B Post-Fill Bar-Step Monitor Failure Localization
+
+`INN-126` 把 `INN-122` `PostFillBarStepMonitor` 在 `M1BarDrivenRunner`
+cross-bar path 上的失败定位归口到既有 `[data]` / `[execution]` / `[position]`
+prefix。post-fill 链路上常见 fail-closed 路径与判读：
+
+| 触发面 | 期望 `failure_stage` | 期望 `skip_reason` 前缀与片段 | 第一检查项 |
+| --- | --- | --- | --- |
+| `Candle.is_closed=False` 进入 runner（开盘 bar / forming bar） | `data` | `[data] Candle.is_closed is False` | 确认 `closed_bar_adapter` / pseudo-live producer 没有把 forming bar 写成 closed；不要在 monitor 层尝试容忍。 |
+| `bar.high < bar.low` / `bar.high` / `bar.low` 缺失或非 finite Decimal（runner 路径） | `position` | `[position] post-fill monitor raised ValueError: Candle.high (...) cannot be less than Candle.low (...)` 等 | 看 fixture 是否手工伪造 bar；Pydantic Candle 已经强制 finite Decimal、必填 high/low，所以仅手工绕过 model 才会触发。 |
+| `bar.ts_utc` 不是 timezone-aware UTC（直接调用 monitor） | n/a (raise) | `Candle.ts_utc must be timezone-aware` / `must be UTC` | fixture 应当统一用 `datetime(..., tzinfo=UTC)`。runner 入口由 Pydantic field validator 兜底。 |
+| `OrderIntent.symbol != Candle.symbol`（caller 没按 symbol 分桶） | `position` | `[position] post-fill monitor raised ValueError: OrderIntent.symbol (...) must match Candle.symbol (...)` | runner / orchestration wrapper 必须按 symbol 分桶后再喂 monitor；跨 symbol 共用一个 `_OpenPositionsState` 是错误。 |
+| `PositionState.status not in {open, partial}` 进入 view（caller 没及时收拢） | `position` | `[position] post-fill monitor raised ValueError: PostFillBarStepMonitor requires open/partial PositionState; got <status>` | `_OpenPositionsState.by_order_intent_id` 应该只保留 `open` / `partial`；CLOSED / INVALIDATED / CANCELLED 不进 view。 |
+| `OrderIntent.stop_price is None` / `target_prices` 为空 | `position` | `[position] post-fill monitor raised ValueError: OrderIntent.stop_price is required ...` 等 | 通常先在 order_engine `_validate_ready_payload` 兜底；只有手工绕过 model 才会到达 monitor。 |
+| 累积 exit `filled_quantity` 即将超过 entry filled total | `position` | `[position] post-fill monitor raised ValueError: cumulative exit filled_quantity would exceed entry filled total: entry=... cumulative_exit=...` | 检查 caller 维护的 `exit_filled_total`；同 bar 多 exit 必须按 §6.5.2.4 顺序排队，不允许并发覆盖。 |
+| `OpenPositionView.trailing_active=True`（trailing 在 M2 默认 disabled） | `position` | `[position] post-fill monitor raised ValueError: trailing SL is disabled in M2; enabling trailing requires a CCR` | trailing policy 字段尚未走 CCR；fixture 里禁止直接置 `trailing_active=True`。 |
+| Exit `ExecutionReport.intent_phase=exit` / `triggered_by` / `exit_reason` 与 spec 不一致 | `execution` | `[execution] ...` | 走 `ExecutionReport` Pydantic `_validate_status_payload`；不要在 fixture 里手工拼装 exit report 来"模拟"monitor 输出。 |
+
+定位原则：
+
+- post-fill 失败先看 runner `M1BarDrivenCandleResult.failure_stage` /
+  `skip_reason`；不要只用 `audit_summary.stage(...).status` 判断。
+- monitor 自身保持 stateless；caller（`M1BarDrivenRunner._OpenPositionsState`）
+  负责按 `OrderIntent.id` 维护跨 bar 的 `exit_filled_total` / `tp1_partial_filled`。
+- §6.5.2.4 conservative-pessimistic 同 bar SL 优先 TP 由 monitor 锁定，不
+  允许 fixture 反向。验收 gate `tests/acceptance/test_m1_post_fill_bar_step_monitor_gate.py::test_post_fill_same_bar_sl_and_tp_envelope_picks_sl_first`
+  是回归保护。
+- §7.1.1 `closed_at = ExecutionReport.filled_at`（即 `bar.ts_utc + timeframe.seconds()`）
+  与 `realized_pnl = sum(filled_quantity * (avg_fill_price - avg_entry_price) * direction_sign * point_value)`
+  锁定。MNQ 默认 `point_value=$2`，其它 instrument 必须显式传 `point_value`。
+- exit `ExecutionReport.triggered_by` 必须用 `EntityRef(kind="candle", context="market_data", id=uuid5(NAMESPACE_URL, "candle:{symbol}:{timeframe.value}:{ts_utc.isoformat()}"))`。
+  fixture / runner 不得用其他 `id` 推导方式覆盖。
+
 ## 4. Deterministic Replay Data Source
 
 `INN-25` 的本地行情来源是：
@@ -1801,6 +1970,37 @@ readiness。
 - 任一第 21 批 issue 把 fake async bridge、local historical、repo-local fixture 或 pseudo-live
   evidence 写成 realtime / live / broker / production readiness。
 
+### 8.11 M2 INN-EXEC-B Post-Fill Bar-Step Monitor Acceptance Guard
+
+`INN-126` 是 M2 `INN-EXEC-B` post-fill bar-step monitor 的 acceptance /
+replay regression / runbook gate，不授权真实 broker、TV paper broker、
+Tradovate、external API 或 production readiness。
+
+完成态满足：
+
+1. `tests/acceptance/test_m1_post_fill_bar_step_monitor_gate.py` 14 项 +
+   `tests/fixtures/m1_post_fill_replay.py` 合成 closed-bar fixture 已落地，
+   覆盖 §6.5.2.4 优先级矩阵 6 项与 §6.5.2.5 fail-closed table ≥ 6 项。
+2. runbook §2 / §2.1.5 / §3.9 / §10 加入 readiness command、Go / No-Go、
+   失败定位、forbidden 项；`docs/m1/acceptance_scenarios.md` 加入
+   `M1-RP-005`。
+3. `INN-126` 的 readiness command 单行可复现：
+   `PYTHONPATH=src:. python -m pytest tests/acceptance/test_m1_post_fill_bar_step_monitor_gate.py tests/unit/trade_manager/test_lifecycle_post_fill.py tests/unit/replay/test_post_fill_runner.py tests/acceptance/test_m1_paper_sim_execution_gate.py tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py -q`，本地验证 `39 passed in 0.83s`，0 warnings；
+   全套 baseline `PYTHONPATH=src:. python -m pytest tests/acceptance tests/unit -q`
+   验证 `815 passed in 43.60s`。
+
+保持 `backlog` / blocked 的条件：
+
+- `INN-126` 越界改 `src/ict_trader/`、`docs/m1/contracts.md` §6.5.2 / §7.1.1
+  或 `INN-122` 引入的单测文件。
+- `INN-126` 引入新 raw CSV、读取 detector 私有结构、用 mock 替换
+  `PostFillBarStepMonitor`、用 `mark_position_closed()` 绕过 exit
+  `ExecutionReport` 路径，或在 fixture 里反向 §6.5.2.4 优先级。
+- `INN-126` 接 live broker / TV paper broker / Tradovate / external API /
+  external LLM / credentials / account permission / trading permission 或真实订单。
+- `INN-126` 启用 trailing SL（M2 spec 仍为 disabled，需要 future CCR 扩
+  metadata）。
+
 ## 9. Issue 启动与恢复
 
 第四批 completion record：
@@ -1942,4 +2142,5 @@ contract；应提交 CCR 或在 issue 评论中说明 blocker。
 - `INN-115` 不得调用 TradingView / MCP realtime、Databento API、broker feed、TV paper broker、Tradovate、external API / LLM、credential、account permission 或真实订单；不得新增 accepted public contract 字段 / enum / provider signature。
 - `INN-116` 不得提交 full raw CSV、移动或改写用户原始文件、实现 detector / setup evaluator / runtime / registry / session calendar contract，或默认 mini / micro contracts equivalent。
 - `INN-117` 不得提前激活，不得修改 production semantics，不得把 fake async / local historical / pseudo-live 写成 realtime production readiness，也不得接受或实现 `CCR-0004`。
+- `INN-126` 不得修改 `src/ict_trader/` 任何业务代码、`docs/m1/contracts.md` §6.5.2 / §7.1.1、detector / planning / setup_engine / risk / order / lifecycle / monitor / runner 实现；不得动 `INN-122` 引入的 `tests/unit/trade_manager/test_lifecycle_post_fill.py` / `tests/unit/replay/test_post_fill_runner.py`；不得改 sample fixtures `m1_unicorn_replay_fixture` / `m1_ote_replay_fixture`；不得引入新 raw CSV；不得用 mock 替换 `PostFillBarStepMonitor`、用 `mark_position_closed()` 绕过 exit `ExecutionReport` 驱动的 `PositionState` 转移、或在 fixture 里反向 §6.5.2.4 conservative pessimistic 优先级；不得启用 trailing SL（M2 默认 disabled，需要 future CCR 扩 metadata）；不得接 live broker / TV paper broker / Tradovate / external API / external LLM / credentials / account permission / trading permission 或真实订单。
 - 不在 wrap-up、感谢或普通回复中使用 agent mention，避免触发无意义循环。

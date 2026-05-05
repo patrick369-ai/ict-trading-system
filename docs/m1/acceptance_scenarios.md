@@ -1,8 +1,8 @@
 # M1 Acceptance Scenarios
 
-Date: 2026-05-05
+Date: 2026-05-06
 
-Status: Draft v31 through `INN-117`; twenty-first-batch source-agnostic closed-bar entry closure recorded
+Status: Draft v32 through `INN-126`; M2 INN-EXEC-B post-fill bar-step monitor acceptance recorded on top of `INN-122` (PR #64) and twenty-first-batch source-agnostic closed-bar entry closure
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -2585,3 +2585,122 @@ Forbidden:
   `PositionState` or `TradeReview`。
 - 不把 fake async bridge、local historical、repo-local fixture、pseudo-live 或 offline closed-bar
   reachability 写成 realtime、live、broker、full backtest 或 production readiness。
+
+### M1-RP-039 M2 INN-EXEC-B Post-Fill Bar-Step Monitor Acceptance Gate
+
+Related issues: `INN-121` (spec), `INN-122` (implementation, PR #64), `INN-126` (this gate).
+
+Purpose:
+
+为 `docs/m1/contracts.md` §6.5.2 `PostFillBarStepMonitor` 与 §7.1.1 post-fill
+`PositionState` 转移落地 acceptance / replay regression / runbook 验收。
+gate 必须真喂 closed bar 走完整 paper-sim post-fill 路径，
+断言每根 bar 产出的 exit `ExecutionReport` 全字段、转移后的 `PositionState`、
+以及累积 `realized_pnl`，并把 §6.5.2.5 fail-closed table 至少 6 项展开为
+`pytest.raises` 与 runner-level `[data]` / `[position]` skip_reason。
+
+Scope:
+
+```text
+closed Candle stream (in-memory fixture)
+  -> M1BarDrivenRunner.run with FixedPostFillFlowRunner stub (one Unicorn entry on bar 0)
+  -> DeterministicPaperSimExecutor entry fill -> ExecutionReport(intent_phase=entry)
+  -> PostFillBarStepMonitor.evaluate per closed bar (cross-bar state via _OpenPositionsState)
+  -> apply_execution_report_to_position_state -> PositionState(open / partial / closed)
+  -> §7.1.1 deterministic realized_pnl
+```
+
+不覆盖：detector evidence path、TradingPlan provider、Setup / Risk / Order
+business semantics（沿用 entry-only gate `M1-RP-006`），broker / TV paper /
+external API / external LLM / live feed / real orders、trailing SL（M2 spec
+默认 disabled，需要 future CCR）。
+
+Command (single line, no external dependency):
+
+```bash
+PYTHONPATH=src:. python -m pytest tests/acceptance/test_m1_post_fill_bar_step_monitor_gate.py tests/unit/trade_manager/test_lifecycle_post_fill.py tests/unit/replay/test_post_fill_runner.py tests/acceptance/test_m1_paper_sim_execution_gate.py tests/acceptance/test_m1_unicorn_lifecycle_replay_gate.py tests/acceptance/test_m1_ote_lifecycle_replay_gate.py -q
+```
+
+Latest local verification on 2026-05-06 00:39 CST / 2026-05-05 16:39 UTC:
+`39 passed in 0.83s`，0 warnings。
+
+Fixture:
+
+- `tests/fixtures/m1_post_fill_replay.py`：合成 closed-bar candles + fixed-flow
+  stub + runner factory。`PostFillEntryPlan` 默认 MNQ side=BUY、entry=100、
+  stop=95、tp1=110、tp2=120、quantity=4，与 `INN-122` 单测保持一致。
+- 不引入新 raw CSV，不读 detector 私有结构、broker 状态、external feed。
+
+Scenarios (priority §6.5.2.4):
+
+- `test_post_fill_bullish_sl_hit_closes_position_with_negative_pnl`：bar 0
+  入场，bar 1 `bar.low ≤ stop` → exit `ExecutionReport(sl_hit, FILLED,
+  qty=4, price=stop, triggered_by=bar1)`、PositionState `open → closed`、
+  `realized_pnl = 4 * (95 - 100) * +1 * 2 = -40`。
+- `test_post_fill_bullish_tp1_then_tp2_closes_position_with_summed_pnl`：
+  bar 1 `bar.high ≥ tp1` → `tp1_hit, PARTIALLY_FILLED, qty=2`，PositionState
+  `open → partial`，`realized_pnl=40`；bar 2 `tp2_hit, FILLED, qty=2`，
+  PositionState `partial → closed`，`realized_pnl=120`。`lifecycle_events`
+  按 `reported_at` 升序保存 tp1 → tp2 顺序。
+- `test_post_fill_bullish_tp1_then_sl_trim_closes_remainder`：bar 1 TP1
+  partial 后剩仓 2，bar 2 `bar.low ≤ stop` → `sl_hit, FILLED, qty=2`，
+  PositionState `partial → closed`，`realized_pnl=20`。验证 §7.1.1
+  PARTIAL → CLOSED 路径不卡。
+- `test_post_fill_eod_force_close_uses_bar_close_price`：bar 1 在 NY 15:55
+  ET 边界、未触 SL/TP → `eod_force_close, FILLED, qty=4`，
+  `avg_fill_price = bar.close`（§6.5.2.6 例外），`realized_pnl=24`。
+- `test_post_fill_same_bar_sl_and_tp_envelope_picks_sl_first`：bar 1
+  `bar.high ≥ tp1` 且 `bar.low ≤ stop` → conservative pessimistic 锁定
+  SL 优先，仅产 `sl_hit`，TP1 在本 bar 一律忽略（仓已平）。
+
+Scenarios (fail-closed §6.5.2.5)：
+
+- `test_post_fill_open_bar_after_entry_routes_to_data_failure_stage`：
+  bar 1 `is_closed=False` → runner 在 `process_candle` 入口拦截，
+  `failure_stage="data"`、`skip_reason="[data] Candle.is_closed is False"`，
+  cross-bar state 不被污染。
+- `test_post_fill_malformed_high_low_envelope_routes_to_position_failure_stage`：
+  bar 1 `bar.high < bar.low` → monitor `_validate_bar` raise，runner 在
+  `_apply_post_fill_monitor` 捕获并映射到 `failure_stage="position"`、
+  `skip_reason="[position] post-fill monitor raised ValueError: ... cannot be less than ..."`。
+- `test_post_fill_monitor_rejects_open_bar`：直接调用 `monitor.evaluate(bar, [view])`
+  with `bar.is_closed=False` → `pytest.raises(ValueError, match="is_closed=True")`。
+- `test_post_fill_monitor_rejects_naive_ts_utc`：`bar.ts_utc` 不是 timezone-aware UTC →
+  `pytest.raises(ValueError, match="timezone-aware")`。
+- `test_post_fill_monitor_rejects_symbol_mismatch`：`OrderIntent.symbol != bar.symbol` →
+  `pytest.raises(ValueError, match="must match Candle.symbol")`。
+- `test_post_fill_monitor_rejects_closed_position_state`：view 持有 CLOSED
+  PositionState → `pytest.raises(ValueError, match="open/partial PositionState")`。
+- `test_post_fill_monitor_rejects_overfilled_exit_view`：`exit_filled_total >
+  entry_filled_quantity` → `pytest.raises(ValueError, match="cannot exceed
+  entry_filled_quantity")`。
+- `test_post_fill_monitor_rejects_trailing_active_without_ccr`：
+  `trailing_active=True`（无 CCR）→ `pytest.raises(ValueError, match="trailing
+  SL is disabled in M2")`。
+- `test_post_fill_monitor_rejects_high_below_low_envelope`：直接调用 monitor，
+  `bar.high < bar.low` → `pytest.raises(ValueError, match="cannot be less than")`，
+  作为 runner-mapped `[position]` 路径之外的 monitor 内部不变量保护。
+
+Failure stages:
+
+Acceptance 断言消息使用 `[execution]` / `[position]` / `[data]` 前缀。`[execution]`
+定位 exit `ExecutionReport` 字段（`intent_phase` / `exit_reason` / `status` /
+`filled_quantity` / `avg_fill_price` / `triggered_by` / `filled_at` / `fees` /
+`slippage` / `source`）；`[position]` 定位 §7.1.1 转移与 `realized_pnl`、
+`closed_at`；`[data]` 用于 runner 入口的 forming-bar 拒绝。
+
+Forbidden:
+
+- 不修改 `src/ict_trader/` 任何业务代码、`docs/m1/contracts.md` §6.5.2 / §7.1.1。
+- 不修改 `tests/unit/trade_manager/test_lifecycle_post_fill.py` 或
+  `tests/unit/replay/test_post_fill_runner.py`（INN-122 单测）。
+- 不修改 sample fixtures `tests/fixtures/m1_unicorn_replay.py` /
+  `tests/fixtures/m1_ote_replay.py` / `tests/fixtures/m1_replay_data.py`。
+- 不引入新 raw CSV 或 fixture replay_data 文件。
+- 不用 mock 替换 `PostFillBarStepMonitor`、`DeterministicPaperSimExecutor` 或
+  `apply_execution_report_to_position_state`；不用 `mark_position_closed()` 绕过
+  exit `ExecutionReport` 驱动的 `PositionState` 转移；不在 fixture 里反向
+  §6.5.2.4 conservative pessimistic 优先级。
+- 不启用 trailing SL（M2 spec 默认 disabled，需 future CCR 扩 metadata）。
+- 不接 live broker / TV paper broker / Tradovate / external API / external LLM /
+  credentials / account permission / trading permission 或真实订单。
