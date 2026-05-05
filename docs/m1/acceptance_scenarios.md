@@ -1,8 +1,8 @@
 # M1 Acceptance Scenarios
 
-Date: 2026-05-04
+Date: 2026-05-05
 
-Status: Draft v29 through `INN-113`; twentieth-batch setup evidence acceleration QA closure closed
+Status: Draft v30 through `INN-114`; twenty-first-batch quasi-realtime closed-bar entry route planned
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -2475,3 +2475,106 @@ Forbidden:
   `RiskDecision`, `OrderIntent`, `ExecutionReport`, `PositionState` or `TradeReview`。
 - 不把 offline closed-bar review reachability 写成 realtime、live、broker、full backtest 或
   production readiness。
+
+### M1-RP-038 Quasi-Realtime Closed-Bar Entry Planning Gate
+
+Related issues: `INN-114`, `INN-115`, `INN-116`, `INN-117`
+
+Purpose:
+
+第二十一批的 acceptance 目标是在第二十批 NQ / ES / YM explicit setup evidence direct /
+`pseudo_live` baseline 上，规划并验证 source-agnostic closed-bar entry boundary。该 gate 只证明
+future recorded-live / realtime adapter 如果能产出 normalized closed `Candle` 或
+`ClosedBarSourceStep`，就可以复用现有 `ClosedBarSourceStep` / `M1ClosedBarInput` /
+`M1BarDrivenRunner.run_pseudo_live()` 边界；它不证明真实 realtime feed、Databento、broker、full
+backtest、production trading 或 account readiness。
+
+Target chain:
+
+```text
+fake / iterator / async closed-bar producer
+  -> ClosedBarSourceStep / ClosedBarSourceStream
+  -> M1ClosedBarInput
+  -> M1BarDrivenRunner.run_pseudo_live()
+  -> detector-backed MarketStateSnapshot
+  -> structured TradingPlan
+  -> setup / risk / order / paper-sim / position / review
+```
+
+Activation order:
+
+```text
+INN-114 Lead governance / contract guard
+  -> INN-115 Flow fake / source-agnostic closed-bar bridge
+  -> INN-116 Data/QA local multisymbol inventory
+  -> INN-117 QA closure / runbook / regression matrix
+```
+
+`INN-115` and `INN-116` may run in parallel after `INN-114` because their write scopes are
+separate. `INN-117` must wait for Main Session Codex to review / merge or explicitly record blockers
+for `INN-114`, `INN-115` and `INN-116`.
+
+Planned acceptance surface:
+
+- `INN-115` should prove that a fake / in-memory async generator or iterator-style closed-bar feed
+  can emit existing `ClosedBarSourceStep` or mapped `M1ClosedBarInput` without changing runner
+  semantics.
+- Flow negative coverage must include at least one open / forming bar, duplicate, stale sequence,
+  stale watermark, `as_of` before close or snapshot lookahead guard.
+- At least one current fixture or NQ / ES / YM explicit setup evidence dataset should preserve a
+  clear `run_pseudo_live()` validation path. If `INN-115` only adds helper-level unit coverage,
+  `INN-117` must decide whether acceptance needs a broader probe.
+- `INN-116` must record local data inventory and fixture candidate boundary only: target symbol,
+  file existence, row count / time range, symbol field, quality observations, currently reusable
+  NQ / ES / YM datasets and missing target instruments.
+- `INN-117` must record final focused regression command, manual probes, negative probes and no-go
+  metadata after upstream outcomes are known.
+- `pytest-asyncio` environment handling belongs to QA/reporting. If `asyncio_mode` warning
+  reappears, the expected resolution is to report missing `pytest-asyncio` / environment mismatch,
+  not to remove pytest config or weaken async tests.
+
+Contract / CCR guard:
+
+- No new CCR is required if `INN-115` through `INN-117` reuse `Candle`, `CandleSeries`,
+  `ClosedBarSourceStep`, `ClosedBarSourceStream`, `M1ClosedBarInput`,
+  `M1BarDrivenRunner`, `M1BarDrivenCandleResult`, `EntrySetupSmokeSummary`,
+  `ReplayAuditSummary`, `MarketStateSnapshot`, `TradingPlan`, `SetupDecision`,
+  `TradeCandidate`, `RiskDecision`, `OrderIntent`, `ExecutionReport`, `PositionState` and
+  `TradeReview`.
+- Flow remains inside current contract only while the async / iterator bridge is adapter-local or
+  helper-local and emits existing closed-bar steps / inputs.
+- Submit blocker / CCR before adding public source state, realtime adapter state, reconnect
+  checkpoint, correction / revision model, alternate watermark semantics, provider signature,
+  summary field, failure-stage enum or contract-facing adapter diagnostics.
+- `CCR-0004` remains `Proposed`; this gate does not accept or implement authoritative instrument
+  registry, session calendar, rollover, holiday / maintenance gap, tick-size default or point-value
+  production contracts.
+
+Go / no-go:
+
+- Flow go: fake closed-bar bridge to existing runner boundary, no public contract change, no live
+  endpoint.
+- Flow no-go: any public contract extension, realtime adapter lifecycle state, alternate watermark
+  semantics or live / broker dependency.
+- Data/QA go: read-only local data inventory and candidate recommendation.
+- Data/QA no-go: full raw CSV commit, user file mutation, mini / micro default equivalence,
+  production registry/session acceptance or runtime implementation.
+- QA closure go: after upstream review / merge or blocker, update evidence and regression.
+- QA closure no-go: if upstream blocker exists, close with blocker/deferred policy rather than
+  manufacturing readiness.
+
+Forbidden:
+
+- 不接 realtime feed、recorded-live network capture、Databento implementation、TradingView realtime、
+  MCP realtime、broker feed、TV paper broker、Tradovate、live broker、external API / LLM、
+  credentials、account permission、trading permission 或真实订单。
+- 不提交 full raw NQ / ES / YM / MNQ / MES / MYM / GC / MGC / SI / SIL / CL / MCL CSV，
+  不读取 raw CSV 作为 acceptance runtime 依赖。
+- 不实现 `CCR-0004` 所描述的 registry / calendar / rollover / point-value production contract。
+- 不默认 NQ / MNQ、ES / MES、YM / MYM 或其他 mini / micro contracts equivalent。
+- 不从 raw candles、adapter diagnostics、instrument name、dataset id、fixture id、test name、
+  plan direction 或 setup allow-list 直接生成 detector evidence、`TradingPlan`,
+  `SetupDecision`, `TradeCandidate`, `RiskDecision`, `OrderIntent`, `ExecutionReport`,
+  `PositionState` or `TradeReview`。
+- 不把 fake async bridge、local historical、repo-local fixture、pseudo-live 或 offline closed-bar
+  reachability 写成 realtime、live、broker、full backtest 或 production readiness。
