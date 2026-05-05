@@ -4436,3 +4436,386 @@ Final boundary:
   credential readiness;
 - `CCR-0004` remains `Proposed`; registry / session calendar / rollover / point-value production
   contract is still not accepted.
+
+## 58. Work Order INN-119: Twenty-Second-Batch Planning
+
+Owner: Architecture Lead / `ict-architecture-lead`
+Issue ID: `9aab49c8-3f48-45c4-973d-c19893d242bd`
+Status: `in_progress` (planning only; not implementation authorization)
+Branch: `m1-inn-119-twenty-second-batch-planning`
+Current task time confirmed: 2026-05-05 21:16:58 CST / `2026-05-05T21:16:58+08:00`
+Activity Actor: `ict-architecture-lead`
+Approved By: User
+Dispatched by: `Main Session Claude`
+Baseline: `5424d11 Switch M1 agent runtime from Codex to Claude (#56)`
+
+### 58.1 Goal
+
+`INN-119` 是治理 / planning issue，不是实施授权。它要做三件事：
+
+1. 收口第二十一批（`INN-114` ~ `INN-117`）+ Codex→Claude runtime 接管（`INN-118` / PR #56）的事实状态。
+2. 列出当前遗留 open loop 与欠账，让 `Main Session Claude` 与 User 在第二十二批激活前看清欠债。
+3. 起草 3 ~ 5 个第二十二批候选 work orders（`INN-120` ~ `INN-124`），覆盖 ≥ 3 个写域（治理 / flow / QA），并给出评估矩阵与主推方向。
+
+执行 issue（`INN-120` 等）由 `Main Session Claude` 在 User 业务裁决后单独创建、激活、review、merge；本 issue 不创建任何执行 issue，也不提交 detector / setup / risk / order / execution / position / review 代码。
+
+### 58.2 Twenty-First Batch + Runtime Swap Closure Status
+
+| Issue | Status | Owner | Closure |
+| --- | --- | --- | --- |
+| `INN-114` | `done` | `ict-architecture-lead` | merged at `feef83a Plan quasi-realtime closed-bar entry route` |
+| `INN-115` | `done` | `ict-trading-flow` | merged at `fe7d8f7 Bridge closed-bar feeds into pseudo-live runner` |
+| `INN-116` | `done` | `ict-qa-replay` | read-only inventory accepted; no repo commit |
+| `INN-117` | `done` | `ict-qa-replay` (Multica usage-limit) → `Main Session Codex` fallback | merged at `955bec5 Close twenty-first-batch closed-bar entry QA` |
+| `INN-118` | `done` | `ict-architecture-lead` | runtime swap smoke (read-only, 1m22s, 11 tools) |
+| Runtime swap | done | `Main Session Claude`（`Approved By: User`） | PR #56 merged at `5424d11 Switch M1 agent runtime from Codex to Claude` |
+
+新能力：source-agnostic closed-bar entry bridge：
+
+```text
+iterator / async Candle feed
+  -> ClosedBarSourceStep
+  -> M1ClosedBarInput
+  -> M1BarDrivenRunner.run_pseudo_live() / run_pseudo_live_async()
+  -> existing detector snapshot / structured plan / setup / risk / order / paper-sim / position / review path
+```
+
+Readiness baseline 命令（`docs/m1/runbook.md` §2，未变）：
+
+```bash
+PYTHONPATH=src:. python -m pytest tests/unit/data_pipeline/test_local_historical_bar_stream.py tests/unit/replay/test_bar_driven_runner.py tests/unit/replay/test_entry_setup_smoke.py tests/unit/market_structure/test_detector_stack.py tests/unit/market_state/test_detector_backed_hydration.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_entry_setup_smoke_gate.py tests/acceptance/test_m1_real_historical_setup_validation_gate.py -q
+```
+
+最近一次跑通：`123 passed in 37.14s`（2026-05-05 09:29 CST，post `pytest-asyncio 1.3.0` install），无 `asyncio_mode` 未知配置警告。
+
+接管事实：5 个 M1 Agent（`ict-architecture-lead` / `ict-market-structure` / `ict-trading-flow` / `ict-qa-replay` / `ict-planning`）的 `runtime_id` 由 Codex (`ec63e8a3-...`) 切到 Claude (`b162d63e-...`)；Agent 实例 ID、`instructions`、`description`、`max_concurrent_tasks=1` 全部未改动。`INN-118` read-only smoke 已确认 Claude runtime 模型 `claude-opus-4-7[1m]`、harness `Claude Agent SDK`、`instructions` 与治理身份一致。
+
+### 58.3 Open Loops Carried Into Twenty-Second Batch
+
+planning 视角的 open loop / 欠账：
+
+1. **`docs/m1/multica_workspace.md` §4 Agents 表**缺 `ict-planning` 行（codex 时代遗留欠账；runtime swap session break Known Limitations 已显式登记）。下游影响：新会话读取该表时 agent 数对不上 §3 / §3.1 / §6.1 已写入的 5-agent 事实。
+2. **`docs/m1/agent_collaboration_model.md` §2.4 / §3** 仍以 `Main Session Codex` 为唯一主会话 actor，§3 表只列 3 个执行 Agent（缺 `ict-planning`）。下游影响：新 Lead 分身 / 新 Agent 启动 prompt 命中 codex-era 假设。
+3. **`docs/m1/architecture_lead_memory.md`** §1 仍写"你的作用是帮助用户和 `Main Session Codex` 维护研发治理"；§7 Runtime 仍标 Codex 为可用 runtime；记忆包整体 frozen 在 `INN-93` (sixteenth batch) 之前，未补 `INN-100` ~ `INN-118` 的 closure 与 Decision history。下游影响：未来重启 Lead 分身会拉到过期身份，需要先回 repo 再校准。
+4. **`CCR-0004` (Instrument registry & session calendar)** 仍 `Proposed`。决议 ready shape 由 `INN-102` 起草完毕（见 `docs/m1/contract_change_requests.md` §7），但 User 业务裁决与 `Main Session` 集成确认未完成。下游影响：所有多品种 detector 默认（NQ/MNQ/ES/MES/YM/MYM/GC/MGC/SI/SIL/CL/MCL）、Risk / Order sizing 的 `point_value`、Structure layer 的 `tick_size` 默认、合法 gap classification（session boundary / holiday / maintenance / rollover）继续依赖调用方显式传入或 fail-closed，无法成为多品种默认行为。
+5. **多品种 raw M1 数据缺口**（`INN-116` 盘点）：`/mnt/c/Users/Patrick/Downloads/` 仅存在 `NQ` / `ES` / `YM` `*_06-26_1M.csv`；`MNQ` / `MES` / `MYM` / `GC` / `MGC` / `SI` / `SIL` / `CL` / `MCL` 缺失。在 `CCR-0004` 落地前不允许默认 mini / micro 等价；任何 fixture 创建仍需独立 issue。
+6. **Recorded-live / realtime adapter contract** 尚未设计。第二十一批的 closed-bar bridge 已为 future capture 准备好接入边界，但 capture 格式、replay determinism、reconnect / correction model、sanitization policy 都没有 contract-facing 描述。
+
+第二十二批激活时必须显式说明各 candidate 与上述 open loop 的依赖关系。
+
+### 58.4 Twenty-Second-Batch Candidate Work Orders
+
+候选编号 `INN-120` ~ `INN-124` 仅是 Lead 提案预留的 identifier；执行 issue 必须由 `Main Session Claude` 在 User 裁决后单独创建并执行 activation guard。本节按 `agent_collaboration_model.md` §7 issue 模板（目标 / 输入 / 负责范围 / 不负责范围 / 交付物 / 验收标准 / 契约变更）落地，并显式标 Intended Owner / Suggested Branch / Predicted Write Scope / Forbidden Scope / Open CCR Dependency。
+
+#### 58.4.A Candidate `INN-120` — `[M1][CCR][CONTRACT] CCR-0004 决议与 InstrumentMetadata / SessionCalendar 最小 contract 落地`
+
+- **Intended Owner**: Architecture Lead / `ict-architecture-lead`
+- **Suggested Branch**: `m1-inn-120-ccr-0004-decision-and-accepted-shape`
+- **Predicted Write Scope**: `docs/m1/contract_change_requests.md`（CCR-0004 status + Decision rationale）；若 Accepted：`docs/m1/contracts.md` 新增 `2.8 InstrumentMetadata` / `2.9 SessionCalendar` / `2.10 GapClassification` / `2.11 RolloverBoundary` 段；`docs/m1/work_orders.md`（dependency note）；`docs/ADR/008-instrument-registry-and-session-calendar.md`
+- **Forbidden Scope**: 不实现 `src/ict_trader/data_pipeline/registry/` 或任何 provider / loader / runtime 代码；不实现 Structure layer 对 registry 的消费；不实现 Planning / Risk / Order 对 `point_value` / `tick_size` 的消费；不接 broker / live feed / Databento / external API / token / secret / 真实订单；不动 `OrderIntent` / `RiskDecision` / `ExecutionReport` / `PositionState` / `TradeReview` 字段
+- **Open CCR Dependency**: 本 issue 即 CCR-0004 决议 + accepted-shape 落地；下游所有多品种 detector / Risk / Order sizing / 数据补齐都阻塞在此
+
+##### 目标
+
+把 `CCR-0004 Instrument registry and session calendar for multi-symbol detector defaults` 从 `Proposed` 推进到 `Accepted` / `Rejected` / `Deferred` 三态之一。若 `Accepted`，在 `docs/m1/contracts.md` 落地最小 contract-facing `InstrumentMetadata` / `SessionCalendar` / `GapClassification` / `RolloverBoundary` 字段定义、不变量、消费者边界与 fail-closed 语义；同步起草 ADR-008 与 work_orders.md 后续 dependent issue note。
+
+##### 输入
+
+- `docs/m1/contract_change_requests.md` §7（CCR-0004 现状）
+- `docs/m1/contracts.md` §2.7 Closed Candle Stream
+- `docs/session_breaks/2026-05-05-m1-twenty-first-batch-closed-bar-entry-closure-handoff.md`（INN-116 数据缺口）
+- `docs/m1/architecture_lead_memory.md` §13 ~ §16
+- `knowledge/conflicts.md` 锁定决议（特别是 #021 FVG 识别 = 纯几何 + session-break，detector 不从价格形态偏移）
+- `instructions/SOUL.md` 使命与唯一判断准则
+
+##### 负责范围
+
+- 起草 CCR-0004 final decision rationale + boundary（Accepted / Rejected / Deferred）。
+- 若 Accepted：在 `docs/m1/contracts.md` 新增 `2.8 InstrumentMetadata` / `2.9 SessionCalendar` / `2.10 GapClassification` / `2.11 RolloverBoundary`，明确字段、不变量、消费者边界（Structure 只读、Planning / Risk 在何处消费、QA 如何 fail-closed），并对 mini / micro 关系、`point_value` 默认、unknown gap policy 给出 contract-level 决定。
+- 起草 `docs/ADR/008-instrument-registry-and-session-calendar.md` 记录裁决理由与回溯条件。
+- 更新 `docs/m1/work_orders.md` 标 CCR-0004 决议状态、列出后续 dependent issue（Structure registry consumer / Planning / Risk `point_value` consumer / 多品种 fixture provider）。
+
+##### 不负责范围
+
+- 不实现 `InstrumentMetadata` / `SessionCalendar` / `GapClassification` / `RolloverBoundary` 的 provider / loader / runtime 代码。
+- 不实现 Structure layer 对 registry 的消费、Planning provider 对 `point_value` / `tick_size` 的消费、Risk / Order sizing 对 `point_value` 的消费。
+- 不修改 detector / setup / risk / order / execution / position / review 业务语义。
+- 不接 broker / live feed / external API / Databento / token / secret / 真实订单。
+- 不动 `instructions/SOUL.md` / `Project_Memory_and_Strategy.md` / `knowledge/conflicts.md`。
+
+##### 交付物
+
+- `docs/m1/contract_change_requests.md` CCR-0004 status 不再为 `Proposed`，包含完整 Decision rationale。
+- 若 Accepted：`docs/m1/contracts.md` 新增 4 段（InstrumentMetadata / SessionCalendar / GapClassification / RolloverBoundary）。
+- `docs/ADR/008-instrument-registry-and-session-calendar.md`（无论 Accepted / Rejected / Deferred 都要存档裁决理由）。
+- `docs/m1/work_orders.md` 增补 batch 22 dependency note。
+- PR `m1-inn-120-ccr-0004-decision-and-accepted-shape`，Reviewer `Main Session Claude`。
+
+##### 验收标准
+
+- CCR-0004 status 不再是 `Proposed`。
+- 若 Accepted：消费者边界与 fail-closed 语义明确，且不引入任何 production runtime / provider 代码；Structure / Planning / Risk / QA 各自在哪里读取、何处 fail-closed 都有契约级答案。
+- 若 Rejected / Deferred：明确说明拒绝 / 延期理由，并给出"什么条件下重启"的回溯触发器。
+- readiness baseline 命令仍 `123 passed`，无新警告。
+- 第二十二批后续 candidate 在 § 58.4.B / 58.4.E 中显式标"是否依赖本 CCR 决议"。
+
+##### 契约变更
+
+本 issue 即 contract 变更裁决 + 落地。不再触发新的 CCR；如果在裁决过程中发现 `InstrumentMetadata` 之外还需要新 contract field，必须在本 issue 内部裁决并写进 ADR-008，不得 spin off 第二个 CCR。
+
+#### 58.4.B Candidate `INN-121` — `[M1][CONTRACT] Recorded-Live Adapter Acceptance Gate Contract 设计`
+
+- **Intended Owner**: Architecture Lead / `ict-architecture-lead`（later QA / Data review）
+- **Suggested Branch**: `m1-inn-121-recorded-live-adapter-acceptance-gate-contract`
+- **Predicted Write Scope**: `docs/m1/contracts.md`（扩展 `2.7 Closed Candle Stream` future recorded-live 子段，或新增 `2.12 Recorded-Live Capture` 段）；`docs/m1/acceptance_scenarios.md`（新增 placeholder scenario，例 `M1-RP-033 Recorded-Live Adapter Acceptance Gate Stub`）；`docs/m1/work_orders.md`；可能 `docs/ADR/009-recorded-live-adapter-boundary.md`；如发现新字段需要，新增 `CCR-0005`
+- **Forbidden Scope**: 不实现 `src/ict_trader/adapters/recorded_live/` 或任何 capture / network / 反序列化代码；不接 TradingView feed / MCP realtime / Databento / broker；不下载或读取真实 capture；不修改 detector / planning / setup / risk / order / execution / position / review 业务语义
+- **Open CCR Dependency**: 不依赖；本 issue 可能产出新 `CCR-0005`，但不预先 accept
+
+##### 目标
+
+为 future recorded-live adapter 进入 M1 主链路设计 contract-facing acceptance gate：capture format、replay determinism、sequence / watermark / `as_of` 关系、reconnect / correction 处理、sanitization policy、`raw_ref.context` 命名空间、`source_id` 命名空间、fail-closed cases。本 issue 不实现 adapter；不接受任何真实 capture；不引入 runtime 代码。
+
+##### 输入
+
+- `docs/m1/contracts.md` §2.7 Closed Candle Stream
+- `docs/m1/work_orders.md` §57（closed-bar bridge 完成态）
+- `docs/session_breaks/2026-05-05-m1-twenty-first-batch-closed-bar-entry-closure-handoff.md`
+- `docs/m1/contract_change_requests.md`（CCR-0004 状态；若 INN-120 已落地，再读 ADR-008）
+- `docs/m1/acceptance_scenarios.md` `M1-RP-032 Twenty-First-Batch Source-Agnostic Closed-Bar Entry Gate`
+
+##### 负责范围
+
+- 在 `docs/m1/contracts.md` 扩展 future recorded-live capture 的 contract-facing 描述：capture format（normalized closed `Candle`，UTC `ts_utc`，`is_closed=True` only）、sanitization policy（PII / token / vendor symbol / account 不进入 contract）、deterministic replay 要求（同一 capture 多次 replay 输出 100% 一致）、reconnect / correction model（duplicates 必须在 contract-visible stream 之前去重；conflicting closed bars / revised bars / out-of-order / ambiguous reconnect 仍 fail-closed at `[data]` 除非 future CCR 定义 correction semantics）、watermark / `as_of` 关系沿用 §2.7。
+- 起草 `acceptance_scenarios.md` placeholder scenario，明确 fail-closed cases、go / no-go boundary、`raw_ref.context` 命名空间（建议 `recorded_live_capture` / `recorded_live_adapter`）、`source_id` 命名空间。
+- 若 contract 字段不足（例如 capture metadata、sanitization manifest、reconnect checkpoint），起草 `CCR-0005` 提交决议；本 issue 不预先 accept。
+
+##### 不负责范围
+
+- 不实现 adapter 代码；不接受真实 capture 文件；不写网络 / 反序列化代码；不动 detector / planning / setup / risk / order / execution / position / review 业务语义。
+- 不裁决 `CCR-0005`（如有）；本 issue 只起草，决议由 `Main Session Claude` + User 单独执行。
+- 不动 `instructions/SOUL.md` / `Project_Memory_and_Strategy.md` / `knowledge/conflicts.md`。
+
+##### 交付物
+
+- `docs/m1/contracts.md` 增段 / 扩段。
+- `docs/m1/acceptance_scenarios.md` 新增 placeholder scenario `M1-RP-033`。
+- 可能：`docs/m1/contract_change_requests.md` CCR-0005 段（status `Proposed`）。
+- 可能：`docs/ADR/009-recorded-live-adapter-boundary.md`。
+- PR `m1-inn-121-recorded-live-adapter-acceptance-gate-contract`，Reviewer `Main Session Claude`。
+
+##### 验收标准
+
+- recorded-live capture 进入 M1 主链路的 contract-facing acceptance shape 明确。
+- fail-closed cases 完整覆盖（duplicate / out-of-order / revised closed / unknown sanitization / unknown reconnect / mixed symbol / mixed timeframe / non-UTC / open bar leak / future leakage）。
+- 不引入 runtime / provider / 反序列化代码。
+- readiness baseline 仍 `123 passed`。
+
+##### 契约变更
+
+允许提 `CCR-0005`（recorded-live adapter contract）。若设计完全落在 §2.7 现有 contract 内，则本 issue 不触发新 CCR。
+
+#### 58.4.C Candidate `INN-122` — `[M1][QA] NQ/ES/YM closed-bar pseudo-live setup→review 真实证据覆盖固化`
+
+- **Intended Owner**: `ict-qa-replay`
+- **Suggested Branch**: `m1-inn-122-nq-es-ym-pseudo-live-setup-review-coverage`
+- **Predicted Write Scope**: `tests/acceptance/`、`tests/unit/replay/`、`docs/m1/runbook.md`、`docs/m1/acceptance_scenarios.md`、可能 `tests/fixtures/replay_data/`（新增 sanitized minimal slices）
+- **Forbidden Scope**: 不动 `src/ict_trader/market_structure/`、`src/ict_trader/planning/`、`src/ict_trader/setup_engine/`、`src/ict_trader/entry_engine/`、`src/ict_trader/risk_engine/`、`src/ict_trader/order_engine/`、`src/ict_trader/trade_manager/`、`src/ict_trader/replay/runner.py` 业务语义；不提交 full raw CSV；不动 `docs/m1/contracts.md` / `docs/m1/contract_change_requests.md`；不接 broker / live feed
+- **Open CCR Dependency**: 不依赖；可在 CCR-0004 未落地时进行（仅覆盖 NQ / ES / YM 已有 sanitized slices）
+
+##### 目标
+
+把 NQ / ES / YM 现有 explicit setup evidence sanitized slices 在 closed-bar pseudo-live runner 上的 setup→review 完整覆盖固化为 acceptance scenario + regression baseline，明确 ES / YM 在 `pseudo_live` 模式下的 final business 边界（reach review / reach order / reach risk / reach setup / reach plan / reach data / `[setup]` fail-closed reason），不让 `INN-115` 的 helper-level 单测在多品种维度上留盲区。
+
+##### 输入
+
+- `docs/m1/work_orders.md` §57（第二十一批 closure）
+- `docs/m1/runbook.md` §2 readiness baseline
+- `docs/m1/acceptance_scenarios.md` `M1-RP-032 Twenty-First-Batch Source-Agnostic Closed-Bar Entry Gate`、第二十批 NQ / ES / YM explicit setup evidence baseline
+- `tests/acceptance/test_m1_real_historical_setup_validation_gate.py` / `tests/acceptance/test_m1_entry_setup_smoke_gate.py`
+- `tests/fixtures/replay_data/` 现有 NQ / ES / YM real-data sanitized slices
+
+##### 负责范围
+
+- 在 `tests/acceptance/` 新增或扩展 acceptance test，使 NQ / ES / YM explicit setup evidence dataset 在 `pseudo_live` 模式下被独立验证 final business boundary（与 direct batch baseline 对比，excluding generated object ids）。
+- 在 `docs/m1/acceptance_scenarios.md` 新增 `M1-RP-034 Twenty-Second-Batch Pseudo-Live Setup-To-Review Coverage`，明确每个 dataset 的 reach stage 与 fail-closed reason。
+- 在 `docs/m1/runbook.md` §2 加入更新后的 focused regression command（如需要）+ 新 pass count baseline。
+- 若现有 sanitized slice 不足以覆盖 reach review 边界，起草 minimal sanitized slice candidate（新增 fixture，read-only 真实 raw CSV 体检 + sanitized minimal subset），不提交 full raw CSV。
+
+##### 不负责范围
+
+- 不修改 detector / snapshot / planning / setup / risk / order / execution / position / review 业务语义。
+- 不动 `docs/m1/contracts.md` / `docs/m1/contract_change_requests.md`。
+- 不引入 multi-symbol 默认（mini / micro 等价、registry / session calendar / rollover）；这些仍属 CCR-0004 / `INN-120` 范围。
+- 不接 broker / live feed / Databento / external API。
+
+##### 交付物
+
+- 新 acceptance / regression test。
+- `docs/m1/acceptance_scenarios.md` 新增段。
+- `docs/m1/runbook.md` 更新 readiness baseline 命令 + pass count。
+- 若新增 fixture：`tests/fixtures/replay_data/` sanitized minimal slice + manifest。
+- PR `m1-inn-122-nq-es-ym-pseudo-live-setup-review-coverage`，Reviewer `Main Session Claude`。
+
+##### 验收标准
+
+- 新 acceptance test 在 `pseudo_live` 模式下覆盖 NQ / ES / YM 至少各一个 final boundary（reach review、reach order 或明确 `[setup]` / `[plan]` fail-closed reason）。
+- 现有 readiness baseline 不退化；新增 test 写入 readiness command。
+- direct batch vs pseudo-live final business boundary 对每个 dataset 都有 explicit assertion（excluding generated object ids）。
+- 无 production semantics 变更；任何 contract 不足必须提 blocker / CCR，不能用测试或 runbook 绕过。
+
+##### 契约变更
+
+不允许。任何 contract 不足通过 blocker / CCR 升级到 Lead。
+
+#### 58.4.D Candidate `INN-123` — `[M1][LEAD] 治理文档 Claude-era 同步 chore`
+
+- **Intended Owner**: Architecture Lead / `ict-architecture-lead`
+- **Suggested Branch**: `m1-inn-123-governance-docs-claude-sync-chore`
+- **Predicted Write Scope**: `docs/m1/multica_workspace.md`（§4 Agents 表加 `ict-planning` 行）；`docs/m1/agent_collaboration_model.md`（§2.4 actor 列表加 `Main Session Claude`、§3 表加 `ict-planning` 行 + `Main Session Claude`）；`docs/m1/architecture_lead_memory.md`（§1 / §7 / §11 同步主会话与 runtime 身份；可选地补 `INN-100` ~ `INN-118` 的 closure 简记）
+- **Forbidden Scope**: 不动任何代码 / contract / 业务语义 / replay fixture / acceptance scenario；不重写第二十一批之前的历史叙事；不动 `docs/m1/contracts.md` / `docs/m1/contract_change_requests.md` / `docs/m1/work_orders.md` 已 closure 的 batch；不动 `instructions/SOUL.md` / `Project_Memory_and_Strategy.md` / `knowledge/conflicts.md`
+- **Open CCR Dependency**: 不依赖
+
+##### 目标
+
+把 codex-era 治理文档同步到 Claude runtime 当前事实：
+
+- `docs/m1/multica_workspace.md` §4 补 `ict-planning` 行（与 §3 / §3.1 / §6.1 已经写入的 5-agent 事实对齐）。
+- `docs/m1/agent_collaboration_model.md` §2.4 actor 列表加 `Main Session Claude`、§3 执行 Agent 表加 `ict-planning` 行；§3 顶部"建议只使用三个执行 Agent"叙事改为反映当前 4 个执行 Agent + Lead 分身的事实，但不删除历史叙事。
+- `docs/m1/architecture_lead_memory.md` §1 / §7 同步主会话身份与 runtime；可选地补 `INN-100` ~ `INN-118` 的 closure section 简记，让重启的 Lead 分身能拉到完整 batch 21 收口事实，而不是停在 `INN-93` (sixteenth batch)。
+
+##### 输入
+
+- `docs/session_breaks/2026-05-05-m1-runtime-swap-codex-to-claude-handoff.md` Known Limitations
+- `docs/m1/multica_workspace.md` §3 / §3.1 / §6.1
+- `docs/m1/agent_collaboration_model.md`
+- `docs/m1/architecture_lead_memory.md`
+- Multica `multica agent list --output json`（5 agents 实际状态）
+
+##### 负责范围
+
+- 仅文档同步；保留全部历史叙事，只在受影响 section 内更新当前事实部分。
+- 显式登记 codex-era 内容已归档为历史，不再用于新活动。
+
+##### 不负责范围
+
+- 不动代码 / contract / 测试 / 业务语义。
+- 不重写 `work_orders.md` / `acceptance_scenarios.md` / `runbook.md` 已 closure batch。
+- 不修改 `instructions/SOUL.md` / `Project_Memory_and_Strategy.md` / `knowledge/conflicts.md` / 任何 ADR。
+
+##### 交付物
+
+- 三个治理文件的 chore patch。
+- PR `m1-inn-123-governance-docs-claude-sync-chore`，Reviewer `Main Session Claude`。
+
+##### 验收标准
+
+- `multica_workspace.md` §4 5 行 agent；`agent_collaboration_model.md` §2.4 / §3 同步；`architecture_lead_memory.md` §1 / §7 反映 Claude runtime；与 Multica 实际 agent list 一致。
+- 现有 readiness baseline 不退化（不应被影响，但运行 once 确认）。
+- 不引入任何 contract / 代码 / 业务变更。
+
+##### 契约变更
+
+不允许。
+
+#### 58.4.E Candidate `INN-124` — `[M1][PLANNING] Plan provider DOL resolution hardening`
+
+- **Intended Owner**: `ict-planning`
+- **Suggested Branch**: `m1-inn-124-plan-provider-dol-resolution-hardening`
+- **Predicted Write Scope**: `src/ict_trader/planning/`、`tests/unit/planning/`、可能 `tests/acceptance/` 新增 fail-closed scenario、`docs/m1/runbook.md`（readiness command 更新）
+- **Forbidden Scope**: 不动 `src/ict_trader/market_structure/`、`src/ict_trader/data_pipeline/`、`src/ict_trader/setup_engine/`、`src/ict_trader/entry_engine/`、`src/ict_trader/risk_engine/`、`src/ict_trader/order_engine/`、`src/ict_trader/trade_manager/`、`src/ict_trader/replay/`；不读取 detector 私有字段；不引入新 `EntityRef.kind` 不经 CCR；不动 `docs/m1/contracts.md` / `docs/m1/contract_change_requests.md`；不接 broker / live feed / external LLM
+- **Open CCR Dependency**: 不依赖；如果发现 contract 字段不足（例如 multi-event tie-break 需要新 `MarketNarrative` 字段）必须先提 CCR，不得绕过
+
+##### 目标
+
+加固 Planning provider 对 `MarketNarrative.draw_on_liquidity` resolution 的 multi-event tie-break / consumed-pool fallback / `EntityRef` trace edge cases，覆盖更多 snapshot-visible event families（`bsl` / `ssl` / `eqh` / `eql` / `pdh` / `pdl`），让真实 detector slice 在 `[plan]` 阶段不再因为 DOL 唯一解析约束被过早拒绝，而是给出明确 fail-closed reason 或 trace 到正确 event。
+
+##### 输入
+
+- `docs/m1/contracts.md` §5 Narrative And Plan Contracts、§3.3 Unicorn / OTE Setup Evidence Requirements、§2.4 PriceZone、§2.3 EntityRef
+- `tests/unit/planning/`、`src/ict_trader/planning/` 现有 provider
+- `docs/m1/acceptance_scenarios.md` 第十六 / 十七 / 十八 / 十九 / 二十 / 二十一批的 `[plan]` / `[setup]` fail-closed reason
+- `knowledge/conflicts.md` #021（FVG 识别 = 纯几何 + session-break）、#040（ARMED passive limit-order）
+
+##### 负责范围
+
+- 在 `src/ict_trader/planning/` 内扩展 plan provider 对 `draw_on_liquidity` 的 resolution policy：当 `MarketNarrative.draw_on_liquidity` 是 `Decimal` 时，回溯到 snapshot-visible event 的算法对 multi-event tie-break（多个 candidate event 同价）、consumed-pool fallback（`EventStatus.consumed` 已 sweep liquidity 是否仍可作为 trace 来源）、跨 family（`bsl` / `ssl` / `eqh` / `eql` / `pdh` / `pdl`）一致性给出明确决策。
+- 新 fail-closed cases 在 `tests/unit/planning/` 与 `tests/acceptance/`（如需）覆盖。
+- 不修改 contract 字段；不读 detector 私有。
+- 若发现 `MarketNarrative.draw_on_liquidity` / `MarketStateSnapshot.liquidity_map` / `EntityRef` 不足以表达必要的 tie-break / status，提交 blocker 升级到 Lead。
+
+##### 不负责范围
+
+- 不实现 detector / snapshot / setup evaluator / risk / order / execution / position / review。
+- 不动 contract / contract_change_requests。
+- 不接 external LLM / broker / live feed / vendor account。
+- 不动 `docs/m1/work_orders.md` 已 closure batch。
+
+##### 交付物
+
+- `src/ict_trader/planning/` patch + `tests/unit/planning/` 新 case。
+- 可能 `tests/acceptance/` 新 fail-closed scenario。
+- `docs/m1/runbook.md` 更新 readiness command 与 pass count。
+- PR `m1-inn-124-plan-provider-dol-resolution-hardening`，Reviewer `Main Session Claude`。
+
+##### 验收标准
+
+- 现有 readiness baseline 不退化。
+- 新 multi-event tie-break / consumed-pool fallback / cross-family case 都有 deterministic 决策。
+- 任何无法 trace 的 `Decimal` DOL 仍然 fail-closed at `[plan]`，错误信息更具体。
+- 不引入 contract 变更。
+
+##### 契约变更
+
+不允许；contract 不足必须先提 CCR。
+
+### 58.5 Evaluation Matrix
+
+每个候选的 Lead 视角评估：
+
+| 候选 | 价值（解锁什么） | 风险（可能踩什么坑） | 工时估算（人天） | 依赖 | 推荐顺序 |
+| --- | --- | --- | --- | --- | --- |
+| `INN-120`（CCR-0004 决议 + accepted shape） | 解锁多品种 detector 默认；为 Risk / Order sizing 提供 `point_value`；为 Structure 提供 contract-facing `tick_size`；为下游所有 multi-symbol issue 解锁；让 setup / risk / order 不再被 single-symbol slice 卡住 | 决议本身需要 User 业务裁决；若 accepted shape 过大易 scope 爆；若 deferred / rejected 必须给出"什么条件重启"；ADR 与 contracts 同步成本 | 1.5 ~ 2 | 自包含；User 裁决 | **1** |
+| `INN-122`（NQ/ES/YM pseudo-live coverage） | 锁定 ES / YM 在 `pseudo_live` 下 setup→review 的 final boundary；regression matrix 加固；不依赖 CCR-0004 即可推进 | acceptance 覆盖 ES / YM 真实证据时可能暴露 contract 不足（需要提 blocker / CCR）；新增 fixture 时需小心 sanitized minimal 边界 | 1.5 ~ 2 | 不依赖 | 2 |
+| `INN-123`（治理文档 Claude 同步 chore） | 移除 codex-era 引用；让所有 agent 在新会话里看到一致事实；为重启 Lead 分身提供完整 batch 21 closure 上下文 | 改动多文件，文档冲突可能；不影响代码 | 0.5 ~ 1 | 不依赖 | 3 |
+| `INN-121`（recorded-live adapter contract） | 为 future capture / realtime adapter 进入 M1 准备好 contract-facing 接入边界；与 INN-120 一起把 multi-symbol + recorded-live 的契约都收口 | 边界不易刻画；可能 spawn `CCR-0005`；放到 INN-120 之前会被 multi-symbol contract 反复扯回来 | 1.5 | 建议在 INN-120 决议后做 | 4 |
+| `INN-124`（plan provider DOL hardening） | 减少 `[plan]` / `[setup]` fail-closed 噪音；提高 setup→review 通过率；为多 entity types 准备好 | 易扩成 contract 变更（必须提 CCR）；需要新 fixture；与 INN-122 写域不冲突但内容相关 | 2 ~ 3 | 不依赖；与 CCR-0004 解耦，但 INN-120 落地后语义更清晰 | 5 |
+
+总计建议工时 7 ~ 9 人天；可并行执行 `INN-120` / `INN-122` / `INN-123`（写域不冲突），第二轮再做 `INN-121` / `INN-124`。
+
+### 58.6 Recommended Lead Direction
+
+**Lead 推 `INN-120`（CCR-0004 决议 + InstrumentMetadata / SessionCalendar / GapClassification / RolloverBoundary 最小 contract 落地）作为第二十二批主推方向。**
+
+理由（援引 SOUL 使命 / Patrick-locked 决策 / 当前 baseline 缺口）：
+
+1. **SOUL 唯一判断准则**："做完这件事，量化系统的入场 / 出场 / 风控判定，是否变得更机械、更可复现、更接近实盘？" — CCR-0004 落地直接解锁 NQ / MNQ / ES / MES / YM / MYM / GC / MGC / SI / SIL / CL / MCL 多品种 detector 默认与 Risk / Order sizing 的 `point_value`，是从单品种 sanitized slice 走向 portfolio-level live trading 的最大门槛。其他候选都不能让 multi-symbol 走通。
+2. **SOUL §⓪ 工程能力**："唯一出口链路 `tv_symbol → tv_ohlcv → 算法判定 → tv_place_order`" 要求 instrument metadata 把 symbol 解析成 `tick_size` / `point_value`，否则 `risk_engine` 无法计算 `position_size`、`order_engine` 无法生成 `OrderIntent.quantity`，无法进入真实 live order；当前 multi-symbol 路径只能 fail-closed。CCR-0004 落地是这条出口链路在 contract 层的最小必要前提。
+3. **Patrick-locked Decision #21**（FVG 识别 = 纯几何 + session-break，不依赖形态 / displacement / killzone / HTF / 位置）：当前 Structure layer 在多品种默认下只能用 `observed OHLC price increments` 推断 `tick_size`，本质是把价位作为业务特征猜测，与 #21 "纯几何 + session-break" 锁定的 detector 行为相悖。CCR-0004 给 detector 提供 contract-facing `tick_size`，把识别完全解耦于 dataset 价位形态，符合 #21 的 detector 边界 spirit。
+4. **当前 baseline 缺口**：`INN-116` 已盘点 MNQ / MES / MYM / GC / MGC / SI / SIL / CL / MCL raw M1 文件缺失；但即使数据补齐，Structure / Planning / Risk 仍被 CCR-0004 卡住。把 CCR-0004 继续 defer 等于让 multi-symbol 工作永远 push 不动；先决议这条契约是 batch 22 最有杠杆的一步。
+5. **Decision #26 / #27 / ADR-005 / ADR-007 锁**：Pine→Python 翻译路径与 Taxonomy v2.1 都默认 detector 输出客观、与价位无关；CCR-0004 是把这条原则在 contract 层显式化的工程动作。
+
+`INN-122`（NQ/ES/YM pseudo-live coverage）与 `INN-123`（governance chore）推荐与 `INN-120` 并行执行（写域 disjoint，且不依赖 CCR-0004 决议结果），让 batch 22 同时推动 multi-symbol 解锁、QA 覆盖加固、治理文档同步三条线。
+
+### 58.7 Activation Sequence Notes
+
+`Main Session Claude` review 后，建议激活顺序：
+
+1. `INN-120`（CCR-0004 决议）— 优先；User 业务裁决前不能切 `in_progress`。
+2. `INN-122`（QA pseudo-live coverage）— 与 `INN-120` 并行，写域 disjoint。
+3. `INN-123`（governance chore）— 与 `INN-120` / `INN-122` 并行；纯文档。
+4. `INN-121`（recorded-live adapter contract）— 在 `INN-120` 决议后启动，避免 `contracts.md` 同步冲突。
+5. `INN-124`（plan provider DOL hardening）— 在 `INN-120` 决议后启动，避免 `InstrumentMetadata` 字段未定型时反复改 plan provider 输入边界。
+
+`INN-119` 不创建任何执行 issue。每个候选的实际 issue ID、branch、write scope、forbidden scope 与 activation guard 由 `Main Session Claude` 在 User 裁决后单独建立。
+
+### 58.8 Forbidden / No-Go
+
+- `INN-119` 自身不动 detector / setup / risk / order / execution / position / review 业务代码；不动 `docs/m1/contracts.md` / `docs/m1/contract_change_requests.md`；不动 `instructions/SOUL.md` / `Project_Memory_and_Strategy.md` / `knowledge/conflicts.md` / 任何 ADR；不动 Multica agent / runtime / autopilot 配置。
+- `INN-119` 不创建执行 issue（`INN-120` / `INN-121` / `INN-122` / `INN-123` / `INN-124` 仅为提案预留 identifier，由 `Main Session Claude` 在 User 裁决后单独创建）。
+- 不接 broker / live feed / TradingView realtime / MCP realtime / Databento / external API / token / secret / 真实订单。
+- 不在 `INN-119` 内部接受或拒绝 `CCR-0004`（决议留给 `INN-120`）。
+- 不把 batch 21 之前的历史叙事覆盖或重写；只在 batch 22 candidate section 内追加。
+
+### 58.9 Closure Evidence
+
+PR `m1-inn-119-twenty-second-batch-planning` 待 `Main Session Claude` review；`Activity Actor: ict-architecture-lead`、`Approved By: User`。本 issue 不引入新 readiness 命令；建议 `Main Session Claude` review 时沿用 `docs/m1/runbook.md` §2 readiness baseline 复跑确认 `123 passed` 不退化。
