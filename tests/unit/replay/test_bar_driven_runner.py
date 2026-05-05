@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import cast
@@ -12,7 +12,15 @@ import pytest
 
 import ict_trader.replay.runner as runner_module
 from ict_trader.core import SetupModel
+from ict_trader.data_pipeline import (
+    ClosedBarSourceError,
+    ClosedBarSourceStep,
+    ClosedBarSourceStream,
+    async_iter_closed_bar_source_steps_from_candles,
+    iter_closed_bar_source_steps_from_candles,
+)
 from ict_trader.data_pipeline.models import Candle, CandleSeries, Timeframe
+from ict_trader.execution_engine import DeterministicPaperSimExecutor, ExecutionReport
 from ict_trader.execution_engine.models import ExecutionReportStatus
 from ict_trader.market_state import build_detector_backed_snapshot, build_market_state_snapshot
 from ict_trader.market_state.models import MarketStateSnapshot
@@ -37,11 +45,13 @@ from ict_trader.replay import (
     M1ClosedBarInput,
     ReplayStage,
     ReplayStageStatus,
+    async_m1_closed_bar_inputs_from_source_steps,
     compare_pseudo_live_final_boundary,
     m1_closed_bar_as_of,
     m1_closed_bar_input_from_candle,
     m1_closed_bar_inputs_from_candles,
     m1_closed_bar_inputs_from_source_steps,
+    m1_closed_bar_inputs_from_source_stream,
     project_m1_replay_business_boundary,
 )
 from ict_trader.replay.runner import TradingFlowRunner
@@ -575,7 +585,7 @@ def test_es_ym_detector_setup_evidence_pseudo_live_final_boundary_matches_direct
     dataset = load_m1_local_historical_dataset(dataset_id)
     candles = tuple(stream.iter_candles())
     final_candle = candles[-1]
-    snapshot = build_detector_backed_snapshot(candles)
+    snapshot = cast(MarketStateSnapshot, build_detector_backed_snapshot(candles))
 
     def snapshot_provider(
         candle: Candle,
@@ -661,6 +671,149 @@ def test_closed_bar_source_steps_map_to_pseudo_live_runner_input() -> None:
     assert all(step.as_of == _closed_bar_as_of(step.candle) for step in mapped_steps)
     assert result is not None
     assert _boundary(result) == _boundary(batch)
+
+
+def test_source_agnostic_closed_bar_stream_explicit_es_setup_evidence_reaches_review() -> None:
+    dataset_id = M1_USER_ES_06_26_UNICORN_OTE_SETUP_EVIDENCE_REALDATA_SLICE_DATASET_ID
+    stream = load_m1_local_historical_bar_stream(dataset_id)
+    dataset = load_m1_local_historical_dataset(dataset_id)
+    candles = tuple(stream.iter_candles())
+    final_candle = candles[-1]
+    snapshot = cast(MarketStateSnapshot, build_detector_backed_snapshot(candles))
+
+    def snapshot_provider(
+        candle: Candle,
+        closed_candles: tuple[Candle, ...],
+    ) -> MarketStateSnapshot | None:
+        assert closed_candles[-1] == candle
+        assert tuple(bar.ts_utc for bar in closed_candles) == tuple(
+            bar.ts_utc for bar in candles[: len(closed_candles)]
+        )
+        if candle.ts_utc != final_candle.ts_utc:
+            return None
+        return snapshot
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=snapshot_provider,
+        plan_provider=lambda current_snapshot: _build_structured_setup_evidence_plan(
+            current_snapshot,
+            setup_model=SetupModel.UNICORN,
+        ),
+        replay_metadata=M1BarDrivenReplayMetadata(
+            replay_source_id=stream.source_id,
+            replay_scenario_id=dataset_id,
+            replay_source_path=str(dataset.source_path),
+            candle_series_id=stream.series.id,
+        ),
+        setup_model=SetupModel.UNICORN,
+    )
+
+    source_stream = ClosedBarSourceStream.from_series(
+        stream.series,
+        source_id=stream.source_id,
+        dataset_id=dataset_id,
+        as_of=stream.as_of,
+        final_data_watermark=stream.final_data_watermark,
+        source_path=stream.source_path,
+    )
+    result = runner.run_pseudo_live(
+        m1_closed_bar_inputs_from_source_stream(source_stream)
+    ).last_result
+
+    assert result is not None
+    assert result.failure_stage is None
+    assert result.skip_reason is None
+    assert result.trade_review is not None
+    assert result.audit_summary.stage_statuses() == {
+        "data": "pass",
+        "snapshot": "pass",
+        "plan": "pass",
+        "setup": "pass",
+        "risk": "pass",
+        "order": "pass",
+        "execution": "pass",
+        "position": "pass",
+        "review": "pass",
+    }
+
+
+@pytest.mark.asyncio
+async def test_async_closed_candle_feed_skips_forming_update_and_advances_closed_sequence() -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+    first, second, third = fixture.candle_series.candles[:3]
+    forming_second = second.model_copy(update={"is_closed": False})
+    emitted_sequences: list[int] = []
+    emitted_watermarks: list[datetime] = []
+    provider_calls: list[tuple[datetime, tuple[datetime, ...]]] = []
+
+    async def candle_feed() -> AsyncIterator[Candle]:
+        for candle in (first, forming_second, second, third):
+            yield candle
+
+    async def source_steps() -> AsyncIterator[ClosedBarSourceStep]:
+        async for step in async_iter_closed_bar_source_steps_from_candles(
+            candle_feed(),
+            source_id="unit-async-closed-candles",
+            dataset_id="unit-async-closed-candles",
+            series_id=fixture.candle_series.id,
+            series_source_id=fixture.candle_series.source_id,
+            open_bar_policy="skip",
+        ):
+            emitted_sequences.append(step.sequence)
+            emitted_watermarks.append(step.data_watermark)
+            yield step
+
+    def snapshot_provider(
+        candle: Candle,
+        closed_candles: tuple[Candle, ...],
+    ) -> MarketStateSnapshot | None:
+        provider_calls.append((candle.ts_utc, tuple(bar.ts_utc for bar in closed_candles)))
+        return None
+
+    def plan_provider(snapshot: MarketStateSnapshot) -> TradingPlan | None:
+        raise AssertionError("plan provider must not run when snapshot is unavailable")
+
+    runner = M1BarDrivenRunner(
+        snapshot_provider=snapshot_provider,
+        plan_provider=plan_provider,
+        replay_metadata=_metadata(fixture),
+    )
+
+    result = await runner.run_pseudo_live_async(
+        async_m1_closed_bar_inputs_from_source_steps(source_steps())
+    )
+
+    assert [item.processed_candle for item in result.results] == [first, second, third]
+    assert [item.failure_stage for item in result.results] == [
+        ReplayStage.SNAPSHOT,
+        ReplayStage.SNAPSHOT,
+        ReplayStage.SNAPSHOT,
+    ]
+    assert emitted_sequences == [0, 1, 2]
+    assert emitted_watermarks == [first.ts_utc, second.ts_utc, third.ts_utc]
+    assert provider_calls == [
+        (first.ts_utc, (first.ts_utc,)),
+        (second.ts_utc, (first.ts_utc, second.ts_utc)),
+        (third.ts_utc, (first.ts_utc, second.ts_utc, third.ts_utc)),
+    ]
+
+
+def test_iterator_closed_candle_feed_fails_closed_on_forming_bar_by_default() -> None:
+    fixture = m1_unicorn_bullish_replay_fixture()
+    first, second = fixture.candle_series.candles[:2]
+    forming_second = second.model_copy(update={"is_closed": False})
+
+    with pytest.raises(ClosedBarSourceError) as exc:
+        list(
+            iter_closed_bar_source_steps_from_candles(
+                (first, forming_second),
+                source_id="unit-iterator-closed-candles",
+                dataset_id="unit-iterator-closed-candles",
+            )
+        )
+
+    assert str(exc.value).startswith("[data]")
+    assert "open candle" in str(exc.value)
 
 
 def test_candle_stream_steps_map_to_pseudo_live_runner_input() -> None:
@@ -1133,8 +1286,8 @@ def test_execution_provider_error_reports_execution_stage_without_a_summary_obje
     snapshot = fixture.build_snapshot()
     final_candle = fixture.candle_series.candles[-1]
 
-    class RaisingPaperExecutor:
-        def execute(self, *args: object, **kwargs: object) -> object:
+    class RaisingPaperExecutor(DeterministicPaperSimExecutor):
+        def execute(self, *args: object, **kwargs: object) -> ExecutionReport:
             raise RuntimeError("paper sim unavailable")
 
     runner = M1BarDrivenRunner(
@@ -1217,7 +1370,7 @@ def _step(sequence: int, candle: Candle) -> M1ClosedBarInput:
 
 
 def _closed_bar_as_of(candle: Candle) -> datetime:
-    return cast(datetime, m1_closed_bar_as_of(candle))
+    return m1_closed_bar_as_of(candle)
 
 
 def _object_status(value: SetupDecision | PositionState | None) -> str | None:

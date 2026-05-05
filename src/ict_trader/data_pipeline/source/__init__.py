@@ -6,7 +6,9 @@ from .closed_bar import (
     ClosedBarSourceError,
     ClosedBarSourceStep,
     ClosedBarSourceStream,
+    async_iter_closed_bar_source_steps_from_candles,
     closed_bar_as_of,
+    iter_closed_bar_source_steps_from_candles,
 )
 from .local_historical import (
     LocalHistoricalBarStream,
@@ -57,5 +59,7 @@ __all__ = [
     "ReplayFixtureScenarioNotFoundError",
     "ReplayFixtureSourceError",
     "TVMCPDataSource",
+    "async_iter_closed_bar_source_steps_from_candles",
     "closed_bar_as_of",
+    "iter_closed_bar_source_steps_from_candles",
 ]

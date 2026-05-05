@@ -17,9 +17,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..core import SetupModel
 from ..data_pipeline import (
+    ClosedBarSourceStream,
     LocalHistoricalCandleDataset,
     LocalHistoricalCandleSource,
     LocalHistoricalDataError,
+    closed_bar_as_of,
 )
 from ..data_pipeline.models import Candle, CandleSeries
 from ..entry_engine.models import TradeCandidate
@@ -44,7 +46,7 @@ from ..planning import (
 from ..risk_engine.models import RiskDecision
 from ..setup_engine.models import SetupDecision
 from ..trade_manager.models import PositionState, TradeReview
-from .closed_bar_adapter import m1_closed_bar_inputs_from_candles
+from .closed_bar_adapter import m1_closed_bar_inputs_from_source_stream
 from .observability import ReplayStage
 from .runner import M1BarDrivenCandleResult, M1BarDrivenReplayMetadata, M1BarDrivenRunner
 
@@ -418,7 +420,9 @@ def _run_context(
         setup_model=context.setup.setup_model,
     )
     if runner_mode == EntrySetupRunnerMode.PSEUDO_LIVE:
-        run_result = runner.run_pseudo_live(m1_closed_bar_inputs_from_candles(context.candles))
+        run_result = runner.run_pseudo_live(
+            m1_closed_bar_inputs_from_source_stream(_closed_bar_source_stream(context))
+        )
     else:
         run_result = runner.run(context.candles)
     result = run_result.last_result
@@ -431,6 +435,18 @@ def _run_context(
         plan_rejection_reasons=tuple(
             provider_result.rejection_reasons if provider_result is not None else ()
         ),
+    )
+
+
+def _closed_bar_source_stream(context: _EntrySetupSmokeContext) -> ClosedBarSourceStream:
+    final_candle = context.candles[-1]
+    return ClosedBarSourceStream(
+        source_id=context.replay_source_id,
+        source_path=context.replay_source_path,
+        dataset_id=context.data_slice_id or context.scenario_id,
+        as_of=closed_bar_as_of(final_candle),
+        final_data_watermark=final_candle.ts_utc,
+        series=context.candle_series,
     )
 
 

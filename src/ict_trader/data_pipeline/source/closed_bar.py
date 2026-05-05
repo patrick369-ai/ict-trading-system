@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterable, AsyncIterator, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal, TypeAlias
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from ..models import Candle, CandleSeries, Timeframe
 from .base import DataSourceDataError
@@ -173,6 +173,176 @@ class ClosedBarSourceStream:
             sequence += 1
 
 
+@dataclass
+class _ClosedBarStepEmitter:
+    source_id: str
+    source_path: Path | None
+    dataset_id: str
+    series_id: UUID | None
+    series_source_id: str | None
+    open_bar_policy: ClosedBarFailurePolicy
+    duplicate_policy: ClosedBarFailurePolicy
+    sequence: int = 0
+    symbol: str | None = None
+    timeframe: Timeframe | None = None
+    previous_emitted_ts: datetime | None = None
+    seen_closed: dict[tuple[str, Timeframe, datetime], Candle] | None = None
+
+    def __post_init__(self) -> None:
+        if not self.source_id.strip():
+            raise ClosedBarSourceError("closed-bar source_id is required")
+        if not self.dataset_id.strip():
+            raise ClosedBarSourceError("closed-bar dataset_id is required")
+        _validate_policy(self.open_bar_policy, "open_bar_policy")
+        _validate_policy(self.duplicate_policy, "duplicate_policy")
+        if self.seen_closed is None:
+            self.seen_closed = {}
+
+    def emit(self, candle: Candle) -> ClosedBarSourceStep | None:
+        self._validate_identity(candle)
+        key = _candle_key(candle)
+        assert self.seen_closed is not None
+        if key in self.seen_closed:
+            existing = self.seen_closed[key]
+            if self.duplicate_policy == "skip" and candle == existing:
+                return None
+            if self.duplicate_policy == "skip":
+                raise ClosedBarSourceError(
+                    "closed-bar feed conflicting duplicate candle timestamp "
+                    f"{candle.ts_utc.isoformat()}"
+                )
+            raise ClosedBarSourceError(
+                "closed-bar feed duplicate candle timestamp " f"{candle.ts_utc.isoformat()}"
+            )
+
+        if not candle.is_closed:
+            if self.open_bar_policy == "skip":
+                return None
+            raise ClosedBarSourceError(
+                "closed-bar feed encountered open candle at "
+                f"{candle.ts_utc.isoformat()} for dataset {self.dataset_id!r}"
+            )
+
+        if self.previous_emitted_ts is not None:
+            if candle.ts_utc <= self.previous_emitted_ts:
+                raise ClosedBarSourceError(
+                    "closed-bar feed candles must be strictly increasing by ts_utc"
+                )
+            expected_ts = self.previous_emitted_ts + timedelta(seconds=candle.timeframe.seconds())
+            if candle.ts_utc != expected_ts:
+                raise ClosedBarSourceError(
+                    "closed-bar feed continuity gap requires explicit session calendar "
+                    f"between {self.previous_emitted_ts.isoformat()} and "
+                    f"{candle.ts_utc.isoformat()}"
+                )
+
+        step_as_of = closed_bar_as_of(candle)
+        series_id = self._series_id(candle)
+        step = ClosedBarSourceStep(
+            sequence=self.sequence,
+            candle=candle,
+            source_id=self.source_id,
+            source_path=self.source_path,
+            dataset_id=self.dataset_id,
+            series_id=series_id,
+            series_source_id=self.series_source_id or f"{self.source_id}:{self.dataset_id}",
+            data_watermark=candle.ts_utc,
+            as_of=step_as_of,
+        )
+        self.seen_closed[key] = candle
+        self.previous_emitted_ts = candle.ts_utc
+        self.sequence += 1
+        return step
+
+    def _validate_identity(self, candle: Candle) -> None:
+        _require_utc_datetime(candle.ts_utc, "candle timestamp")
+        if self.symbol is None:
+            self.symbol = candle.symbol
+        elif candle.symbol != self.symbol:
+            raise ClosedBarSourceError(
+                "closed-bar feed candle symbol "
+                f"{candle.symbol!r} does not match feed symbol {self.symbol!r}"
+            )
+        if self.timeframe is None:
+            self.timeframe = candle.timeframe
+        elif candle.timeframe != self.timeframe:
+            raise ClosedBarSourceError(
+                "closed-bar feed candle timeframe "
+                f"{candle.timeframe.value!r} does not match feed timeframe "
+                f"{self.timeframe.value!r}"
+            )
+
+    def _series_id(self, candle: Candle) -> UUID:
+        if self.series_id is None:
+            self.series_id = uuid5(
+                NAMESPACE_URL,
+                ":".join([self.source_id, self.dataset_id, candle.symbol, candle.timeframe.value]),
+            )
+        return self.series_id
+
+
+def iter_closed_bar_source_steps_from_candles(
+    candles: Iterable[Candle],
+    *,
+    source_id: str,
+    dataset_id: str,
+    series_id: UUID | None = None,
+    series_source_id: str | None = None,
+    source_path: Path | None = None,
+    open_bar_policy: ClosedBarFailurePolicy = "fail",
+    duplicate_policy: ClosedBarFailurePolicy = "fail",
+) -> Iterator[ClosedBarSourceStep]:
+    """Convert an iterator-style candle feed into source-visible closed-bar steps.
+
+    The helper is intentionally metadata-light for future recorded-live or
+    realtime adapters that can already produce normalized ``Candle`` values.
+    It emits only accepted closed bars, so skipped forming updates do not
+    advance the runner sequence.
+    """
+
+    emitter = _ClosedBarStepEmitter(
+        source_id=source_id,
+        source_path=source_path,
+        dataset_id=dataset_id,
+        series_id=series_id,
+        series_source_id=series_source_id,
+        open_bar_policy=open_bar_policy,
+        duplicate_policy=duplicate_policy,
+    )
+    for candle in candles:
+        step = emitter.emit(candle)
+        if step is not None:
+            yield step
+
+
+async def async_iter_closed_bar_source_steps_from_candles(
+    candles: AsyncIterable[Candle],
+    *,
+    source_id: str,
+    dataset_id: str,
+    series_id: UUID | None = None,
+    series_source_id: str | None = None,
+    source_path: Path | None = None,
+    open_bar_policy: ClosedBarFailurePolicy = "fail",
+    duplicate_policy: ClosedBarFailurePolicy = "fail",
+) -> AsyncIterator[ClosedBarSourceStep]:
+    """Async variant of ``iter_closed_bar_source_steps_from_candles``."""
+
+    emitter = _ClosedBarStepEmitter(
+        source_id=source_id,
+        source_path=source_path,
+        dataset_id=dataset_id,
+        series_id=series_id,
+        series_source_id=series_source_id,
+        open_bar_policy=open_bar_policy,
+        duplicate_policy=duplicate_policy,
+    )
+    async for candle in candles:
+        step = emitter.emit(candle)
+        if step is not None:
+            yield step
+
+
 def closed_bar_as_of(candle: Candle) -> datetime:
     """Return the earliest contract-visible observation time for a closed bar."""
 
@@ -213,5 +383,7 @@ __all__ = [
     "ClosedBarSourceError",
     "ClosedBarSourceStep",
     "ClosedBarSourceStream",
+    "async_iter_closed_bar_source_steps_from_candles",
     "closed_bar_as_of",
+    "iter_closed_bar_source_steps_from_candles",
 ]

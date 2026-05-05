@@ -4,10 +4,13 @@ from importlib import import_module
 from typing import Any
 
 from .closed_bar_adapter import (
+    async_m1_closed_bar_inputs_from_source_steps,
     m1_closed_bar_as_of,
     m1_closed_bar_input_from_candle,
+    m1_closed_bar_input_from_source_step,
     m1_closed_bar_inputs_from_candles,
     m1_closed_bar_inputs_from_source_steps,
+    m1_closed_bar_inputs_from_source_stream,
 )
 from .observability import (
     ReplayAuditSummary,
@@ -64,10 +67,13 @@ __all__ = [
     "ReplayStageSummary",
     "build_replay_audit_summary",
     "compare_pseudo_live_final_boundary",
+    "async_m1_closed_bar_inputs_from_source_steps",
     "m1_closed_bar_as_of",
     "m1_closed_bar_input_from_candle",
+    "m1_closed_bar_input_from_source_step",
     "m1_closed_bar_inputs_from_candles",
     "m1_closed_bar_inputs_from_source_steps",
+    "m1_closed_bar_inputs_from_source_stream",
     "project_m1_replay_business_boundary",
     "run_entry_setup_smoke",
 ]

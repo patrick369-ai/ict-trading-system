@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import AsyncIterable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -146,6 +146,13 @@ class M1BarDrivenRunResult(BaseModel):
         return self.results[-1]
 
 
+@dataclass
+class _PseudoLiveRunState:
+    closed_history: list[Candle] = field(default_factory=list)
+    seen_keys: set[tuple[str, Timeframe, datetime]] = field(default_factory=set)
+    expected_sequence: int = 0
+
+
 @dataclass(frozen=True)
 class M1BarDrivenRunner:
     """Thin orchestration entrypoint for closed-bar M1 replay.
@@ -185,51 +192,59 @@ class M1BarDrivenRunner:
     def run_pseudo_live(self, steps: Iterable[M1ClosedBarInput]) -> M1BarDrivenRunResult:
         """Process explicit pseudo-live closed-bar steps without future leakage."""
 
-        closed_history: list[Candle] = []
-        seen_keys: set[tuple[str, Timeframe, datetime]] = set()
-        expected_sequence = 0
+        state = _PseudoLiveRunState()
         results: list[M1BarDrivenCandleResult] = []
         for step in steps:
-            step_error = _closed_bar_input_contract_error(step, expected_sequence)
-            if step_error is not None:
-                results.append(
-                    self._build_result(
-                        candle=step.candle,
-                        failure_stage=ReplayStage.DATA,
-                        skip_reason=_skip_reason(ReplayStage.DATA, step_error),
-                    )
-                )
-                continue
-
-            key = _candle_key(step.candle)
-            if key in seen_keys:
-                results.append(
-                    self._build_result(
-                        candle=step.candle,
-                        failure_stage=ReplayStage.DATA,
-                        skip_reason=_skip_reason(
-                            ReplayStage.DATA,
-                            (
-                                "duplicate closed Candle timestamp "
-                                f"{step.candle.ts_utc.isoformat()}"
-                            ),
-                        ),
-                    )
-                )
-                continue
-
-            result = self.process_candle(
-                step.candle,
-                history=tuple(closed_history),
-                expected_data_watermark=step.data_watermark,
-                expected_as_of=step.as_of,
-            )
-            results.append(result)
-            if step.candle.is_closed and result.failure_stage != ReplayStage.DATA:
-                closed_history.append(step.candle)
-                seen_keys.add(key)
-                expected_sequence += 1
+            results.append(self._process_pseudo_live_step(step, state))
         return M1BarDrivenRunResult(results=tuple(results))
+
+    async def run_pseudo_live_async(
+        self,
+        steps: AsyncIterable[M1ClosedBarInput],
+    ) -> M1BarDrivenRunResult:
+        """Async variant of ``run_pseudo_live`` for recorded-live style feeds."""
+
+        state = _PseudoLiveRunState()
+        results: list[M1BarDrivenCandleResult] = []
+        async for step in steps:
+            results.append(self._process_pseudo_live_step(step, state))
+        return M1BarDrivenRunResult(results=tuple(results))
+
+    def _process_pseudo_live_step(
+        self,
+        step: M1ClosedBarInput,
+        state: _PseudoLiveRunState,
+    ) -> M1BarDrivenCandleResult:
+        step_error = _closed_bar_input_contract_error(step, state.expected_sequence)
+        if step_error is not None:
+            return self._build_result(
+                candle=step.candle,
+                failure_stage=ReplayStage.DATA,
+                skip_reason=_skip_reason(ReplayStage.DATA, step_error),
+            )
+
+        key = _candle_key(step.candle)
+        if key in state.seen_keys:
+            return self._build_result(
+                candle=step.candle,
+                failure_stage=ReplayStage.DATA,
+                skip_reason=_skip_reason(
+                    ReplayStage.DATA,
+                    ("duplicate closed Candle timestamp " f"{step.candle.ts_utc.isoformat()}"),
+                ),
+            )
+
+        result = self.process_candle(
+            step.candle,
+            history=tuple(state.closed_history),
+            expected_data_watermark=step.data_watermark,
+            expected_as_of=step.as_of,
+        )
+        if step.candle.is_closed and result.failure_stage != ReplayStage.DATA:
+            state.closed_history.append(step.candle)
+            state.seen_keys.add(key)
+            state.expected_sequence += 1
+        return result
 
     def process_candle(
         self,

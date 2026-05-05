@@ -13,7 +13,9 @@ from .source.closed_bar import (
     ClosedBarSourceError,
     ClosedBarSourceStep,
     ClosedBarSourceStream,
+    async_iter_closed_bar_source_steps_from_candles,
     closed_bar_as_of,
+    iter_closed_bar_source_steps_from_candles,
 )
 from .source.local_historical import (
     LocalHistoricalBarStream,
@@ -72,7 +74,9 @@ __all__ = [
     "TVMCPDataSource",
     "Timeframe",
     "aggregate_batch",
+    "async_iter_closed_bar_source_steps_from_candles",
     "bucket_start",
     "closed_bar_as_of",
+    "iter_closed_bar_source_steps_from_candles",
     "update_realtime",
 ]
