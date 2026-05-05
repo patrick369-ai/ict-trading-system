@@ -2,7 +2,7 @@
 
 Date: 2026-05-05
 
-Status: Draft v30 through `INN-114`; twenty-first-batch quasi-realtime closed-bar entry route planned
+Status: Draft v31 through `INN-117`; twenty-first-batch source-agnostic closed-bar entry closure recorded
 
 本文记录 M1 replay gate 的常用运行方式、失败阶段定位和 Multica issue 状态恢复规则。
 仓库文档是领域事实来源；Multica issue 只承载任务状态和交付沟通。
@@ -32,18 +32,40 @@ INN-114 Lead governance / contract guard
   -> INN-117 QA closure / runbook / regression matrix
 ```
 
-Current activation state at `INN-114` planning:
+Current closure state at 2026-05-05 09:34 CST:
 
 | Issue | Owner | Status | Runbook role |
 | --- | --- | --- | --- |
-| `INN-114` | `ict-architecture-lead` | `in_progress` | writes route, no-go, dependency order and CCR judgment |
-| `INN-115` | `ict-trading-flow` | `in_progress` | proves fake / async / iterator closed-bar feed can enter existing `ClosedBarSourceStep` / `M1ClosedBarInput` / `run_pseudo_live()` path |
-| `INN-116` | `ict-qa-replay` / Data | `in_progress` | read-only local multisymbol M1 data inventory and fixture candidate boundary |
-| `INN-117` | `ict-qa-replay` | `backlog` | final acceptance / runbook / regression closure after upstream review / merge or blocker |
+| `INN-114` | `ict-architecture-lead` | done, merged at `feef83a` | route, no-go, dependency order and CCR judgment |
+| `INN-115` | `ict-trading-flow` | done, merged at `fe7d8f7` | source-agnostic iterator / async closed-bar feed into existing `ClosedBarSourceStep` / `M1ClosedBarInput` / `run_pseudo_live()` path |
+| `INN-116` | `ict-qa-replay` / Data | done, read-only | local multisymbol M1 data inventory and fixture candidate boundary |
+| `INN-117` | `ict-qa-replay` / Main Session fallback | closed by Main Session fallback | final acceptance / runbook / regression closure after QA agent run failed on Multica usage limit |
 
-第 21 批不定义新的默认 readiness command。`INN-117` 才能在 Flow / Data/QA 结果明确后写入
-final focused regression matrix。临时恢复基线仍是第二十批 `INN-113` closure command；任何新增
-entry bridge gate 必须叠加在现有 closed-bar runner boundary 上，而不是替换它。
+`INN-117` activation attempted at 2026-05-05 09:33 CST, but the assigned Multica QA agent failed
+before work with a usage-limit runtime error. Main Session Codex performed only the narrow closure:
+review upstream outcomes, run focused regression, update runbook / acceptance / work-order state,
+and keep realtime / broker / production no-go intact.
+
+Final twenty-first-batch focused regression command:
+
+```bash
+PYTHONPATH=src:. python -m pytest tests/unit/data_pipeline/test_local_historical_bar_stream.py tests/unit/replay/test_bar_driven_runner.py tests/unit/replay/test_entry_setup_smoke.py tests/unit/market_structure/test_detector_stack.py tests/unit/market_state/test_detector_backed_hydration.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_entry_setup_smoke_gate.py tests/acceptance/test_m1_real_historical_setup_validation_gate.py -q
+```
+
+Latest local verification during 2026-05-05 09:29 CST session: `123 passed in 37.14s`, with no
+`asyncio_mode` unknown config warning after installing `pytest-asyncio 1.3.0` in the active Python
+environment.
+
+Additional `INN-115` review verification:
+
+- `PYTHONPATH=src:. python -m pytest tests/unit/replay/test_bar_driven_runner.py tests/unit/replay/test_entry_setup_smoke.py tests/unit/data_pipeline/test_local_historical_bar_stream.py -q`
+  -> `70 passed`
+- `PYTHONPATH=src:. python -m pytest tests/acceptance/test_m1_real_historical_setup_validation_gate.py::test_real_historical_setup_evidence_dataset_reaches_review tests/acceptance/test_m1_entry_setup_smoke_gate.py -q`
+  -> `14 passed`
+- `python -m compileall -q src/ict_trader/data_pipeline src/ict_trader/replay tests/unit/replay/test_bar_driven_runner.py`
+  -> passed
+- pre-commit on `fe7d8f7`: ruff, ruff-format, mypy, whitespace, EOF, large-file and private-key
+  hooks passed.
 
 Flow go / no-go:
 
@@ -64,9 +86,10 @@ Data/QA go / no-go:
 
 QA closure gate:
 
-- `INN-117` must remain backlog until Main Session confirms `INN-114`, `INN-115` and `INN-116`
-  outcomes. If upstream raises a contract blocker, QA records the blocker / deferred policy rather
-  than manufacturing readiness.
+- `INN-117` was held in backlog until Main Session confirmed `INN-114`, `INN-115` and `INN-116`
+  outcomes. Its later activation failed before work on a Multica runtime usage-limit error, so
+  Main Session handled only this documentation / regression closure. If a future upstream raises a
+  contract blocker, QA records the blocker / deferred policy rather than manufacturing readiness.
 - `pytest-asyncio` should remain installed in the local environment; if `asyncio_mode` warning
   reappears, report the missing plugin/environment mismatch rather than removing pytest config.
 
@@ -86,9 +109,10 @@ No-go summary for the whole batch:
 PYTHONPATH=src:. python -m pytest tests/unit/data_pipeline/test_local_historical_bar_stream.py tests/unit/replay/test_bar_driven_runner.py tests/unit/replay/test_entry_setup_smoke.py tests/unit/market_structure/test_detector_stack.py tests/unit/market_state/test_detector_backed_hydration.py tests/acceptance/test_m1_local_historical_data_ingestion_gate.py tests/acceptance/test_m1_entry_setup_smoke_gate.py tests/acceptance/test_m1_real_historical_setup_validation_gate.py -q
 ```
 
-Latest `INN-113` local verification during 2026-05-04 23:01 CST session:
-this command passed with `120 passed, 1 warning`。保留的 warning 是既有
-`PytestConfigWarning: Unknown config option: asyncio_mode`。
+Latest post-fix verification of this surface during 2026-05-05 09:29 CST session:
+the command passed with `123 passed` and no `asyncio_mode` warning. The older 2026-05-04
+`120 passed, 1 warning` baseline reflected a missing `pytest-asyncio` plugin in the active
+environment, not a reason to remove `[tool.pytest.ini_options].asyncio_mode`.
 
 该 command 覆盖第二十批 closure surface：
 

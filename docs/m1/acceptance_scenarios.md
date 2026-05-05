@@ -2,7 +2,7 @@
 
 Date: 2026-05-05
 
-Status: Draft v30 through `INN-114`; twenty-first-batch quasi-realtime closed-bar entry route planned
+Status: Draft v31 through `INN-117`; twenty-first-batch source-agnostic closed-bar entry closure recorded
 
 本文记录 M1 replay acceptance scenario。Multica issue 可以说明任务状态，但可复用的验收口径必须回写到仓库。
 
@@ -2480,6 +2480,12 @@ Forbidden:
 
 Related issues: `INN-114`, `INN-115`, `INN-116`, `INN-117`
 
+Status at 2026-05-05 09:34 CST: closure recorded. `INN-114` was merged at `feef83a`,
+`INN-115` was merged at `fe7d8f7`, and `INN-116` completed as a read-only local data inventory.
+`INN-117` was activated but the assigned QA agent failed before work because of a Multica runtime
+usage-limit error; Main Session Codex performed only the narrow QA closure and did not expand
+runtime scope.
+
 Purpose:
 
 第二十一批的 acceptance 目标是在第二十批 NQ / ES / YM explicit setup evidence direct /
@@ -2514,21 +2520,22 @@ INN-114 Lead governance / contract guard
 separate. `INN-117` must wait for Main Session Codex to review / merge or explicitly record blockers
 for `INN-114`, `INN-115` and `INN-116`.
 
-Planned acceptance surface:
+Final acceptance surface:
 
-- `INN-115` should prove that a fake / in-memory async generator or iterator-style closed-bar feed
-  can emit existing `ClosedBarSourceStep` or mapped `M1ClosedBarInput` without changing runner
-  semantics.
-- Flow negative coverage must include at least one open / forming bar, duplicate, stale sequence,
-  stale watermark, `as_of` before close or snapshot lookahead guard.
-- At least one current fixture or NQ / ES / YM explicit setup evidence dataset should preserve a
-  clear `run_pseudo_live()` validation path. If `INN-115` only adds helper-level unit coverage,
-  `INN-117` must decide whether acceptance needs a broader probe.
-- `INN-116` must record local data inventory and fixture candidate boundary only: target symbol,
-  file existence, row count / time range, symbol field, quality observations, currently reusable
-  NQ / ES / YM datasets and missing target instruments.
-- `INN-117` must record final focused regression command, manual probes, negative probes and no-go
-  metadata after upstream outcomes are known.
+- `INN-115` added iterator and async `Candle` feed helpers that emit existing
+  `ClosedBarSourceStep`, map to existing `M1ClosedBarInput`, and enter
+  `M1BarDrivenRunner.run_pseudo_live()` / `run_pseudo_live_async()` without changing runner
+  business semantics.
+- Flow negative coverage includes an open / forming bar default fail-closed path and explicit
+  `open_bar_policy="skip"` behavior where skipped updates do not advance runner sequence.
+- Source-agnostic `ClosedBarSourceStream` coverage preserves ES explicit setup evidence reaching
+  `TradeReview`, and the full focused regression matrix keeps NQ / ES / YM explicit setup evidence
+  covered.
+- `INN-116` recorded local data inventory and fixture candidate boundary only: NQ / ES / YM raw
+  M1 files exist locally; MNQ / MES / MYM / GC / MGC / SI / SIL / CL / MCL target raw files were
+  not present under `/mnt/c/Users/Patrick/Downloads/`.
+- Final focused regression command is recorded in `docs/m1/runbook.md`; latest result is
+  `123 passed` with no `asyncio_mode` warning in the active environment.
 - `pytest-asyncio` environment handling belongs to QA/reporting. If `asyncio_mode` warning
   reappears, the expected resolution is to report missing `pytest-asyncio` / environment mismatch,
   not to remove pytest config or weaken async tests.
