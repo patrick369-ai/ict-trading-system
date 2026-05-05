@@ -30,6 +30,19 @@ class ExecutionSource(StrEnum):
     BROKER = "broker"
 
 
+class ExecutionIntentPhase(StrEnum):
+    ENTRY = "entry"
+    EXIT = "exit"
+
+
+class ExecutionExitReason(StrEnum):
+    SL_HIT = "sl_hit"
+    TP1_HIT = "tp1_hit"
+    TP2_HIT = "tp2_hit"
+    TRAILING_SL = "trailing_sl"
+    EOD_FORCE_CLOSE = "eod_force_close"
+
+
 class ExecutionReport(BaseModel):
     """Contract-facing report from replay, paper-sim, or future broker execution."""
 
@@ -49,6 +62,9 @@ class ExecutionReport(BaseModel):
     slippage: Decimal | None = None
     rejection_reasons: list[str] = Field(default_factory=list)
     raw_ref: EntityRef | None = None
+    intent_phase: ExecutionIntentPhase = ExecutionIntentPhase.ENTRY
+    exit_reason: ExecutionExitReason | None = None
+    triggered_by: EntityRef | None = None
 
     @field_validator("reported_at", "filled_at")
     @classmethod
@@ -120,6 +136,40 @@ class ExecutionReport(BaseModel):
             if self.raw_ref.context == "broker":
                 raise ValueError("replay/paper_sim ExecutionReport raw_ref cannot be broker")
 
+        if self.intent_phase == ExecutionIntentPhase.ENTRY:
+            if self.exit_reason is not None:
+                raise ValueError(
+                    "entry-phase ExecutionReport cannot include exit_reason"
+                )
+            if self.triggered_by is not None:
+                raise ValueError(
+                    "entry-phase ExecutionReport cannot include triggered_by"
+                )
+        else:
+            if self.exit_reason is None:
+                raise ValueError("exit-phase ExecutionReport requires exit_reason")
+            if self.triggered_by is None:
+                raise ValueError("exit-phase ExecutionReport requires triggered_by")
+            if self.triggered_by.kind != "candle":
+                raise ValueError(
+                    "exit-phase ExecutionReport triggered_by must reference a candle"
+                )
+            if self.triggered_by.context != "market_data":
+                raise ValueError(
+                    "exit-phase ExecutionReport triggered_by must use market_data context"
+                )
+            if self.status not in {
+                ExecutionReportStatus.FILLED,
+                ExecutionReportStatus.PARTIALLY_FILLED,
+            }:
+                raise ValueError(
+                    "exit-phase ExecutionReport status must be filled or partially_filled"
+                )
+            if self.source == ExecutionSource.BROKER:
+                raise ValueError(
+                    "exit-phase ExecutionReport source=broker requires a future CCR"
+                )
+
         return self
 
     @property
@@ -127,4 +177,10 @@ class ExecutionReport(BaseModel):
         return EntityRef(kind="execution_report", id=self.id, context="execution")
 
 
-__all__ = ["ExecutionReport", "ExecutionReportStatus", "ExecutionSource"]
+__all__ = [
+    "ExecutionExitReason",
+    "ExecutionIntentPhase",
+    "ExecutionReport",
+    "ExecutionReportStatus",
+    "ExecutionSource",
+]
