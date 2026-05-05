@@ -1,6 +1,6 @@
 providers:
-  primary: anthropic
-  fallback_chain: [anthropic_backup, gemini]
+  primary: deepseek
+  fallback_chain: [anthropic_primary, anthropic_backup, gemini]
 
 routing:
   weekly_bias: opus
@@ -12,7 +12,7 @@ routing:
 
 caching:
   enabled: true
-  keep_alive_interval_seconds: 240  # 4 分钟 keep-alive
+  keep_alive_interval_seconds: 240  # 4 分钟 keep-alive (Anthropic ephemeral cache)
 
 timeout_seconds: 30
 max_retries: 3

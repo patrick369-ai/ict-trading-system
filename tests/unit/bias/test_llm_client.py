@@ -39,7 +39,7 @@ from ict_trader.adapters.llm.client import (
 def _make_config(*, max_retries: int = 3) -> LLMConfig:
     return LLMConfig(
         providers=LLMProviderConfig(
-            primary="anthropic",
+            primary="anthropic_primary",
             fallback_chain=["anthropic_backup", "gemini"],
         ),
         routing={
@@ -96,12 +96,21 @@ def _spy_provider(
             raise error(f"{name} simulated failure")
         return LLMResponse(text=text, model=model, provider=name)
 
-    entry = _ProviderEntry(
-        name=name,
-        call=_fake_call,
-        api_key=api_key,
-        anthropic_model_tier_map=dict(_ANTHROPIC_MODEL_MAP) if is_anthropic else {},
-    )
+    if is_anthropic:
+        entry = _ProviderEntry(
+            name=name,
+            call=_fake_call,
+            api_key=api_key,
+            default_model=_ANTHROPIC_MODEL_MAP["sonnet"],
+            tier_model_map=dict(_ANTHROPIC_MODEL_MAP),
+        )
+    else:
+        entry = _ProviderEntry(
+            name=name,
+            call=_fake_call,
+            api_key=api_key,
+            default_model=_GEMINI_FALLBACK_MODEL,
+        )
     return entry, calls
 
 
@@ -263,8 +272,8 @@ def test_llm_config_load_from_yaml(tmp_path: Any) -> None:
     yaml_path.write_text(
         """
 providers:
-  primary: anthropic
-  fallback_chain: [anthropic_backup, gemini]
+  primary: deepseek
+  fallback_chain: [anthropic_primary, anthropic_backup, gemini]
 
 routing:
   weekly_bias: opus
@@ -280,15 +289,23 @@ max_retries: 3
         encoding="utf-8",
     )
     cfg = LLMConfig.from_yaml(yaml_path)
-    assert cfg.providers.primary == "anthropic"
-    assert cfg.providers.fallback_chain == ["anthropic_backup", "gemini"]
+    assert cfg.providers.primary == "deepseek"
+    assert cfg.providers.fallback_chain == [
+        "anthropic_primary",
+        "anthropic_backup",
+        "gemini",
+    ]
     assert cfg.routing["daily_bias"] == "sonnet"
     assert cfg.timeout_seconds == 30
     assert cfg.max_retries == 3
 
 
 def test_real_project_llm_yaml_loads() -> None:
-    """The actual ``config/llm.yaml`` shipped in repo must validate."""
+    """The actual ``config/llm.yaml`` shipped in repo must validate.
+
+    Per spec §4.3 the M2 chain is DeepSeek primary + Anthropic
+    primary/backup + Gemini fallback.
+    """
     from pathlib import Path
 
     repo_root = Path(__file__).resolve().parents[3]
@@ -296,5 +313,8 @@ def test_real_project_llm_yaml_loads() -> None:
     cfg = LLMConfig.from_yaml(cfg_path)
     # daily_bias routing must be present & map to sonnet (per CLAUDE.md guidance)
     assert cfg.routing["daily_bias"] == "sonnet"
+    # M2 spec §4.3: DeepSeek primary, Anthropic + Gemini in fallback chain.
+    assert cfg.providers.primary == "deepseek"
+    assert "anthropic_primary" in cfg.providers.fallback_chain
     assert "anthropic_backup" in cfg.providers.fallback_chain
     assert "gemini" in cfg.providers.fallback_chain
