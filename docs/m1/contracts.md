@@ -545,10 +545,34 @@ RiskDecision
   decided_at: datetime
   rejection_reasons: list[str]
   account_risk_pct: Decimal | None
-  position_size: Decimal | None
-  max_loss_amount: Decimal | None
+  position_size: Decimal | None      # integer contracts (floored), not a ratio
+  max_loss_amount: Decimal | None    # account currency at risk if SL hit
   notes: list[str]
 ```
+
+#### 6.3.1 Sizing Algorithm (M2 minimum)
+
+`evaluate_trade_candidate` 计算 `position_size` 的强制公式：
+
+```text
+max_loss_amount     = account_equity * (max_risk_pct_per_trade / 100)
+sl_distance_points  = abs(entry_price - stop_price)        # = TradeCandidate.risk_per_unit
+sl_dollar_per_unit  = sl_distance_points * point_value     # account currency at risk per 1 contract
+position_size       = floor(max_loss_amount / sl_dollar_per_unit)   # integer contracts, ≥ 0
+```
+
+铁则：
+
+- `position_size` 必须是 **integer contracts**（`floor`），不是点数 / ratio / dollar amount。
+- `position_size` 计算必须乘 `point_value`（账户货币 per point per contract）。否则把 price-point distance 当 dollar distance 是数学错误，下游 `OrderIntent.quantity` 不可信。
+- `position_size = 0`（risk 太小或 SL 距离太大装不下 1 张合约）→ `RiskDecision.status = "rejected"`，`rejection_reasons` 含 `"position_size floored to 0"`。
+- `point_value` 由调用方显式提供（`InstrumentMetadata` registry 由 `CCR-0004` 治理；CCR 未 accept 前 evaluator 接受 caller 传入或回落到内置 default）。
+- 内置 default：`point_value = Decimal("2")`（MNQ micro futures, $2 per point per contract — 标准 paper / 小账户 ICT 实例）；big NQ traders 显式传 `Decimal("20")`；其他品种调用方必须显式传值。
+- `max_loss_amount` 字段为 account-currency 美元数（例：100k 账户 × 1% = $1000）；不是 ratio / not pct。
+
+`account_equity` 当前由 caller 提供（默认 `Decimal("100000")`）；live broker 接入后从 broker account snapshot 拉。M2 sizing 不要求 caller 实现 broker pull，但 `account_equity` 不再被视为不可改的常量。
+
+`RiskDecision.status != "approved"` 时不得生成 `status="ready"` 或 `status="submitted"` 的 `OrderIntent`。
 
 ### 6.4 OrderIntent
 
