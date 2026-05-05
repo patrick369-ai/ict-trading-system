@@ -15,7 +15,12 @@ from ..core import SetupModel
 from ..data_pipeline.aggregator import bucket_start
 from ..data_pipeline.models import Candle, Timeframe
 from ..entry_engine.models import TradeCandidate
-from ..execution_engine import DeterministicPaperSimExecutor, ExecutionReport
+from ..execution_engine import (
+    DeterministicPaperSimExecutor,
+    ExecutionReport,
+    OpenPositionView,
+    PostFillBarStepMonitor,
+)
 from ..execution_engine.models import ExecutionReportStatus
 from ..market_state.models import MarketStateSnapshot
 from ..market_structure.models import EntityRef, EventFamily, EventStatus, MarketStructureEvent
@@ -33,6 +38,7 @@ from ..trade_manager import (
     PositionState,
     PositionStatus,
     TradeReview,
+    apply_execution_report_to_position_state,
     build_position_state_from_execution_report,
     build_trade_review_skeleton,
 )
@@ -111,7 +117,17 @@ class M1ClosedBarInput(BaseModel):
 
 
 class M1BarDrivenCandleResult(BaseModel):
-    """Stable per-bar result envelope for M1 replay orchestration."""
+    """Stable per-bar result envelope for M1 replay orchestration.
+
+    ``execution_report`` is the entry-phase ``ExecutionReport`` produced by the
+    paper-sim executor for this bar (or ``None`` when no entry fired).
+    ``exit_execution_reports`` lists post-fill exit-phase reports produced by
+    ``PostFillBarStepMonitor`` for this bar in priority order. ``position_state``
+    is the terminal state for this bar after entry + any exit reports apply.
+    ``post_fill_position_states`` is the ordered tuple of ``PositionState``
+    snapshots for every position the monitor touched on this bar (including
+    cross-bar ``open`` / ``partial`` positions opened on earlier bars).
+    """
 
     model_config = ConfigDict(frozen=True)
 
@@ -130,6 +146,8 @@ class M1BarDrivenCandleResult(BaseModel):
     failure_stage: ReplayStage | None = None
     skip_reason: str | None = None
     flow_rejection_reasons: list[str] = Field(default_factory=list)
+    exit_execution_reports: tuple[ExecutionReport, ...] = ()
+    post_fill_position_states: tuple[PositionState, ...] = ()
 
 
 class M1BarDrivenRunResult(BaseModel):
@@ -153,6 +171,46 @@ class _PseudoLiveRunState:
     expected_sequence: int = 0
 
 
+@dataclass
+class _ManagedPosition:
+    """Cross-bar state for one ``open`` / ``partial`` position."""
+
+    order_intent: OrderIntent
+    risk_decision: RiskDecision
+    position_state: PositionState
+    entry_filled_quantity: Decimal
+    exit_filled_total: Decimal = Decimal("0")
+    tp1_partial_filled: bool = False
+
+
+@dataclass
+class _OpenPositionsState:
+    """Cross-bar ``open`` / ``partial`` position registry consumed by the monitor."""
+
+    by_order_intent_id: dict[UUID, _ManagedPosition] = field(default_factory=dict)
+
+
+@dataclass
+class _ProcessCandleContext:
+    """Mutable accumulator for one ``process_candle`` invocation."""
+
+    candle: Candle
+    snapshot: MarketStateSnapshot | None = None
+    plan: TradingPlan | None = None
+    setup_decision: SetupDecision | None = None
+    trade_candidate: TradeCandidate | None = None
+    risk_decision: RiskDecision | None = None
+    order_intent: OrderIntent | None = None
+    execution_report: ExecutionReport | None = None
+    position_state: PositionState | None = None
+    trade_review: TradeReview | None = None
+    failure_stage: ReplayStage | None = None
+    skip_reason: str | None = None
+    flow_rejection_reasons: list[str] = field(default_factory=list)
+    exit_execution_reports: tuple[ExecutionReport, ...] = ()
+    post_fill_position_states: tuple[PositionState, ...] = ()
+
+
 @dataclass(frozen=True)
 class M1BarDrivenRunner:
     """Thin orchestration entrypoint for closed-bar M1 replay.
@@ -172,6 +230,8 @@ class M1BarDrivenRunner:
     paper_executor: DeterministicPaperSimExecutor = field(
         default_factory=DeterministicPaperSimExecutor
     )
+    post_fill_monitor: PostFillBarStepMonitor | None = None
+    point_value: Decimal | None = None
     account_equity: Decimal | None = Decimal("100000")
     open_positions: int = 0
     current_daily_loss_pct: Decimal = Decimal("0")
@@ -181,9 +241,14 @@ class M1BarDrivenRunner:
         """Process a finite candle stream one bar at a time."""
 
         closed_history: list[Candle] = []
+        positions_state = _OpenPositionsState()
         results: list[M1BarDrivenCandleResult] = []
         for candle in candles:
-            result = self.process_candle(candle, history=tuple(closed_history))
+            result = self.process_candle(
+                candle,
+                history=tuple(closed_history),
+                open_positions_state=positions_state,
+            )
             results.append(result)
             if candle.is_closed and result.failure_stage != ReplayStage.DATA:
                 closed_history.append(candle)
@@ -193,9 +258,12 @@ class M1BarDrivenRunner:
         """Process explicit pseudo-live closed-bar steps without future leakage."""
 
         state = _PseudoLiveRunState()
+        positions_state = _OpenPositionsState()
         results: list[M1BarDrivenCandleResult] = []
         for step in steps:
-            results.append(self._process_pseudo_live_step(step, state))
+            results.append(
+                self._process_pseudo_live_step(step, state, positions_state)
+            )
         return M1BarDrivenRunResult(results=tuple(results))
 
     async def run_pseudo_live_async(
@@ -205,15 +273,19 @@ class M1BarDrivenRunner:
         """Async variant of ``run_pseudo_live`` for recorded-live style feeds."""
 
         state = _PseudoLiveRunState()
+        positions_state = _OpenPositionsState()
         results: list[M1BarDrivenCandleResult] = []
         async for step in steps:
-            results.append(self._process_pseudo_live_step(step, state))
+            results.append(
+                self._process_pseudo_live_step(step, state, positions_state)
+            )
         return M1BarDrivenRunResult(results=tuple(results))
 
     def _process_pseudo_live_step(
         self,
         step: M1ClosedBarInput,
         state: _PseudoLiveRunState,
+        open_positions_state: _OpenPositionsState | None = None,
     ) -> M1BarDrivenCandleResult:
         step_error = _closed_bar_input_contract_error(step, state.expected_sequence)
         if step_error is not None:
@@ -239,6 +311,7 @@ class M1BarDrivenRunner:
             history=tuple(state.closed_history),
             expected_data_watermark=step.data_watermark,
             expected_as_of=step.as_of,
+            open_positions_state=open_positions_state,
         )
         if step.candle.is_closed and result.failure_stage != ReplayStage.DATA:
             state.closed_history.append(step.candle)
@@ -253,6 +326,7 @@ class M1BarDrivenRunner:
         history: tuple[Candle, ...] = (),
         expected_data_watermark: datetime | None = None,
         expected_as_of: datetime | None = None,
+        open_positions_state: _OpenPositionsState | None = None,
     ) -> M1BarDrivenCandleResult:
         """Process one candle and return a traceable result envelope."""
 
@@ -272,222 +346,296 @@ class M1BarDrivenRunner:
             )
 
         closed_candles = (*history, candle)
+        ctx = _ProcessCandleContext(candle=candle)
         try:
-            snapshot = self.snapshot_provider(candle, closed_candles)
+            ctx.snapshot = self.snapshot_provider(candle, closed_candles)
         except Exception as exc:  # pragma: no cover - defensive fail-closed guard
-            return self._build_result(
-                candle=candle,
-                failure_stage=ReplayStage.SNAPSHOT,
-                skip_reason=_skip_reason(
-                    ReplayStage.SNAPSHOT,
-                    f"snapshot provider raised {exc.__class__.__name__}: {exc}",
-                ),
+            ctx.failure_stage = ReplayStage.SNAPSHOT
+            ctx.skip_reason = _skip_reason(
+                ReplayStage.SNAPSHOT,
+                f"snapshot provider raised {exc.__class__.__name__}: {exc}",
             )
-        if snapshot is None:
-            return self._build_result(
-                candle=candle,
-                failure_stage=ReplayStage.SNAPSHOT,
-                skip_reason=_skip_reason(ReplayStage.SNAPSHOT, "snapshot provider returned None"),
+            return self._finalize(ctx, open_positions_state)
+        if ctx.snapshot is None:
+            ctx.failure_stage = ReplayStage.SNAPSHOT
+            ctx.skip_reason = _skip_reason(
+                ReplayStage.SNAPSHOT, "snapshot provider returned None"
             )
+            return self._finalize(ctx, open_positions_state)
 
         snapshot_error = _snapshot_contract_error(
-            snapshot,
+            ctx.snapshot,
             candle,
             required_timeframes=self.required_snapshot_timeframes,
             expected_data_watermark=expected_data_watermark,
             expected_as_of=expected_as_of,
         )
         if snapshot_error is not None:
-            return self._build_result(
-                candle=candle,
-                snapshot=snapshot,
-                failure_stage=ReplayStage.SNAPSHOT,
-                skip_reason=_skip_reason(ReplayStage.SNAPSHOT, snapshot_error),
-            )
+            ctx.failure_stage = ReplayStage.SNAPSHOT
+            ctx.skip_reason = _skip_reason(ReplayStage.SNAPSHOT, snapshot_error)
+            return self._finalize(ctx, open_positions_state)
 
         try:
-            plan = self.plan_provider(snapshot)
+            ctx.plan = self.plan_provider(ctx.snapshot)
         except Exception as exc:  # pragma: no cover - defensive fail-closed guard
-            return self._build_result(
-                candle=candle,
-                snapshot=snapshot,
-                failure_stage=ReplayStage.PLAN,
-                skip_reason=_skip_reason(
-                    ReplayStage.PLAN,
-                    f"plan provider raised {exc.__class__.__name__}: {exc}",
-                ),
+            ctx.failure_stage = ReplayStage.PLAN
+            ctx.skip_reason = _skip_reason(
+                ReplayStage.PLAN,
+                f"plan provider raised {exc.__class__.__name__}: {exc}",
             )
-        if plan is None:
-            return self._build_result(
-                candle=candle,
-                snapshot=snapshot,
-                failure_stage=ReplayStage.PLAN,
-                skip_reason=_skip_reason(ReplayStage.PLAN, "TradingPlan is required"),
-                flow_rejection_reasons=["TradingPlan is required"],
-            )
+            return self._finalize(ctx, open_positions_state)
+        if ctx.plan is None:
+            ctx.failure_stage = ReplayStage.PLAN
+            ctx.skip_reason = _skip_reason(ReplayStage.PLAN, "TradingPlan is required")
+            ctx.flow_rejection_reasons = ["TradingPlan is required"]
+            return self._finalize(ctx, open_positions_state)
 
-        plan_error = _plan_contract_error(plan, snapshot)
+        plan_error = _plan_contract_error(ctx.plan, ctx.snapshot)
         if plan_error is not None:
-            return self._build_result(
-                candle=candle,
-                snapshot=snapshot,
-                plan=plan,
-                failure_stage=ReplayStage.PLAN,
-                skip_reason=_skip_reason(ReplayStage.PLAN, plan_error),
-            )
+            ctx.failure_stage = ReplayStage.PLAN
+            ctx.skip_reason = _skip_reason(ReplayStage.PLAN, plan_error)
+            return self._finalize(ctx, open_positions_state)
 
         try:
-            flow_result = self._run_flow(snapshot, plan)
+            flow_result = self._run_flow(ctx.snapshot, ctx.plan)
         except Exception as exc:  # pragma: no cover - defensive fail-closed guard
-            return self._build_result(
-                candle=candle,
-                snapshot=snapshot,
-                plan=plan,
-                failure_stage=ReplayStage.SETUP,
-                skip_reason=_skip_reason(
-                    ReplayStage.SETUP,
-                    f"trading flow raised {exc.__class__.__name__}: {exc}",
-                ),
+            ctx.failure_stage = ReplayStage.SETUP
+            ctx.skip_reason = _skip_reason(
+                ReplayStage.SETUP,
+                f"trading flow raised {exc.__class__.__name__}: {exc}",
             )
+            return self._finalize(ctx, open_positions_state)
+
+        ctx.setup_decision = flow_result.setup_decision
+        ctx.trade_candidate = flow_result.trade_candidate
+        ctx.risk_decision = flow_result.risk_decision
+        ctx.order_intent = flow_result.order_intent
+        ctx.flow_rejection_reasons = list(flow_result.rejection_reasons)
 
         failure_stage, skip_reason = _flow_failure(flow_result)
         if failure_stage == ReplayStage.SETUP:
-            return self._build_result(
-                candle=candle,
-                snapshot=snapshot,
-                plan=plan,
-                setup_decision=flow_result.setup_decision,
-                trade_candidate=flow_result.trade_candidate,
-                risk_decision=flow_result.risk_decision,
-                order_intent=flow_result.order_intent,
-                failure_stage=failure_stage,
-                skip_reason=skip_reason,
-                flow_rejection_reasons=flow_result.rejection_reasons,
-            )
-
-        execution_report: ExecutionReport | None = None
-        position_state: PositionState | None = None
-        trade_review: TradeReview | None = None
+            ctx.failure_stage = failure_stage
+            ctx.skip_reason = skip_reason
+            return self._finalize(ctx, open_positions_state)
 
         if flow_result.order_intent is None or flow_result.risk_decision is None:
-            return self._build_result(
-                candle=candle,
-                snapshot=snapshot,
-                plan=plan,
-                setup_decision=flow_result.setup_decision,
-                trade_candidate=flow_result.trade_candidate,
-                risk_decision=flow_result.risk_decision,
-                order_intent=flow_result.order_intent,
-                failure_stage=failure_stage or ReplayStage.ORDER,
-                skip_reason=skip_reason
-                or _skip_reason(ReplayStage.ORDER, "OrderIntent and RiskDecision are required"),
-                flow_rejection_reasons=flow_result.rejection_reasons,
+            ctx.failure_stage = failure_stage or ReplayStage.ORDER
+            ctx.skip_reason = skip_reason or _skip_reason(
+                ReplayStage.ORDER,
+                "OrderIntent and RiskDecision are required",
             )
+            return self._finalize(ctx, open_positions_state)
 
         try:
-            execution_report = self.paper_executor.execute(
+            ctx.execution_report = self.paper_executor.execute(
                 flow_result.order_intent,
                 flow_result.risk_decision,
                 candles=closed_candles,
-                reported_at=snapshot.as_of,
+                reported_at=ctx.snapshot.as_of,
             )
         except Exception as exc:  # pragma: no cover - defensive fail-closed guard
-            return self._build_result(
-                candle=candle,
-                snapshot=snapshot,
-                plan=plan,
-                setup_decision=flow_result.setup_decision,
-                trade_candidate=flow_result.trade_candidate,
-                risk_decision=flow_result.risk_decision,
-                order_intent=flow_result.order_intent,
-                failure_stage=ReplayStage.EXECUTION,
-                skip_reason=_skip_reason(
-                    ReplayStage.EXECUTION,
-                    f"paper-sim raised {exc.__class__.__name__}: {exc}",
-                ),
-                flow_rejection_reasons=flow_result.rejection_reasons,
+            ctx.failure_stage = ReplayStage.EXECUTION
+            ctx.skip_reason = _skip_reason(
+                ReplayStage.EXECUTION,
+                f"paper-sim raised {exc.__class__.__name__}: {exc}",
             )
+            return self._finalize(ctx, open_positions_state)
 
         try:
-            position_state = build_position_state_from_execution_report(
+            ctx.position_state = build_position_state_from_execution_report(
                 flow_result.order_intent,
                 flow_result.risk_decision,
-                execution_report,
+                ctx.execution_report,
             )
         except Exception as exc:  # pragma: no cover - defensive fail-closed guard
-            return self._build_result(
-                candle=candle,
-                snapshot=snapshot,
-                plan=plan,
-                setup_decision=flow_result.setup_decision,
-                trade_candidate=flow_result.trade_candidate,
-                risk_decision=flow_result.risk_decision,
-                order_intent=flow_result.order_intent,
-                execution_report=execution_report,
-                failure_stage=ReplayStage.POSITION,
-                skip_reason=_skip_reason(
-                    ReplayStage.POSITION,
-                    f"position lifecycle raised {exc.__class__.__name__}: {exc}",
-                ),
-                flow_rejection_reasons=flow_result.rejection_reasons,
+            ctx.failure_stage = ReplayStage.POSITION
+            ctx.skip_reason = _skip_reason(
+                ReplayStage.POSITION,
+                f"position lifecycle raised {exc.__class__.__name__}: {exc}",
             )
+            return self._finalize(ctx, open_positions_state)
 
         if failure_stage is None:
             failure_stage, skip_reason = _post_execution_failure(
-                execution_report,
-                position_state,
+                ctx.execution_report,
+                ctx.position_state,
             )
+        ctx.failure_stage = failure_stage
+        ctx.skip_reason = skip_reason
 
-        if flow_result.setup_decision is not None and flow_result.trade_candidate is not None:
+        if (
+            flow_result.setup_decision is not None
+            and flow_result.trade_candidate is not None
+            and ctx.position_state is not None
+        ):
             try:
-                trade_review = build_trade_review_skeleton(
-                    plan,
+                ctx.trade_review = build_trade_review_skeleton(
+                    ctx.plan,
                     flow_result.setup_decision,
                     flow_result.trade_candidate,
                     flow_result.risk_decision,
                     flow_result.order_intent,
-                    position_state,
-                    reviewed_at=snapshot.as_of + timedelta(minutes=1),
-                    execution_notes=[f"paper_sim_execution_report:{execution_report.id}"],
+                    ctx.position_state,
+                    reviewed_at=ctx.snapshot.as_of + timedelta(minutes=1),
+                    execution_notes=[
+                        f"paper_sim_execution_report:{ctx.execution_report.id}"
+                    ],
                     risk_notes=[
                         *flow_result.risk_decision.rejection_reasons,
                         *flow_result.risk_decision.notes,
                     ],
                 )
             except Exception as exc:  # pragma: no cover - defensive fail-closed guard
-                return self._build_result(
-                    candle=candle,
-                    snapshot=snapshot,
-                    plan=plan,
-                    setup_decision=flow_result.setup_decision,
-                    trade_candidate=flow_result.trade_candidate,
-                    risk_decision=flow_result.risk_decision,
-                    order_intent=flow_result.order_intent,
-                    execution_report=execution_report,
-                    position_state=position_state,
-                    failure_stage=ReplayStage.REVIEW,
-                    skip_reason=_skip_reason(
-                        ReplayStage.REVIEW,
-                        f"trade review raised {exc.__class__.__name__}: {exc}",
-                    ),
-                    flow_rejection_reasons=flow_result.rejection_reasons,
+                ctx.failure_stage = ReplayStage.REVIEW
+                ctx.skip_reason = _skip_reason(
+                    ReplayStage.REVIEW,
+                    f"trade review raised {exc.__class__.__name__}: {exc}",
+                )
+                return self._finalize(ctx, open_positions_state)
+
+        return self._finalize(ctx, open_positions_state)
+
+    def _finalize(
+        self,
+        ctx: _ProcessCandleContext,
+        open_positions_state: _OpenPositionsState | None,
+    ) -> M1BarDrivenCandleResult:
+        if open_positions_state is not None and self.post_fill_monitor is not None:
+            try:
+                (
+                    final_position_state,
+                    exit_reports,
+                    post_fill_states,
+                ) = self._apply_post_fill_monitor(
+                    bar=ctx.candle,
+                    open_positions_state=open_positions_state,
+                    entry_position_state=ctx.position_state,
+                    entry_order_intent=ctx.order_intent,
+                    entry_risk_decision=ctx.risk_decision,
+                    entry_execution_report=ctx.execution_report,
+                )
+                ctx.position_state = final_position_state
+                ctx.exit_execution_reports = exit_reports
+                ctx.post_fill_position_states = post_fill_states
+            except Exception as exc:  # pragma: no cover - defensive fail-closed guard
+                ctx.failure_stage = ReplayStage.POSITION
+                ctx.skip_reason = _skip_reason(
+                    ReplayStage.POSITION,
+                    f"post-fill monitor raised {exc.__class__.__name__}: {exc}",
                 )
 
         return self._build_result(
-            candle=candle,
-            snapshot=snapshot,
-            plan=plan,
-            setup_decision=flow_result.setup_decision,
-            trade_candidate=flow_result.trade_candidate,
-            risk_decision=flow_result.risk_decision,
-            order_intent=flow_result.order_intent,
-            execution_report=execution_report,
-            position_state=position_state,
-            trade_review=trade_review,
-            failure_stage=failure_stage,
-            skip_reason=skip_reason,
-            flow_rejection_reasons=flow_result.rejection_reasons,
+            candle=ctx.candle,
+            snapshot=ctx.snapshot,
+            plan=ctx.plan,
+            setup_decision=ctx.setup_decision,
+            trade_candidate=ctx.trade_candidate,
+            risk_decision=ctx.risk_decision,
+            order_intent=ctx.order_intent,
+            execution_report=ctx.execution_report,
+            position_state=ctx.position_state,
+            trade_review=ctx.trade_review,
+            failure_stage=ctx.failure_stage,
+            skip_reason=ctx.skip_reason,
+            flow_rejection_reasons=ctx.flow_rejection_reasons,
+            exit_execution_reports=ctx.exit_execution_reports,
+            post_fill_position_states=ctx.post_fill_position_states,
         )
+
+    def _apply_post_fill_monitor(
+        self,
+        *,
+        bar: Candle,
+        open_positions_state: _OpenPositionsState,
+        entry_position_state: PositionState | None,
+        entry_order_intent: OrderIntent | None,
+        entry_risk_decision: RiskDecision | None,
+        entry_execution_report: ExecutionReport | None,
+    ) -> tuple[
+        PositionState | None,
+        tuple[ExecutionReport, ...],
+        tuple[PositionState, ...],
+    ]:
+        if self.post_fill_monitor is None:
+            return entry_position_state, (), ()
+
+        # Register the entry position (if any) into cross-bar state. Only
+        # OPEN / PARTIAL positions enter the monitor; CLOSED / INVALIDATED /
+        # CANCELLED stay out.
+        entry_filled_qty = _entry_filled_quantity_from_report(entry_execution_report)
+        if (
+            entry_position_state is not None
+            and entry_order_intent is not None
+            and entry_risk_decision is not None
+            and entry_filled_qty is not None
+            and entry_position_state.status in {PositionStatus.OPEN, PositionStatus.PARTIAL}
+        ):
+            open_positions_state.by_order_intent_id[entry_order_intent.id] = _ManagedPosition(
+                order_intent=entry_order_intent,
+                risk_decision=entry_risk_decision,
+                position_state=entry_position_state,
+                entry_filled_quantity=entry_filled_qty,
+                exit_filled_total=Decimal("0"),
+                tp1_partial_filled=False,
+            )
+
+        active_managed: list[_ManagedPosition] = [
+            managed
+            for managed in open_positions_state.by_order_intent_id.values()
+            if managed.position_state.status
+            in {PositionStatus.OPEN, PositionStatus.PARTIAL}
+        ]
+        if not active_managed:
+            return entry_position_state, (), ()
+
+        views = [
+            OpenPositionView(
+                order_intent=managed.order_intent,
+                risk_decision=managed.risk_decision,
+                position_state=managed.position_state,
+                entry_filled_quantity=managed.entry_filled_quantity,
+                exit_filled_total=managed.exit_filled_total,
+                tp1_partial_filled=managed.tp1_partial_filled,
+                trailing_active=False,
+            )
+            for managed in active_managed
+        ]
+
+        exit_reports = tuple(
+            self.post_fill_monitor.evaluate(bar, views, raw_ref=None)
+        )
+
+        # Apply each exit report to the corresponding managed position.
+        for exit_report in exit_reports:
+            managed = open_positions_state.by_order_intent_id[exit_report.order_intent_id]
+            updated = apply_execution_report_to_position_state(
+                managed.position_state,
+                managed.order_intent,
+                managed.risk_decision,
+                exit_report,
+                point_value=self.point_value,
+                prior_exit_filled_quantity=managed.exit_filled_total,
+            )
+            assert exit_report.filled_quantity is not None  # guarded by ExecutionReport validator
+            managed.position_state = updated
+            managed.exit_filled_total = managed.exit_filled_total + exit_report.filled_quantity
+            if exit_report.exit_reason is not None and str(exit_report.exit_reason) == "tp1_hit":
+                managed.tp1_partial_filled = True
+
+        # Compute the bar's terminal state for the entry position (if any).
+        terminal_state = entry_position_state
+        if entry_order_intent is not None:
+            managed_entry = open_positions_state.by_order_intent_id.get(
+                entry_order_intent.id
+            )
+            if managed_entry is not None:
+                terminal_state = managed_entry.position_state
+
+        post_fill_states = tuple(
+            open_positions_state.by_order_intent_id[exit_report.order_intent_id].position_state
+            for exit_report in exit_reports
+        )
+        return terminal_state, exit_reports, post_fill_states
 
     def _run_flow(
         self,
@@ -554,6 +702,8 @@ class M1BarDrivenRunner:
         failure_stage: ReplayStage | None = None,
         skip_reason: str | None = None,
         flow_rejection_reasons: list[str] | None = None,
+        exit_execution_reports: tuple[ExecutionReport, ...] = (),
+        post_fill_position_states: tuple[PositionState, ...] = (),
     ) -> M1BarDrivenCandleResult:
         audit_summary = build_replay_audit_summary(
             replay_source_id=self.replay_metadata.replay_source_id,
@@ -587,7 +737,22 @@ class M1BarDrivenRunner:
             failure_stage=failure_stage,
             skip_reason=skip_reason,
             flow_rejection_reasons=list(flow_rejection_reasons or []),
+            exit_execution_reports=exit_execution_reports,
+            post_fill_position_states=post_fill_position_states,
         )
+
+
+def _entry_filled_quantity_from_report(
+    execution_report: ExecutionReport | None,
+) -> Decimal | None:
+    if execution_report is None:
+        return None
+    if execution_report.status not in {
+        ExecutionReportStatus.FILLED,
+        ExecutionReportStatus.PARTIALLY_FILLED,
+    }:
+        return None
+    return execution_report.filled_quantity
 
 
 def _snapshot_contract_error(

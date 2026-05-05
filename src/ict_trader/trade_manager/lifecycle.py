@@ -28,6 +28,17 @@ _EXECUTION_CANCELLED = "cancelled"
 _EXECUTION_REJECTED = "rejected"
 _EXECUTION_EXPIRED = "expired"
 
+_INTENT_PHASE_ENTRY = "entry"
+_INTENT_PHASE_EXIT = "exit"
+_EXIT_REASON_TP1 = "tp1_hit"
+_EXIT_REASON_SL = "sl_hit"
+_EXIT_REASON_TP2 = "tp2_hit"
+_EXIT_REASON_TRAILING = "trailing_sl"
+_EXIT_REASON_EOD = "eod_force_close"
+
+# MNQ micro futures default; mirrors risk_engine.evaluator._DEFAULT_POINT_VALUE_MNQ.
+_DEFAULT_POINT_VALUE_MNQ = Decimal("2")
+
 
 def build_position_state_from_order_intent(
     order_intent: OrderIntent,
@@ -184,6 +195,7 @@ def build_position_state_from_execution_reports(
     execution_reports: Iterable[ExecutionReport],
     *,
     lifecycle_events: list[EntityRef] | None = None,
+    point_value: Decimal | None = None,
 ) -> PositionState:
     """Derive one idempotent position state from one or more execution reports."""
 
@@ -198,6 +210,7 @@ def build_position_state_from_execution_reports(
             order_intent,
             risk_decision,
             execution_report,
+            point_value=point_value,
         )
     return position_state
 
@@ -207,13 +220,37 @@ def apply_execution_report_to_position_state(
     order_intent: OrderIntent,
     risk_decision: RiskDecision,
     execution_report: ExecutionReport,
+    *,
+    point_value: Decimal | None = None,
+    prior_exit_filled_quantity: Decimal | None = None,
 ) -> PositionState:
-    """Apply an execution report to an existing position state idempotently."""
+    """Apply an execution report to an existing position state idempotently.
+
+    Exit-phase reports (``intent_phase="exit"``) drive ``open`` / ``partial`` →
+    ``partial`` / ``closed`` transitions per ``docs/m1/contracts.md`` §7.1.1.
+    ``point_value`` is the contract dollar-per-point multiplier used to
+    accumulate ``realized_pnl``; defaults to MNQ ``$2`` to mirror the M1 risk
+    sizing default. Pass an explicit value for non-MNQ instruments.
+    ``prior_exit_filled_quantity`` is the cumulative exit fill already applied
+    to this position before this report; the caller (runner / orchestration
+    wrapper) tracks it via ``OpenPositionView`` and passes it through. The
+    helper fails closed when the new cumulative would exceed entry filled
+    total. Defaults to ``0`` for the first exit on a fresh position.
+    """
 
     _require_position_order_link(position_state, order_intent)
     _require_execution_order_link(execution_report, order_intent)
     if execution_report.ref in position_state.lifecycle_events:
         return position_state
+
+    if execution_report.intent_phase == _INTENT_PHASE_EXIT:
+        return _apply_exit_execution_report(
+            position_state,
+            order_intent,
+            execution_report,
+            point_value=point_value,
+            prior_exit_filled_quantity=prior_exit_filled_quantity,
+        )
 
     execution_events = _execution_lifecycle_events(execution_report, None)
 
@@ -319,6 +356,131 @@ def build_trade_review_skeleton(
         risk_notes=list(risk_notes or []),
         lessons=list(lessons or []),
     )
+
+
+def _apply_exit_execution_report(
+    position_state: PositionState,
+    order_intent: OrderIntent,
+    execution_report: ExecutionReport,
+    *,
+    point_value: Decimal | None,
+    prior_exit_filled_quantity: Decimal | None,
+) -> PositionState:
+    if position_state.status not in {PositionStatus.OPEN, PositionStatus.PARTIAL}:
+        raise ValueError(
+            "exit-phase ExecutionReport requires open/partial PositionState; got "
+            f"{position_state.status.value}"
+        )
+    if position_state.opened_at is None or position_state.avg_entry_price is None:
+        raise ValueError(
+            "exit-phase ExecutionReport requires opened PositionState with "
+            "avg_entry_price"
+        )
+    if execution_report.filled_quantity is None or execution_report.filled_quantity <= 0:
+        raise ValueError("exit-phase ExecutionReport requires positive filled_quantity")
+    if execution_report.avg_fill_price is None or execution_report.filled_at is None:
+        raise ValueError(
+            "exit-phase ExecutionReport requires avg_fill_price and filled_at"
+        )
+
+    entry_total = order_intent.quantity
+    prior_total = (
+        prior_exit_filled_quantity
+        if prior_exit_filled_quantity is not None
+        else Decimal("0")
+    )
+    if prior_total < 0:
+        raise ValueError(
+            "prior_exit_filled_quantity cannot be negative"
+        )
+    if prior_total > entry_total:
+        raise ValueError(
+            "prior_exit_filled_quantity cannot exceed entry filled total"
+        )
+    new_exit_total = prior_total + execution_report.filled_quantity
+    if new_exit_total > entry_total:
+        raise ValueError(
+            "cumulative exit filled_quantity would exceed entry filled total: "
+            f"entry={entry_total} cumulative_exit={new_exit_total}"
+        )
+
+    exit_reason = execution_report.exit_reason
+    if exit_reason is None:
+        raise ValueError("exit-phase ExecutionReport requires exit_reason")
+    reason_value = exit_reason.value if hasattr(exit_reason, "value") else str(exit_reason)
+
+    pnl_increment = _exit_pnl_increment(
+        order_intent.side,
+        position_state.avg_entry_price,
+        execution_report.avg_fill_price,
+        execution_report.filled_quantity,
+        point_value=point_value,
+    )
+    realized_pnl_total = (position_state.realized_pnl or Decimal("0")) + pnl_increment
+
+    execution_events = _execution_lifecycle_events(execution_report, None)
+    merged_events = _merge_events(position_state, execution_events)
+
+    if reason_value == _EXIT_REASON_TP1:
+        if new_exit_total >= entry_total:
+            raise ValueError(
+                "tp1_hit ExecutionReport cannot fully close the position; "
+                "final closes must use sl_hit / tp2_hit / trailing_sl / "
+                "eod_force_close"
+            )
+        return _replace_position_state(
+            position_state,
+            status=PositionStatus.PARTIAL,
+            realized_pnl=realized_pnl_total,
+            lifecycle_events=merged_events,
+        )
+
+    if reason_value in {
+        _EXIT_REASON_SL,
+        _EXIT_REASON_TP2,
+        _EXIT_REASON_TRAILING,
+        _EXIT_REASON_EOD,
+    }:
+        if new_exit_total != entry_total:
+            raise ValueError(
+                f"{reason_value} ExecutionReport must fully close the position: "
+                f"entry={entry_total} cumulative_exit={new_exit_total}"
+            )
+        return _replace_position_state(
+            position_state,
+            status=PositionStatus.CLOSED,
+            closed_at=execution_report.filled_at,
+            realized_pnl=realized_pnl_total,
+            lifecycle_events=merged_events,
+        )
+
+    raise ValueError(f"unsupported exit_reason: {reason_value}")
+
+
+def _exit_pnl_increment(
+    side: Any,
+    avg_entry_price: Decimal,
+    exit_price: Decimal,
+    filled_quantity: Decimal,
+    *,
+    point_value: Decimal | None,
+) -> Decimal:
+    effective_point_value = (
+        point_value if point_value is not None else _DEFAULT_POINT_VALUE_MNQ
+    )
+    if effective_point_value <= 0:
+        raise ValueError("point_value must be positive")
+    sign = _direction_sign(side)
+    return filled_quantity * (exit_price - avg_entry_price) * sign * effective_point_value
+
+
+def _direction_sign(side: Any) -> Decimal:
+    side_value = side.value if hasattr(side, "value") else str(side)
+    if side_value == "buy":
+        return Decimal("1")
+    if side_value == "sell":
+        return Decimal("-1")
+    raise ValueError(f"unsupported OrderSide: {side_value}")
 
 
 def _initial_position_status(
