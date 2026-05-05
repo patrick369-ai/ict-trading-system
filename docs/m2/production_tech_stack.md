@@ -8,6 +8,13 @@
   - Storage: **SQLite → PostgreSQL + pgvector**（SQLite 是 minimize-ops 思路，不是 production-grade；PG 才是；并为未来 RAG / 相似 trade 检索预留 pgvector）
   - Numerical processing: **新增 §2.X Vectorization** — PDA detector 现状是纯 Python loop（grep 全 src 0 numpy/pandas 依赖），backtest 性能不可接受；引入 numpy + pandas vectorized 层 + streaming/batch 双模设计
   - Backtest harness: **新增 §2.Y** 提升为 paper 启动前 gate（生产级量化系统不能没有可复现的 backtest）
+- v3 changes (User pushback 2026-05-06): Storage 进一步细化
+  - **PostgreSQL 16 + TimescaleDB extension + pgvector**（同一 docker image: `timescale/timescaledb-ha:pg16` 含 timescale + 配合安装 pgvector）
+  - **TimescaleDB hypertable** for OHLCV / k-line / future tick data（按 `(symbol, timeframe, ts_utc)` 分区，10-100x 时序压缩，时间范围查询优化）
+  - **普通 PG 表** for trade_history / position_lifecycle / pnl / audit_log / llm_call_log / scheduler_jobstore / notification_dlq（OLTP 关系数据，volume 低）
+  - **pgvector 表** for future ICT 知识库 RAG / 相似 trade 检索 embeddings
+  - 三类共一个 instance + 一套 SQLAlchemy 2 + 一套 Alembic，无切换成本
+  - 历史回测 5 年 × 1m × 多品种 ≈ 5M+ bars，原生 PG 行扫描会卡，TimescaleDB 是 production-grade 量化系统的标准选择
 - Baseline: `51906be M2 architecture Q&A doc` (#61)
 
 ## 0. 原则
@@ -32,7 +39,7 @@
 | Async loop | asyncio + uvloop | trio | uvloop 性能 + asyncio 生态 |
 | CLI | **Typer** | Click 裸 / argparse | Typer 是 Click 上层，type-hint 优先，自带 help 自动生成 |
 | Config | **Pydantic Settings v2 + YAML** | TOML / hydra | 已用 yaml；Pydantic Settings 加 env-var 覆盖 |
-| Storage (relational) | **PostgreSQL 16 + pgvector via asyncpg + SQLAlchemy 2 async** | SQLite / DuckDB / MongoDB | 真生产级 ACID + 多进程 writer + JSONB + pgvector 扩展（未来 RAG / 相似 trade 检索）；Docker compose 起本地 instance；alembic migration |
+| Storage (relational + time-series + vector) | **PostgreSQL 16 + TimescaleDB extension + pgvector via asyncpg + SQLAlchemy 2 async** | SQLite / InfluxDB / QuestDB / DuckDB / MongoDB | TimescaleDB hypertable for OHLCV/tick (10-100x 压缩 + 时间范围优化)；普通 PG 表 for OLTP（trade history / pnl / audit / dlq）；pgvector for 未来 RAG；同一 instance / SQL / Alembic / SQLAlchemy 2 |
 | Numerical processing | **numpy + pandas vectorized 层** (PDA + backtest)；Polars optional | 纯 Python loop (现状) | PDA detector 纯 Python loop 在 backtest 上 10-100x 慢；引入 array vectorized layer，detector 双模（streaming live / batch backtest）共享业务逻辑 |
 | Cache + pub-sub | **Redis 7+ via redis-py async** | in-memory dict / KeyDB | scheduler→engine event bus + notification retry queue + 跨进程 ephemeral state；LLM response cache 按 §2.4 v0 不引（hit 率太低）；Docker compose 跑本地 instance |
 | Scheduler | **APScheduler 3 (AsyncIOScheduler)** | 自写 asyncio+croniter / Celery / Temporal | 生产级 cron + interval + one-off triggers；jobstore 持久化到 PostgreSQL；lifecycle 完整；Celery / Temporal 对单 trader 过度 |
@@ -63,9 +70,18 @@
 
 ## 2. 每一层为什么选这个（关键决策详释）
 
-### 2.1 Storage = PostgreSQL 16 + pgvector + asyncpg + SQLAlchemy 2 async（不是 SQLite）
+### 2.1 Storage = PostgreSQL 16 + TimescaleDB + pgvector + asyncpg + SQLAlchemy 2 async（不是 SQLite，不是单纯 PG）
 
-**决策（v2）**：从 day one 上 PostgreSQL 16，本地 docker compose instance；ORM 用 SQLAlchemy 2 async + asyncpg driver；migration 用 Alembic。
+**决策（v3）**：从 day one 上 PostgreSQL 16 + **TimescaleDB extension** + **pgvector**，本地 docker compose instance；ORM 用 SQLAlchemy 2 async + asyncpg driver；migration 用 Alembic。
+
+**v3 update（User pushback 2026-05-06）**：
+- v2 选 PG (修正 v1 的 SQLite) 但没区分 OLTP vs 时序数据；
+- Patrick 反问"PG 是时序还是关系？历史回测 k 线放哪？"
+- 答案：**单一 PG instance + 多 extension**：
+  - **TimescaleDB hypertable**：OHLCV / k-line / future tick — 10-100x 压缩 + 自动按时间分区 + 时间范围查询优化；金融业标准
+  - **普通 PG 表**：OLTP 关系数据 — trade_history / position_lifecycle / daily_pnl / audit_log / llm_call_log / scheduler_jobstore / notification_dlq
+  - **pgvector**：未来 RAG / 相似 trade 检索 embeddings
+- 所有三类共享同一 instance，同一 SQL connection pool，同一 Alembic migration history，无 cross-DB 同步成本
 
 **v1 → v2 修正原因**：
 - v1 选 SQLite 是 minimize-ops 思路；Patrick 2026-05-06 反问"为什么不 PG" — 我答错
@@ -73,15 +89,25 @@
 - Docker compose 一个 service 加 ~5 分钟 setup；不是阻塞
 - "未来再切 PG" 是骗自己 — 切 DB 在金融系统里非常痛（schema migration + 数据迁移 + 验证 ACID 边界）；从 day one 用 PG 反而省事
 
-**用途**：
+**用途**（按 storage class 分）：
+
+**TimescaleDB hypertables**（时序，自动分区压缩）：
+- `market_data_candles`（OHLCV 历史 + 实时 closed bar；按 `(symbol, timeframe, ts_utc)` 分区；compression policy after 7 day；retention 留 5 年回测够用）
+- 未来 `market_data_ticks`（tick 数据，sub-bar）
+
+**普通 PG 表**（OLTP 关系数据）：
 - `trade_history`（每笔 entry / exit `ExecutionReport` 永久存档）
-- `position_state_snapshots`（每根 bar 后的 PositionState 状态机变迁）
+- `position_lifecycle`（PositionState 状态机变迁 events）
 - `daily_pnl` / `weekly_pnl` 聚合
 - `audit_log`（每个 stage 的关键决策 trace + JSONB context）
-- `llm_call_log`（provider / model / tokens / cost / latency）
-- `scheduler_jobstore`（APScheduler PostgreSQLJobStore）
+- `llm_call_log`（provider / model / tokens / cost / latency / response_cache_hit）
+- `scheduler_jobstore`（APScheduler PostgreSQLJobStore tables）
 - `notification_dlq`（飞书推送失败 DLQ）
-- 未来：`pgvector` 扩展存 ICT 知识库 embedding / trade narrative embedding for similarity search
+- `trading_plan` / `setup_decision` / `trade_candidate` / `risk_decision` / `order_intent` / `trade_review`（contract entity 持久化）
+
+**pgvector 表**（未来 RAG / similarity）：
+- `ict_concept_embeddings`（ICT 知识库 doc → vector for RAG; defer 到真有 RAG 用例时）
+- `trade_narrative_embeddings`（trade review narrative → vector for similarity search; defer 到真有跨 trade 检索需求）
 
 **实现**：
 - `src/ict_trader/storage/db.py`：asyncpg engine + SQLAlchemy 2 async session factory
@@ -105,24 +131,31 @@
 - ACID 必须（trade history 不能丢）
 - JSONB 已能装 semi-structured payload（quality_flags / raw_ref.context）
 
-**Docker compose 起本地 PG**：
+**Docker compose 起本地 PG (含 TimescaleDB + pgvector)**：
+
 ```yaml
 # docker/postgres-compose.yaml
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    image: timescale/timescaledb-ha:pg16  # bundles TimescaleDB
     container_name: ict-trader-pg
     environment:
       POSTGRES_DB: ict_trader
       POSTGRES_USER: ict_trader
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     ports: ["5432:5432"]
-    volumes: ["pg-data:/var/lib/postgresql/data"]
+    volumes:
+      - "pg-data:/var/lib/postgresql/data"
+      - "./init.sql:/docker-entrypoint-initdb.d/init.sql:ro"
     restart: unless-stopped
 volumes: { pg-data: }
+
+# init.sql:
+# CREATE EXTENSION IF NOT EXISTS timescaledb;
+# CREATE EXTENSION IF NOT EXISTS vector;  # pgvector
 ```
 
-`scripts/setup_local_pg.sh` 起 + `alembic upgrade head` + smoke check。
+`scripts/setup_local_pg.sh` 起 + `alembic upgrade head` + smoke check（含 `SELECT extname FROM pg_extension` 验证 timescaledb + vector extensions present）。
 
 ### 2.2 Cache + Pub-Sub = Redis（不是 in-memory dict）
 
