@@ -2191,3 +2191,306 @@ class HTFPDAOverlap(BaseModel):
             data["consumed_ts"] = ts
             data["consumed_member_id"] = consumed_member_id
         return HTFPDAOverlap(**data)
+
+
+# ---------------------------------------------------------------------------
+# SMT Divergence (M2 INN-164 — intermarket atom + detector)
+# Per knowledge/concepts/event/smt_divergence.yaml v2.0 (Index track scope).
+# atom_minimalism v2: 1 divergent swing pair → 1 SMTDivergence; 2-state
+# machine PENDING → CONFIRMED only; direction = expected reversal direction.
+# Decision #21: identification = swing-pair geometry; quality flags
+# (correlation_coefficient / htf_aligned / in_killzone) backfill phases.
+# ---------------------------------------------------------------------------
+
+
+class SMTDivergenceState(StrEnum):
+    """SMT Divergence lifecycle (atom_minimalism: 2 states only).
+
+    PENDING   — divergent swing pair identified (primary 创新极值,secondary
+                未同步确认);primary 后续行情尚未越过 confirmation level。
+    CONFIRMED — primary 后续 bar.close 越过 ``primary_opposing_swing.price``
+                (BEARISH: close < opposing_low;BULLISH: close > opposing_high)
+                — primary market 已兑现 divergent 方向(MSS-like 几何),终态。
+    """
+
+    PENDING = "pending"
+    CONFIRMED = "confirmed"
+
+
+_SMT_DIVERGENCE_TRANSITIONS: dict[SMTDivergenceState, frozenset[SMTDivergenceState]] = {
+    SMTDivergenceState.PENDING: frozenset({SMTDivergenceState.CONFIRMED}),
+    SMTDivergenceState.CONFIRMED: frozenset(),
+}
+
+
+class IllegalSMTDivergenceTransitionError(ValueError):
+    """Tried to advance an SMTDivergence past terminal CONFIRMED or skip."""
+
+
+class SMTDivergence(BaseModel):
+    """ICT canonical SMT Divergence — intermarket swing-pair asymmetry.
+
+    Per smt_divergence.yaml v2.0 (Index track focus, NQ vs ES typical pair):
+        - **Bearish SMT**: primary 创 HH(primary_b > primary_a)而 secondary
+          未创 HH(secondary_b ≤ secondary_a) → 预期 primary 后续下行反转。
+        - **Bullish SMT**: primary 创 LL(primary_b < primary_a)而 secondary
+          未创 LL(secondary_b ≥ secondary_a) → 预期 primary 后续上行反转。
+
+    Direction convention:
+        ``direction`` = primary 后续 expected 反转方向。
+        BEARISH = primary HH unconfirmed by secondary(预期下行)。
+        BULLISH = primary LL unconfirmed by secondary(预期上行)。
+
+    Geometry (hard rule — Decision #21 identification layer):
+        BEARISH: primary_swing_b_price > primary_swing_a_price (primary 严格创 HH)
+                 secondary_swing_b_price ≤ secondary_swing_a_price (secondary 未确认)
+                 primary_opposing_swing 是 primary 序列内 idx ∈ (a, b) 的 swing low
+        BULLISH: primary_swing_b_price < primary_swing_a_price (primary 严格创 LL)
+                 secondary_swing_b_price ≥ secondary_swing_a_price (secondary 未确认)
+                 primary_opposing_swing 是 primary 序列内 idx ∈ (a, b) 的 swing high
+
+    State machine (atom_minimalism: 2 states only):
+        PENDING   — divergent pair emit;awaiting primary close-through
+                    confirmation
+        CONFIRMED — primary 后续 close 越过 opposing level;
+                    ``confirmed_within_n_bars`` 记录 primary_b → confirmation
+                    的 bar 间距,``confirmed_by_bar_close`` 当前实现下恒 True
+
+    Quality flags (Decision #21 — never reject formation):
+        pairing_offset_bars: int | None
+            |primary_b.idx - secondary_b.idx| — 配对偏离;detector inline 填充。
+        confirmed_by_bar_close: bool | None
+            CONFIRMED 后填充;当前实现下恒为 True(state machine 仅认 close 穿越)。
+        confirmed_within_n_bars: int | None
+            CONFIRMED 后填充;primary_b 至 confirmation bar 的 bar 间距(>0)。
+        correlation_coefficient: Decimal | None
+            primary / secondary 历史窗口相关系数,Phase 7 backfill。
+        htf_aligned / in_killzone: Phase 5/7 backfill。
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    primary_symbol: str
+    secondary_symbol: str
+    timeframe: Timeframe
+    direction: FVGDirection  # expected reversal direction (see class docstring)
+
+    # Primary market — the side that made the new extreme.
+    primary_swing_a_idx: int  # earlier same-direction swing on primary
+    primary_swing_a_ts: datetime
+    primary_swing_a_price: Decimal
+    primary_swing_b_idx: int  # later same-direction swing — divergent extreme
+    primary_swing_b_ts: datetime
+    primary_swing_b_price: Decimal
+
+    # Secondary market — the side that FAILED to confirm.
+    secondary_swing_a_idx: int
+    secondary_swing_a_ts: datetime
+    secondary_swing_a_price: Decimal
+    secondary_swing_b_idx: int
+    secondary_swing_b_ts: datetime
+    secondary_swing_b_price: Decimal
+
+    # Primary opposing swing (between a and b) — confirmation anchor.
+    # BEARISH parent → swing low; BULLISH parent → swing high.
+    primary_opposing_swing_idx: int
+    primary_opposing_swing_ts: datetime
+    primary_opposing_swing_price: Decimal
+
+    state: SMTDivergenceState = SMTDivergenceState.PENDING
+    state_history: list[tuple[SMTDivergenceState, datetime]] = Field(default_factory=list)
+
+    # Confirmation evidence (None until CONFIRMED).
+    confirmed_ts: datetime | None = None
+    confirmed_bar_close: Decimal | None = None
+    confirmed_by_bar_close: bool | None = None
+    confirmed_within_n_bars: int | None = None
+
+    # Quality flags (Decision #21).
+    pairing_offset_bars: int | None = None  # detector-inline fill
+    correlation_coefficient: Decimal | None = None  # Phase 7 backfill
+    htf_aligned: bool | None = None  # Phase 7 Bias backfill
+    in_killzone: bool | None = None  # Phase 5 time engine backfill
+
+    @model_validator(mode="after")
+    def _validate_swing_geometry(self) -> SMTDivergence:
+        """Hard rule: primary strictly makes new extreme; secondary fails to;
+        primary_b idx > primary_a; secondary_b idx > secondary_a;
+        primary_opposing idx strictly between primary_a and primary_b."""
+        if self.primary_swing_b_idx <= self.primary_swing_a_idx:
+            raise ValueError(
+                f"primary_swing_b_idx ({self.primary_swing_b_idx}) must be > "
+                f"primary_swing_a_idx ({self.primary_swing_a_idx})"
+            )
+        if self.secondary_swing_b_idx <= self.secondary_swing_a_idx:
+            raise ValueError(
+                f"secondary_swing_b_idx ({self.secondary_swing_b_idx}) must be > "
+                f"secondary_swing_a_idx ({self.secondary_swing_a_idx})"
+            )
+        if not (
+            self.primary_swing_a_idx
+            < self.primary_opposing_swing_idx
+            < self.primary_swing_b_idx
+        ):
+            raise ValueError(
+                f"primary_opposing_swing_idx ({self.primary_opposing_swing_idx}) "
+                f"must be strictly between primary_swing_a_idx "
+                f"({self.primary_swing_a_idx}) and primary_swing_b_idx "
+                f"({self.primary_swing_b_idx})"
+            )
+        if self.direction == FVGDirection.BEARISH:
+            if self.primary_swing_b_price <= self.primary_swing_a_price:
+                raise ValueError(
+                    f"BEARISH SMT requires primary_swing_b_price "
+                    f"({self.primary_swing_b_price}) > primary_swing_a_price "
+                    f"({self.primary_swing_a_price}) — primary must strictly make HH"
+                )
+            if self.secondary_swing_b_price > self.secondary_swing_a_price:
+                raise ValueError(
+                    f"BEARISH SMT requires secondary_swing_b_price "
+                    f"({self.secondary_swing_b_price}) <= secondary_swing_a_price "
+                    f"({self.secondary_swing_a_price}) — secondary must fail to "
+                    f"confirm HH"
+                )
+            # opposing swing on primary is a swing low — must lie below both
+            # primary_a and primary_b (the local low between two highs).
+            if self.primary_opposing_swing_price >= self.primary_swing_a_price:
+                raise ValueError(
+                    f"BEARISH SMT primary_opposing_swing_price "
+                    f"({self.primary_opposing_swing_price}) must be < "
+                    f"primary_swing_a_price ({self.primary_swing_a_price}); "
+                    f"opposing swing must be a swing LOW between the two HHs"
+                )
+            if self.primary_opposing_swing_price >= self.primary_swing_b_price:
+                raise ValueError(
+                    f"BEARISH SMT primary_opposing_swing_price "
+                    f"({self.primary_opposing_swing_price}) must be < "
+                    f"primary_swing_b_price ({self.primary_swing_b_price})"
+                )
+        else:  # BULLISH
+            if self.primary_swing_b_price >= self.primary_swing_a_price:
+                raise ValueError(
+                    f"BULLISH SMT requires primary_swing_b_price "
+                    f"({self.primary_swing_b_price}) < primary_swing_a_price "
+                    f"({self.primary_swing_a_price}) — primary must strictly make LL"
+                )
+            if self.secondary_swing_b_price < self.secondary_swing_a_price:
+                raise ValueError(
+                    f"BULLISH SMT requires secondary_swing_b_price "
+                    f"({self.secondary_swing_b_price}) >= secondary_swing_a_price "
+                    f"({self.secondary_swing_a_price}) — secondary must fail to "
+                    f"confirm LL"
+                )
+            if self.primary_opposing_swing_price <= self.primary_swing_a_price:
+                raise ValueError(
+                    f"BULLISH SMT primary_opposing_swing_price "
+                    f"({self.primary_opposing_swing_price}) must be > "
+                    f"primary_swing_a_price ({self.primary_swing_a_price}); "
+                    f"opposing swing must be a swing HIGH between the two LLs"
+                )
+            if self.primary_opposing_swing_price <= self.primary_swing_b_price:
+                raise ValueError(
+                    f"BULLISH SMT primary_opposing_swing_price "
+                    f"({self.primary_opposing_swing_price}) must be > "
+                    f"primary_swing_b_price ({self.primary_swing_b_price})"
+                )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_confirmation_consistency(self) -> SMTDivergence:
+        """CONFIRMED requires confirmed_ts + confirmed_bar_close +
+        confirmed_by_bar_close + confirmed_within_n_bars all set;
+        PENDING forbids any of them."""
+        if self.state == SMTDivergenceState.CONFIRMED:
+            if self.confirmed_ts is None:
+                raise ValueError("state=CONFIRMED requires confirmed_ts to be set")
+            if self.confirmed_bar_close is None:
+                raise ValueError(
+                    "state=CONFIRMED requires confirmed_bar_close (Decimal, not None)"
+                )
+            if self.confirmed_by_bar_close is None:
+                raise ValueError(
+                    "state=CONFIRMED requires confirmed_by_bar_close (True/False, not None)"
+                )
+            if self.confirmed_within_n_bars is None:
+                raise ValueError(
+                    "state=CONFIRMED requires confirmed_within_n_bars (int, not None)"
+                )
+            if self.confirmed_within_n_bars <= 0:
+                raise ValueError(
+                    f"confirmed_within_n_bars ({self.confirmed_within_n_bars}) must be > 0"
+                )
+        else:
+            if self.confirmed_ts is not None:
+                raise ValueError("state=PENDING forbids confirmed_ts")
+            if self.confirmed_bar_close is not None:
+                raise ValueError("state=PENDING forbids confirmed_bar_close")
+            if self.confirmed_by_bar_close is not None:
+                raise ValueError("state=PENDING forbids confirmed_by_bar_close")
+            if self.confirmed_within_n_bars is not None:
+                raise ValueError("state=PENDING forbids confirmed_within_n_bars")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_distinct_symbols(self) -> SMTDivergence:
+        """primary_symbol and secondary_symbol must differ — SMT is intermarket."""
+        if self.primary_symbol == self.secondary_symbol:
+            raise ValueError(
+                f"SMTDivergence requires distinct primary_symbol / secondary_symbol; "
+                f"both = {self.primary_symbol!r}"
+            )
+        return self
+
+    @property
+    def primary_break_distance(self) -> Decimal:
+        """Absolute distance primary_b extended past primary_a."""
+        if self.direction == FVGDirection.BEARISH:
+            return self.primary_swing_b_price - self.primary_swing_a_price
+        return self.primary_swing_a_price - self.primary_swing_b_price
+
+    @property
+    def secondary_failure_distance(self) -> Decimal:
+        """How far secondary fell short of confirming (≥ 0).
+
+        BEARISH (HH unconfirmed): secondary_a_price - secondary_b_price
+        BULLISH (LL unconfirmed): secondary_b_price - secondary_a_price
+        """
+        if self.direction == FVGDirection.BEARISH:
+            return self.secondary_swing_a_price - self.secondary_swing_b_price
+        return self.secondary_swing_b_price - self.secondary_swing_a_price
+
+    @staticmethod
+    def check_transition(old: SMTDivergenceState, new: SMTDivergenceState) -> None:
+        if old == new:
+            return
+        allowed = _SMT_DIVERGENCE_TRANSITIONS[old]
+        if new not in allowed:
+            raise IllegalSMTDivergenceTransitionError(
+                f"illegal SMTDivergence transition {old.value} -> {new.value}; "
+                f"allowed from {old.value}: {sorted(s.value for s in allowed)}"
+            )
+
+    def transition(
+        self,
+        new: SMTDivergenceState,
+        ts: datetime,
+        *,
+        confirmed_ts: datetime | None = None,
+        confirmed_bar_close: Decimal | None = None,
+        confirmed_by_bar_close: bool | None = None,
+        confirmed_within_n_bars: int | None = None,
+    ) -> SMTDivergence:
+        """Advance state, optionally setting confirmation evidence on CONFIRMED."""
+        self.check_transition(self.state, new)
+        if new == self.state:
+            return self
+        data = self.model_dump()
+        data["state"] = new
+        data["state_history"] = [*self.state_history, (new, ts)]
+        if new == SMTDivergenceState.CONFIRMED:
+            data["confirmed_ts"] = confirmed_ts if confirmed_ts is not None else ts
+            data["confirmed_bar_close"] = confirmed_bar_close
+            data["confirmed_by_bar_close"] = confirmed_by_bar_close
+            data["confirmed_within_n_bars"] = confirmed_within_n_bars
+        return SMTDivergence(**data)

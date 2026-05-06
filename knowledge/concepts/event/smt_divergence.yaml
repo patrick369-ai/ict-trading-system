@@ -2,8 +2,8 @@ id: SMT_DIVERGENCE
 name_cn: 聪明钱背离
 name_en: Smart Money Technique Divergence
 aliases: [SMT, SMT Divergence, Smart Money Tool, Smart Money Technique]
-category: meta
-subcategory: narrative_tool
+category: event
+subcategory: intermarket_event
 complexity: composite
 source_refs:
   - file: docs/reading-reports/advanced-ict-concepts-explained.md
@@ -18,11 +18,22 @@ source_refs:
 
 # ========== 定义层 ==========
 definition:
-  short: "相关市场的对称破裂;观察工具,不是入场信号。"
+  short: "相关市场对称性破裂的 swing-pair 事件;观察工具,不是入场信号。"
   detailed: >
-    SMT (Smart Money Technique) Divergence 是相关市场之间应有的对称性被破坏的现象:
-    - 正相关市场: 一方 HH,相关方也应 HH;破裂 = SMT
-    - 反相关市场: 一方 HH,相关方应 LL;破裂 = SMT
+    SMT (Smart Money Technique) Divergence 是相关市场之间应有的对称性被破坏
+    的事件。Index 轨(本项目主用)以 NQ vs ES 为典型组合:
+
+    - **Bearish SMT**: NQ 创 HH(高于上一个 NQ swing high)而同期 ES 未创
+      HH(只到 LH 或 EQH) → smart money 在 NQ 端制造假突破诱导多头 → 后续
+      大概率反转下行。direction = BEARISH。
+    - **Bullish SMT**: NQ 创 LL(低于上一个 NQ swing low)而同期 ES 未创
+      LL(只到 HL 或 EQL) → smart money 在 NQ 端制造假突破诱导空头 → 后续
+      大概率反转上行。direction = BULLISH。
+
+    "primary" / "secondary" 不预设何为 leading 市场,detector 把入参第一组
+    bars 视为 primary(创新极值的一方),第二组 bars 视为 secondary(失败
+    确认的一方)。Patrick 项目主路径 = NQ vs ES,可推广到 NQ/ES/YM 三元 +
+    DXY 反相关。
 
     核心铁律 (Advanced Ch 9):
     - "SMT is an **observation, not confirmation**"
@@ -30,14 +41,21 @@ definition:
     - "Until price delivers CISD: SMT is information, not permission to enter"
     - "If you trade SMT alone, you are guessing"
 
-    SMT 必须与以下对齐:
+    SMT 必须与以下对齐才有可执行价值:
     - HTF Orderflow
     - Liquidity objectives
     - Time of day (session macros)
 
-    否则 "SMT against HTF orderflow 通常是: Manipulation / Consolidation noise / Trap"。
+    否则 "SMT against HTF orderflow 通常是: Manipulation / Consolidation
+    noise / Trap"。
 
-    按合并规则 4.4: FX / Rates / Index 三轨合并到同一 YAML 的 variants。
+    本 atom 只承担 detector 层(swing-pair 几何 + state machine);CISD /
+    HTF 对齐 / Killzone 的 confluence 由 Phase 5+ Engine 组合,不在本
+    atom 内做强校验。
+
+    按合并规则 4.4: FX / Rates / Index 三轨合并到同一 YAML 的 variants;
+    detector 实施仅覆盖 Index 轨(project_priority: primary);Rates / FX
+    轨 detector 留作后续 EXEC 派单。
 
 # ========== 三轨 variants ==========
 variants:
@@ -50,6 +68,7 @@ variants:
     typical_signal: "DXY HH 而 EUR/USD 未 LL → EUR 相对强势 (bullish SMT for EUR)"
     use_context: "外汇交易;本项目用作 filter (DXY_EXTERNAL_REFERENCE)"
     source: "m03_03 SMT 正式定义 + Advanced Ch 9"
+    detector_status: deferred  # 反相关轨待后续 EXEC 派单
 
   - id: SMT_RATES_TRACK
     name_cn: 利率轨 SMT (Bond SMT)
@@ -62,6 +81,7 @@ variants:
     use_context: "HTF bias 宏观确认;influences risk-on/risk-off"
     source: "m11_04 + m05a Cracking Correlation"
     note: "冲突 E-04 裁决: Interest Rate Triads 独立 tier2,本 variant 只做通用 SMT 概念承载"
+    detector_status: deferred
 
   - id: SMT_INDEX_TRACK
     name_cn: 股指轨 SMT
@@ -73,6 +93,7 @@ variants:
     use_context: "**本项目主要使用**;MNQ/MES/MYM 直接对应;做 Index 时段 filter"
     source: "bias-to-execution p11 + mentorship-2022-notes Ep 12 + Advanced Ch 9"
     project_priority: primary
+    detector_status: implemented_m2
 
 # ========== SMT 不是什么 (严格限定) ==========
 smt_does_not_mean:
@@ -96,6 +117,144 @@ context_requirements:
     - "SMT against HTF orderflow → likely manipulation / consolidation noise / trap"
     - "SMT alone without CISD → not actionable"
 
+# ========== 方向约定 ==========
+direction_convention:
+  field: direction
+  semantics: >
+    ``direction`` = 期望反转后 primary 市场的 expected 后续方向。
+    ``BEARISH`` = primary HH unconfirmed by secondary(预期 primary 后续下行
+    反转);``BULLISH`` = primary LL unconfirmed by secondary(预期 primary
+    后续上行反转)。
+
+# ========== 关键 levels ==========
+key_levels:
+  - name: primary_swing_a
+    cn: primary 较早 swing
+    description: "primary 较早的同向 swing(HH₁ 或 LL₁) — pair-A side"
+  - name: primary_swing_b
+    cn: primary 较晚 swing(divergent 极值)
+    description: >
+      primary 较晚的同向 swing(BEARISH: HH₂ > HH₁;BULLISH: LL₂ < LL₁)。
+      primary 必须严格创新极值才进入 SMT 检测。
+  - name: secondary_swing_a
+    cn: secondary 较早 swing(与 primary_a 配对)
+    description: "secondary 同向 swing,ts 距 primary_a 在 pairing_window_bars 内"
+  - name: secondary_swing_b
+    cn: secondary 较晚 swing(与 primary_b 配对)
+    description: >
+      secondary 同向 swing,ts 距 primary_b 在 pairing_window_bars 内,
+      idx > secondary_a。SMT 触发的关键: secondary 这一侧 SLW 没有同步
+      创新极值(BEARISH: secondary_b ≤ secondary_a;BULLISH: secondary_b
+      ≥ secondary_a)。
+  - name: primary_opposing_swing
+    cn: primary 内对侧 swing
+    description: >
+      primary 序列上 idx 在 (primary_a, primary_b) 之间的最后一个反方向
+      swing(BEARISH 时取 swing low,BULLISH 时取 swing high)。confirmation
+      检查 primary 后续是否 close 穿越该 level。
+  - name: confirmation_level
+    cn: 确认 level
+    description: >
+      = primary_opposing_swing.price。primary 后续 close 越过该 level →
+      state PENDING → CONFIRMED。
+
+# ========== 识别条件(hard rule)==========
+formation_conditions:
+  required:
+    - "primary 存在两根连续同向 swing(primary_a 在前,primary_b 在后)"
+    - "primary 严格创新极值: BEARISH primary_b.price > primary_a.price;BULLISH primary_b.price < primary_a.price"
+    - "secondary 存在与 primary_a / primary_b 一一配对的同向 swing(配对距离在 pairing_window_bars 内,且 secondary_b.idx > secondary_a.idx)"
+    - "secondary 失败确认: BEARISH secondary_b.price ≤ secondary_a.price;BULLISH secondary_b.price ≥ secondary_a.price"
+    - "primary 序列存在介于 primary_a 与 primary_b 之间的反方向 swing(opposing swing) — 提供 confirmation level"
+    - "primary 与 secondary 的 timeframe 必须一致"
+  preferred:
+    - "primary 与 secondary 的 historical correlation_coefficient ≥ 0.7"
+    - "swing pair 位于 Killzone / Macro 时间窗"
+    - "SMT 与 HTF Orderflow 同向(否则可能为 manipulation / trap)"
+
+# ========== 状态机 ==========
+states:
+  - id: pending
+    cn: 已识别
+    description: >
+      divergent swing pair 已配对,primary_b 极值已形成,secondary 配对失败
+      确认 — SMT 处于 observation 阶段,尚未被 primary 后续行情验证。
+  - id: confirmed
+    cn: 已确认
+    description: >
+      primary 后续 bar.close 越过 primary_opposing_swing.price(BEARISH:
+      bar.close < opposing_low;BULLISH: bar.close > opposing_high) — primary
+      market 兑现了 divergent 方向(MSS-like 几何确认)。终态。
+
+state_transitions:
+  - from: pending
+    to: confirmed
+    condition: >
+      BEARISH: primary 后续 bar.close < primary_opposing_swing.price;
+      BULLISH: primary 后续 bar.close > primary_opposing_swing.price
+
+# ========== 质量 flags(Decision #21)==========
+quality_flags:
+  - name: pairing_offset_bars
+    type: "int | None"
+    description: >
+      Detector 内联填充。|primary_b.idx - secondary_b.idx| — 配对的 bar 间距,
+      Phase 5+ 用以加权 SMT 置信度(offset 越小越严格同步)。
+  - name: confirmed_by_bar_close
+    type: "bool | None"
+    description: >
+      仅 CONFIRMED 后填充。当前实现下恒为 True(state machine 仅认 close
+      穿越);字段保留以便后续松绑到 wick-only 时区分。
+  - name: confirmed_within_n_bars
+    type: "int | None"
+    description: >
+      仅 CONFIRMED 后填充。primary_b 形成至 confirmation 的 bar 间距,
+      Phase 5+ 用以区分快确认(典型 ≤ 5 bars)与延迟。
+  - name: correlation_coefficient
+    type: "Decimal | None"
+    description: "primary / secondary 历史窗口相关系数,Phase 7 backfill。"
+  - name: htf_aligned
+    type: "bool | None"
+    description: "Phase 7 Bias backfill"
+  - name: in_killzone
+    type: "bool | None"
+    description: "Phase 5 time engine backfill"
+
+# ========== 参数化 ==========
+parameters:
+  - name: swing_length
+    type: int
+    default: 10
+    description: "Pine ``swings(length)`` 共享参数,与 OB / StructureEvent / LP / Inducement detectors 一致"
+  - name: pairing_window_bars
+    type: int
+    default: 5
+    description: >
+      primary swing 与 secondary swing 配对的最大 bar 距离。配对距离按
+      |primary_swing_ts - secondary_swing_ts| / timeframe.seconds() 计算
+      (与 timeframe 同步的两个序列下,通常等于 idx 差)。
+  - name: min_correlation_coefficient
+    type: float
+    default: 0.7
+    description: "两市场被视为相关所需的最小相关系数 (Phase 7 backfill)"
+  - name: divergence_lookback_bars
+    type: int
+    default: 20
+    description: "(legacy meta-level 字段) — Phase 5+ 兼容,不在 detector emit 判定内"
+  - name: require_cisd_for_entry
+    type: bool
+    default: true
+    description: "SMT 触发是否必须等 CISD 才允许入场 (SOP 层使用,detector 不强制)"
+  - name: primary_track_for_index
+    type: str
+    default: "SMT_INDEX_TRACK"
+    description: "项目主要使用的 SMT 轨 (Index)"
+  - name: smt_strictness
+    type: str
+    default: "observation_only"
+    allowed: ["observation_only", "confluence_booster", "entry_signal"]
+    description: "SMT 的严格度;默认 observation_only (非入场信号)"
+
 # ========== 使用规则 ==========
 usage:
   as_observation_not_signal:
@@ -112,49 +271,48 @@ usage:
 # ========== 关系 ==========
 related:
   depends_on:
+    - SWING_POINT               # primary / secondary 双侧 swing 由 _swings.detect_swings 产出
+  composes:
+    - INTERMARKET_ANALYSIS      # 三轨都属于 Intermarket 的子集
+  references:
     - CISD                      # SMT 必须 CISD 后才给入场权限
     - DRAW_ON_LIQUIDITY         # 必须与 DOL 对齐
     - HTF_KEY_LEVELS            # HTF 位置
-  references:
     - DXY_EXTERNAL_REFERENCE    # FX 轨的主要参考
-    - INTERMARKET_ANALYSIS      # 三轨都属于 Intermarket 的子集
   used_by:
     - SMT_DIVERGENCE_SOP
     - DAILY_BIAS_SOP
     - SESSION_BIAS_SOP
     - DXY_FILTER_SOP
 
-# ========== 参数化 ==========
-parameters:
-  - name: min_correlation_coefficient
-    type: float
-    default: 0.7
-    description: "两市场被视为相关所需的最小相关系数 (历史窗口内)"
-  - name: divergence_lookback_bars
-    type: int
-    default: 20
-    description: "SMT 检测的回溯 K 线数"
-  - name: require_cisd_for_entry
-    type: bool
-    default: true
-    description: "SMT 触发是否必须等 CISD 才允许入场"
-  - name: primary_track_for_index
-    type: str
-    default: "SMT_INDEX_TRACK"
-    description: "项目主要使用的 SMT 轨 (Index)"
-  - name: smt_strictness
-    type: str
-    default: "observation_only"
-    allowed: ["observation_only", "confluence_booster", "entry_signal"]
-    description: "SMT 的严格度;默认 observation_only (非入场信号)"
+# ========== 实现策略 ==========
+implementation_strategy:
+  policy: ict_canonical_from_scratch
+  status: implemented_m2
+  notes: >
+    Pine 社区无成熟跨市场 SMT divergence 翻译候选(主流 SMC 指标都是单
+    instrument 内部 divergence,非 ICT 跨市场语义)。本 detector 走 ICT
+    canonical from-scratch 路径,只复用 LuxAlgo Pine ``swings(length)``
+    翻译产物 ``_swings.detect_swings``(已在 ``_swings.py`` 标注 LuxAlgo
+    CC BY-NC-SA 4.0 来源),与 StructureEvent / OB / LP / Inducement
+    detectors 共用同一 swing 识别。schema 遵循 atom_minimalism v2(2 状态
+    + None convention)。
+  module: src/ict_trader/pda_engine/smt_divergence.py
 
 # ========== 备注 ==========
 notes: |
-  - 合并规则 4.4: FX / Rates / Index 三轨合并到同一 YAML
-  - **SMT is NOT a trade signal** (Advanced Ch 9 硬铁律)
+  - 合并规则 4.4: FX / Rates / Index 三轨合并到同一 YAML;detector 仅覆盖 Index 轨
+  - **SMT is NOT a trade signal** (Advanced Ch 9 硬铁律) — atom 只暴露
+    PENDING/CONFIRMED 几何状态,SOP 层组合 CISD / HTF / Killzone 才给入场
   - 项目主要使用 SMT_INDEX_TRACK (NQ vs ES) 作日内 confluence
   - SMT_RATES_TRACK 的完整 Interest Rate Triads 建档 tier2 (冲突 E-04)
-  - 量化判据 (冲突 #024 类): ICT 语料无量化;项目自构 correlation coefficient 阈值
+  - 量化判据 (冲突 #024 类): ICT 语料无量化;项目自构 correlation coefficient
+    阈值 + pairing_window_bars
   - "SMT is observation" 的正确姿势: 不因 SMT 单独入场,但因 SMT 反向而不入场或降仓
+  - 2026-05-07 INN-164: 由 narrative_tool 提升为 event-level atom + detector
+    实施;原 meta/framework 内容保留为定义层
 
-version: "1.0"
+version: "2.0"
+version_history:
+  - "1.0 (2026-04-28): 初版 meta/narrative_tool — 三轨 variants + framework 释义"
+  - "2.0 (2026-05-07): 提升为 event-level atom — 加 formation_conditions 硬规则 / states / state_transitions / quality_flags / parameters / implementation_strategy;Index 轨 detector 实施 (INN-164);atom_minimalism v2 锁"
