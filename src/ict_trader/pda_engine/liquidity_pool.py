@@ -194,3 +194,134 @@ def _assert_single_series(bars: list[Candle]) -> None:
             raise PDAInputError(
                 f"bars[{i}] timeframe={b.timeframe.value} != expected {timeframe.value}"
             )
+
+
+# ---------------------------------------------------------------------------
+# Batch backend (M2 Stream B / INN-EXEC-B1b — append-only per spec §4.11)
+# ---------------------------------------------------------------------------
+
+import json as _json  # noqa: E402
+from typing import Any as _Any  # noqa: E402
+
+import numpy as _np  # noqa: E402
+import pandas as _pd  # type: ignore[import-untyped]  # noqa: E402
+
+from ..numerical import find_swing_points as _find_swing_points  # noqa: E402
+
+
+def _lp_empty_df() -> _pd.DataFrame:
+    return _pd.DataFrame(
+        {
+            "symbol": _pd.Series(dtype="string"),
+            "timeframe": _pd.Series(dtype="string"),
+            "pool_type": _pd.Series(dtype="string"),
+            "direction": _pd.Series(dtype="string"),
+            "swing_idx": _pd.Series(dtype="int64"),
+            "swing_ts_ns": _pd.Series(dtype="int64"),
+            "price": _pd.Series(dtype="float64"),
+            "state": _pd.Series(dtype="string"),
+            "state_history_json": _pd.Series(dtype="string"),
+            "swept_ts_ns": _pd.array([], dtype="Int64"),
+            "swept_by_bar_close": _pd.array([], dtype="boolean"),
+        }
+    )
+
+
+def _lp_method_scan_closed_bars_batch(
+    self: LiquidityPoolDetector,
+    arrays: dict[str, _Any],
+    **config_overrides: _Any,
+) -> _pd.DataFrame:
+    """Batch backend per ``docs/m2/pda_vectorization_contract.md`` §4.11.
+
+    1:1 swing → pool mapping; ACTIVE → SWEPT on first wick crossing.
+    """
+    cfg = self._config
+    swing_length = int(config_overrides.get("swing_length", cfg.swing_length))
+
+    high_a = _np.asarray(arrays["high"], dtype=_np.float64)
+    low_a = _np.asarray(arrays["low"], dtype=_np.float64)
+    close_a = _np.asarray(arrays["close"], dtype=_np.float64)
+    ts_ns_a = _np.asarray(arrays["ts_utc_ns"], dtype=_np.int64)
+    n = int(high_a.shape[0])
+    if n == 0:
+        return _lp_empty_df()
+    symbol = str(arrays["symbol"])
+    timeframe_s = str(arrays["timeframe"])
+
+    sh_idx, sl_idx = _find_swing_points(high_a, low_a, swing_length)
+    if sh_idx.size == 0 and sl_idx.size == 0:
+        return _lp_empty_df()
+
+    rows: list[dict[str, _Any]] = []
+
+    def _walk_swept(
+        pool_type: str, direction: str, idx: int, price: float
+    ) -> dict[str, _Any]:
+        formed_ts = int(ts_ns_a[idx])
+        state = "active"
+        history: list[tuple[str, int]] = [(state, formed_ts)]
+        swept_ts: int | None = None
+        swept_by_close: bool | None = None
+        for j in range(idx + 1, n):
+            if pool_type == "bsl":
+                if float(high_a[j]) > price:
+                    swept_ts = int(ts_ns_a[j])
+                    swept_by_close = bool(float(close_a[j]) > price)
+                    state = "swept"
+                    history.append((state, swept_ts))
+                    break
+            else:
+                if float(low_a[j]) < price:
+                    swept_ts = int(ts_ns_a[j])
+                    swept_by_close = bool(float(close_a[j]) < price)
+                    state = "swept"
+                    history.append((state, swept_ts))
+                    break
+        return {
+            "symbol": symbol,
+            "timeframe": timeframe_s,
+            "pool_type": pool_type,
+            "direction": direction,
+            "swing_idx": idx,
+            "swing_ts_ns": formed_ts,
+            "price": price,
+            "state": state,
+            "state_history_json": _json.dumps(history),
+            "swept_ts_ns": swept_ts,
+            "swept_by_bar_close": swept_by_close,
+        }
+
+    for s in sh_idx.tolist():
+        rows.append(_walk_swept("bsl", "bullish", int(s), float(high_a[int(s)])))
+    for s in sl_idx.tolist():
+        rows.append(_walk_swept("ssl", "bearish", int(s), float(low_a[int(s)])))
+
+    if not rows:
+        return _lp_empty_df()
+
+    df = _pd.DataFrame(rows)
+    df = df.sort_values("swing_idx").reset_index(drop=True)
+    df = df.astype(
+        {
+            "symbol": "string",
+            "timeframe": "string",
+            "pool_type": "string",
+            "direction": "string",
+            "swing_idx": "int64",
+            "swing_ts_ns": "int64",
+            "price": "float64",
+            "state": "string",
+            "state_history_json": "string",
+        }
+    )
+    df["swept_ts_ns"] = _pd.array([r["swept_ts_ns"] for r in rows], dtype="Int64")
+    df["swept_by_bar_close"] = _pd.array(
+        [r["swept_by_bar_close"] for r in rows], dtype="boolean"
+    )
+    # Re-sort after astype since column order changed.
+    df = df.sort_values("swing_idx").reset_index(drop=True)
+    return df
+
+
+LiquidityPoolDetector.scan_closed_bars_batch = _lp_method_scan_closed_bars_batch  # type: ignore[attr-defined]

@@ -353,3 +353,266 @@ def _crosses_session_break(left: Candle, right: Candle, tf: Timeframe) -> bool:
     expected_gap = tf.seconds()
     actual_gap = int((right.ts_utc - left.ts_utc).total_seconds())
     return actual_gap > 2 * expected_gap
+
+
+# ---------------------------------------------------------------------------
+# Batch backend (M2 Stream B / INN-EXEC-B1b — append-only per spec §4.1)
+# ---------------------------------------------------------------------------
+#
+# Streaming ``scan_closed_bars`` above is unchanged. The ``scan_closed_bars_batch``
+# method below is the numpy/pandas path consumed by ``BacktestRunner`` (INN-B1c)
+# and the equivalence acceptance suite (INN-B1d). Business rules (Pine line
+# 44/49 formation; 4-state machine ACTIVE→TESTED→MITIGATED→INVERTED; ATR-based
+# displacement; strength classification) are mirrored from the streaming
+# implementation byte-for-byte at the rule level — no rule changes here, see
+# ``docs/m2/pda_vectorization_contract.md`` §4.1.
+
+import json as _json  # noqa: E402
+from typing import Any as _Any  # noqa: E402
+
+import numpy as _np  # noqa: E402
+import pandas as _pd  # type: ignore[import-untyped]  # noqa: E402
+
+from ..numerical import compute_atr as _compute_atr_batch  # noqa: E402
+
+_NS_PER_SECOND = 1_000_000_000
+
+
+def _fvg_empty_df() -> _pd.DataFrame:
+    """Return the empty FVG batch DataFrame with locked column dtypes."""
+    df = _pd.DataFrame(
+        {
+            "symbol": _pd.Series(dtype="string"),
+            "timeframe": _pd.Series(dtype="string"),
+            "direction": _pd.Series(dtype="string"),
+            "left_ts_ns": _pd.Series(dtype="int64"),
+            "mid_ts_ns": _pd.Series(dtype="int64"),
+            "right_ts_ns": _pd.Series(dtype="int64"),
+            "top": _pd.Series(dtype="float64"),
+            "bottom": _pd.Series(dtype="float64"),
+            "state": _pd.Series(dtype="string"),
+            "state_history_json": _pd.Series(dtype="string"),
+            "strength": _pd.Series(dtype="string"),
+            "has_displacement": _pd.array([], dtype="boolean"),
+            "htf_aligned": _pd.array([], dtype="boolean"),
+            "in_killzone": _pd.array([], dtype="boolean"),
+        }
+    )
+    return df
+
+
+def _classify_strength_batch(
+    left_high: float,
+    left_low: float,
+    mid_open: float,
+    mid_close: float,
+    mid_high: float,
+    mid_low: float,
+    right_high: float,
+    right_low: float,
+) -> str:
+    """Vectorized-friendly mirror of streaming ``_classify_strength``."""
+    mid_body_top = max(mid_open, mid_close)
+    mid_body_bottom = min(mid_open, mid_close)
+    mid_in_left = mid_body_top <= left_high and mid_body_bottom >= left_low
+    if mid_in_left:
+        return "weak"
+    right_in_mid = right_high <= mid_high and right_low >= mid_low
+    if right_in_mid:
+        return "quietly_strong"
+    return "exceptional"
+
+
+def _fvg_scan_closed_bars_batch(
+    detector: FVGDetector,
+    arrays: dict[str, _Any],
+    **config_overrides: _Any,
+) -> _pd.DataFrame:
+    """Implementation body (split out so the bound method stays small)."""
+    from decimal import Decimal as _Decimal  # local to keep module top tidy
+
+    cfg = detector._config
+    min_size_ticks: int = int(config_overrides.get("min_size_ticks", cfg.min_size_ticks))
+    atr_period: int = int(config_overrides.get("atr_period", cfg.atr_period))
+    multiplier_dec: _Decimal = config_overrides.get(
+        "displacement_multiplier", cfg.displacement_multiplier
+    )
+    multiplier = float(multiplier_dec)
+    tick_size_override = arrays.get("tick_size")
+    if tick_size_override is None:
+        tick_size_f = float(detector._tick_size)
+    else:
+        tick_size_f = float(tick_size_override)
+    if tick_size_f <= 0:
+        raise PDAInputError(f"tick_size must be positive, got {tick_size_f!r}")
+
+    high_a = _np.asarray(arrays["high"], dtype=_np.float64)
+    low_a = _np.asarray(arrays["low"], dtype=_np.float64)
+    open_a = _np.asarray(arrays["open"], dtype=_np.float64)
+    close_a = _np.asarray(arrays["close"], dtype=_np.float64)
+    ts_ns_a = _np.asarray(arrays["ts_utc_ns"], dtype=_np.int64)
+    symbol = str(arrays["symbol"])
+    timeframe_s = str(arrays["timeframe"])
+    n = int(high_a.shape[0])
+    if n < 3:
+        return _fvg_empty_df()
+
+    tf_seconds = Timeframe(timeframe_s).seconds()
+    session_break_threshold_ns = 2 * tf_seconds * _NS_PER_SECOND
+
+    atr = _compute_atr_batch(high_a, low_a, close_a, atr_period)
+
+    min_size_f = float(min_size_ticks) * tick_size_f
+
+    rows: list[dict[str, _Any]] = []
+    for i in range(1, n - 1):
+        left_high = float(high_a[i - 1])
+        left_low = float(low_a[i - 1])
+        right_high = float(high_a[i + 1])
+        right_low = float(low_a[i + 1])
+        mid_open = float(open_a[i])
+        mid_close = float(close_a[i])
+        mid_high = float(high_a[i])
+        mid_low = float(low_a[i])
+
+        actual_gap_ns = int(ts_ns_a[i + 1] - ts_ns_a[i - 1])
+        if actual_gap_ns > session_break_threshold_ns:
+            continue
+
+        if left_high < right_low:
+            direction = "bullish"
+            top = right_low
+            bottom = left_high
+        elif left_low > right_high:
+            direction = "bearish"
+            top = left_low
+            bottom = right_high
+        else:
+            continue
+
+        if (top - bottom) < min_size_f:
+            continue
+
+        strength = _classify_strength_batch(
+            left_high,
+            left_low,
+            mid_open,
+            mid_close,
+            mid_high,
+            mid_low,
+            right_high,
+            right_low,
+        )
+
+        atr_i = float(atr[i])
+        if _np.isnan(atr_i):
+            has_disp: bool | None = None
+        else:
+            has_disp = bool((mid_high - mid_low) >= atr_i * multiplier)
+
+        right_ts_ns = int(ts_ns_a[i + 1])
+        state = "active"
+        history: list[tuple[str, int]] = [(state, right_ts_ns)]
+        for j in range(i + 2, n):
+            cur_close = float(close_a[j])
+            cur_high = float(high_a[j])
+            cur_low = float(low_a[j])
+            j_ts_ns = int(ts_ns_a[j])
+
+            inverted = cur_close < bottom if direction == "bullish" else cur_close > top
+            if inverted:
+                state = "inverted"
+                history.append((state, j_ts_ns))
+                break
+
+            if state in ("active", "tested"):
+                full_fill = (
+                    cur_low <= bottom if direction == "bullish" else cur_high >= top
+                )
+                if full_fill:
+                    state = "mitigated"
+                    history.append((state, j_ts_ns))
+                    continue
+
+            if state == "active":
+                touches = cur_low <= top and cur_high >= bottom
+                if touches:
+                    state = "tested"
+                    history.append((state, j_ts_ns))
+
+        rows.append(
+            {
+                "symbol": symbol,
+                "timeframe": timeframe_s,
+                "direction": direction,
+                "left_ts_ns": int(ts_ns_a[i - 1]),
+                "mid_ts_ns": int(ts_ns_a[i]),
+                "right_ts_ns": right_ts_ns,
+                "top": float(top),
+                "bottom": float(bottom),
+                "state": state,
+                "state_history_json": _json.dumps(history),
+                "strength": strength,
+                "has_displacement": has_disp,
+                "htf_aligned": None,
+                "in_killzone": None,
+            }
+        )
+
+    if not rows:
+        return _fvg_empty_df()
+
+    df = _pd.DataFrame(rows)
+    df = df.astype(
+        {
+            "symbol": "string",
+            "timeframe": "string",
+            "direction": "string",
+            "left_ts_ns": "int64",
+            "mid_ts_ns": "int64",
+            "right_ts_ns": "int64",
+            "top": "float64",
+            "bottom": "float64",
+            "state": "string",
+            "state_history_json": "string",
+            "strength": "string",
+        }
+    )
+    df["has_displacement"] = _pd.array(
+        [r["has_displacement"] for r in rows], dtype="boolean"
+    )
+    df["htf_aligned"] = _pd.array([None] * len(rows), dtype="boolean")
+    df["in_killzone"] = _pd.array([None] * len(rows), dtype="boolean")
+    return df
+
+
+def _fvg_method_scan_closed_bars_batch(
+    self: FVGDetector,
+    arrays: dict[str, _Any],
+    **config_overrides: _Any,
+) -> _pd.DataFrame:
+    """Batch backend per ``docs/m2/pda_vectorization_contract.md`` §4.1.
+
+    Mirrors streaming ``scan_closed_bars`` semantics in numpy / pandas form:
+    Pine line 44/49 formation, 4-state machine
+    (ACTIVE→TESTED→MITIGATED→INVERTED with INVERTED priority over MITIGATED),
+    session-break exclusion via ``ts_utc_ns`` diff, ATR(period) displacement
+    flag, and strength classification.
+
+    Args:
+        arrays: numpy dict from ``ict_trader.numerical.candles_to_arrays``.
+            Must include a ``tick_size`` scalar; if absent or None, the
+            detector's instance ``tick_size`` is used.
+        **config_overrides: optional ``FVGConfig`` field overrides
+            (``min_size_ticks`` / ``atr_period`` / ``displacement_multiplier``).
+
+    Returns:
+        ``pd.DataFrame`` with locked schema per spec §4.1 (columns: symbol,
+        timeframe, direction, left_ts_ns, mid_ts_ns, right_ts_ns, top, bottom,
+        state, state_history_json, strength, has_displacement, htf_aligned,
+        in_killzone).
+    """
+    return _fvg_scan_closed_bars_batch(self, arrays, **config_overrides)
+
+
+FVGDetector.scan_closed_bars_batch = _fvg_method_scan_closed_bars_batch  # type: ignore[attr-defined]

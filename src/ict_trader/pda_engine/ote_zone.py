@@ -228,3 +228,182 @@ def _assert_single_series(bars: list[Candle]) -> None:
             raise PDAInputError(
                 f"bars[{i}] timeframe={b.timeframe.value} != expected {timeframe.value}"
             )
+
+
+# ---------------------------------------------------------------------------
+# Batch backend (M2 Stream B / INN-EXEC-B1b — append-only per spec §4.6)
+# ---------------------------------------------------------------------------
+
+import json as _json  # noqa: E402
+from typing import Any as _Any  # noqa: E402
+
+import numpy as _np  # noqa: E402
+import pandas as _pd  # type: ignore[import-untyped]  # noqa: E402
+
+from ..numerical import find_swing_points as _find_swing_points  # noqa: E402
+
+
+def _ote_empty_df() -> _pd.DataFrame:
+    return _pd.DataFrame(
+        {
+            "symbol": _pd.Series(dtype="string"),
+            "timeframe": _pd.Series(dtype="string"),
+            "direction": _pd.Series(dtype="string"),
+            "leg_start_ts_ns": _pd.Series(dtype="int64"),
+            "leg_end_ts_ns": _pd.Series(dtype="int64"),
+            "leg_start_price": _pd.Series(dtype="float64"),
+            "leg_end_price": _pd.Series(dtype="float64"),
+            "top": _pd.Series(dtype="float64"),
+            "bottom": _pd.Series(dtype="float64"),
+            "sweet_spot_price": _pd.Series(dtype="float64"),
+            "state": _pd.Series(dtype="string"),
+            "state_history_json": _pd.Series(dtype="string"),
+            "entered_ts_ns": _pd.array([], dtype="Int64"),
+            "entered_at_sweet_spot": _pd.array([], dtype="boolean"),
+        }
+    )
+
+
+def _ote_method_scan_closed_bars_batch(
+    self: OTEZoneDetector,
+    arrays: dict[str, _Any],
+    **config_overrides: _Any,
+) -> _pd.DataFrame:
+    """Batch backend per ``docs/m2/pda_vectorization_contract.md`` §4.6.
+
+    Generates one OTE zone per directional swing leg (1:1 with consecutive
+    swing-low → swing-high pairs and vice versa). State machine
+    ACTIVE → ENTERED follows streaming semantics; ``leg_start`` close-through
+    invalidates without state transition.
+    """
+    cfg = self._config
+    swing_length = int(config_overrides.get("swing_length", cfg.swing_length))
+    fib_top = float(config_overrides.get("fib_top", cfg.fib_top))
+    fib_bottom = float(config_overrides.get("fib_bottom", cfg.fib_bottom))
+    fib_sweet = float(config_overrides.get("fib_sweet_spot", cfg.fib_sweet_spot))
+
+    high_a = _np.asarray(arrays["high"], dtype=_np.float64)
+    low_a = _np.asarray(arrays["low"], dtype=_np.float64)
+    close_a = _np.asarray(arrays["close"], dtype=_np.float64)
+    ts_ns_a = _np.asarray(arrays["ts_utc_ns"], dtype=_np.int64)
+    n = int(high_a.shape[0])
+    if n == 0:
+        return _ote_empty_df()
+    symbol = str(arrays["symbol"])
+    timeframe_s = str(arrays["timeframe"])
+
+    sh_idx, sl_idx = _find_swing_points(high_a, low_a, swing_length)
+    if sh_idx.size == 0 and sl_idx.size == 0:
+        return _ote_empty_df()
+
+    # Merge: list of (idx, is_high)
+    merged: list[tuple[int, bool]] = []
+    for s in sh_idx.tolist():
+        merged.append((int(s), True))
+    for s in sl_idx.tolist():
+        merged.append((int(s), False))
+    merged.sort(key=lambda p: p[0])
+
+    rows: list[dict[str, _Any]] = []
+    for i in range(1, len(merged)):
+        prev_idx, prev_hi = merged[i - 1]
+        cur_idx, cur_hi = merged[i]
+        if prev_hi == cur_hi:
+            continue
+        if cur_hi:
+            # bullish leg: low → high
+            leg_start_price = float(low_a[prev_idx])
+            leg_end_price = float(high_a[cur_idx])
+            leg_size = leg_end_price - leg_start_price
+            if leg_size <= 0:
+                continue
+            top = leg_end_price - fib_top * leg_size
+            bottom = leg_end_price - fib_bottom * leg_size
+            sweet = leg_end_price - fib_sweet * leg_size
+            direction = "bullish"
+        else:
+            leg_start_price = float(high_a[prev_idx])
+            leg_end_price = float(low_a[cur_idx])
+            leg_size = leg_start_price - leg_end_price
+            if leg_size <= 0:
+                continue
+            top = leg_end_price + fib_bottom * leg_size
+            bottom = leg_end_price + fib_top * leg_size
+            sweet = leg_end_price + fib_sweet * leg_size
+            direction = "bearish"
+
+        leg_end_ts = int(ts_ns_a[cur_idx])
+        state = "active"
+        history: list[tuple[str, int]] = [(state, leg_end_ts)]
+        entered_ts: int | None = None
+        at_sweet: bool | None = None
+
+        for j in range(cur_idx + 1, n):
+            c = float(close_a[j])
+            h = float(high_a[j])
+            low = float(low_a[j])
+            ts_ns = int(ts_ns_a[j])
+
+            # Invalidation: close past leg_start price.
+            if direction == "bullish":
+                if c < leg_start_price:
+                    break
+            else:
+                if c > leg_start_price:
+                    break
+
+            if low <= top and h >= bottom:
+                entered_ts = ts_ns
+                at_sweet = bool(low <= sweet <= h)
+                state = "entered"
+                history.append((state, ts_ns))
+                break
+
+        rows.append(
+            {
+                "symbol": symbol,
+                "timeframe": timeframe_s,
+                "direction": direction,
+                "leg_start_ts_ns": int(ts_ns_a[prev_idx]),
+                "leg_end_ts_ns": leg_end_ts,
+                "leg_start_price": leg_start_price,
+                "leg_end_price": leg_end_price,
+                "top": top,
+                "bottom": bottom,
+                "sweet_spot_price": sweet,
+                "state": state,
+                "state_history_json": _json.dumps(history),
+                "entered_ts_ns": entered_ts,
+                "entered_at_sweet_spot": at_sweet,
+            }
+        )
+
+    if not rows:
+        return _ote_empty_df()
+
+    df = _pd.DataFrame(rows)
+    df = df.sort_values("leg_end_ts_ns").reset_index(drop=True)
+    df = df.astype(
+        {
+            "symbol": "string",
+            "timeframe": "string",
+            "direction": "string",
+            "leg_start_ts_ns": "int64",
+            "leg_end_ts_ns": "int64",
+            "leg_start_price": "float64",
+            "leg_end_price": "float64",
+            "top": "float64",
+            "bottom": "float64",
+            "sweet_spot_price": "float64",
+            "state": "string",
+            "state_history_json": "string",
+        }
+    )
+    df["entered_ts_ns"] = _pd.array([r["entered_ts_ns"] for r in rows], dtype="Int64")
+    df["entered_at_sweet_spot"] = _pd.array(
+        [r["entered_at_sweet_spot"] for r in rows], dtype="boolean"
+    )
+    return df
+
+
+OTEZoneDetector.scan_closed_bars_batch = _ote_method_scan_closed_bars_batch  # type: ignore[attr-defined]

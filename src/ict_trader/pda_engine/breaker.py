@@ -270,3 +270,162 @@ def _assert_single_series(bars: list[Candle]) -> None:
             raise PDAInputError(
                 f"bars[{i}] timeframe={b.timeframe.value} != expected {timeframe.value}"
             )
+
+
+# ---------------------------------------------------------------------------
+# Batch backend (M2 Stream B / INN-EXEC-B1b — append-only per spec §4.5)
+# ---------------------------------------------------------------------------
+
+import json as _json  # noqa: E402
+from typing import Any as _Any  # noqa: E402
+
+import numpy as _np  # noqa: E402
+import pandas as _pd  # type: ignore[import-untyped]  # noqa: E402
+
+
+def _br_empty_df() -> _pd.DataFrame:
+    return _pd.DataFrame(
+        {
+            "symbol": _pd.Series(dtype="string"),
+            "timeframe": _pd.Series(dtype="string"),
+            "direction": _pd.Series(dtype="string"),
+            "parent_ob_anchor_ts_ns": _pd.Series(dtype="int64"),
+            "top": _pd.Series(dtype="float64"),
+            "bottom": _pd.Series(dtype="float64"),
+            "formed_ts_ns": _pd.Series(dtype="int64"),
+            "state": _pd.Series(dtype="string"),
+            "state_history_json": _pd.Series(dtype="string"),
+            "parent_had_stop_hunt": _pd.array([], dtype="boolean"),
+            "mss_confirmed": _pd.array([], dtype="boolean"),
+        }
+    )
+
+
+def _br_method_scan_closed_bars_batch(
+    self: BreakerDetector,
+    obs_batch: _pd.DataFrame,
+    arrays: dict[str, _Any],
+    **config_overrides: _Any,
+) -> _pd.DataFrame:
+    """Batch backend per ``docs/m2/pda_vectorization_contract.md`` §4.5.
+
+    Filters OBs ending in ``broken`` state; emits a flipped-direction
+    BreakerBlock per OB and propagates state machine
+    (FORMED → TESTED → VALIDATED / INVALIDATED) over subsequent bars.
+    """
+    cfg = self._config
+    validation_pct = float(
+        config_overrides.get("validation_pct_of_size", cfg.validation_pct_of_size)
+    )
+
+    if obs_batch.empty:
+        return _br_empty_df()
+
+    broken = obs_batch[obs_batch["state"] == "broken"]
+    if broken.empty:
+        return _br_empty_df()
+
+    high_a = _np.asarray(arrays["high"], dtype=_np.float64)
+    low_a = _np.asarray(arrays["low"], dtype=_np.float64)
+    close_a = _np.asarray(arrays["close"], dtype=_np.float64)
+    ts_ns_a = _np.asarray(arrays["ts_utc_ns"], dtype=_np.int64)
+    n = int(ts_ns_a.shape[0])
+    symbol = str(arrays["symbol"])
+    timeframe_s = str(arrays["timeframe"])
+
+    rows: list[dict[str, _Any]] = []
+    for _, ob in broken.iterrows():
+        history_str = str(ob["state_history_json"])
+        try:
+            ob_history = _json.loads(history_str)
+        except (TypeError, ValueError):
+            continue
+        broken_ts: int | None = None
+        for label, ts_val in ob_history:
+            if label == "broken":
+                broken_ts = int(ts_val)
+                break
+        if broken_ts is None:
+            continue
+
+        # Flip direction.
+        direction = "bearish" if str(ob["direction"]) == "bullish" else "bullish"
+        top = float(ob["top"])
+        bottom = float(ob["bottom"])
+        ce = (top + bottom) / 2.0
+        size = top - bottom
+
+        state = "formed"
+        history: list[tuple[str, int]] = [(state, broken_ts)]
+
+        # Find broken_ts index in bars; advance from idx+1.
+        match = _np.where(ts_ns_a == broken_ts)[0]
+        if match.size:
+            start = int(match[0]) + 1
+            for j in range(start, n):
+                c = float(close_a[j])
+                h = float(high_a[j])
+                low = float(low_a[j])
+                ts_ns = int(ts_ns_a[j])
+
+                invalidated = c < bottom if direction == "bullish" else c > top
+                if invalidated:
+                    state = "invalidated"
+                    history.append((state, ts_ns))
+                    break
+
+                if state == "formed" and low <= top and h >= bottom:
+                    state = "tested"
+                    history.append((state, ts_ns))
+                    continue
+
+                if state == "tested":
+                    travelled = c - ce if direction == "bullish" else ce - c
+                    if travelled >= size * validation_pct:
+                        state = "validated"
+                        history.append((state, ts_ns))
+                        break
+
+        had_sh_raw = ob.get("had_stop_hunt_through_ob", False)
+        had_sh = bool(had_sh_raw) if had_sh_raw is not None and not _pd.isna(had_sh_raw) else False
+        rows.append(
+            {
+                "symbol": symbol,
+                "timeframe": timeframe_s,
+                "direction": direction,
+                "parent_ob_anchor_ts_ns": int(ob["anchor_ts_ns"]),
+                "top": top,
+                "bottom": bottom,
+                "formed_ts_ns": broken_ts,
+                "state": state,
+                "state_history_json": _json.dumps(history),
+                "parent_had_stop_hunt": had_sh,
+                "mss_confirmed": None,
+            }
+        )
+
+    if not rows:
+        return _br_empty_df()
+
+    df = _pd.DataFrame(rows)
+    df = df.astype(
+        {
+            "symbol": "string",
+            "timeframe": "string",
+            "direction": "string",
+            "parent_ob_anchor_ts_ns": "int64",
+            "top": "float64",
+            "bottom": "float64",
+            "formed_ts_ns": "int64",
+            "state": "string",
+            "state_history_json": "string",
+        }
+    )
+    df["parent_had_stop_hunt"] = _pd.array(
+        [r["parent_had_stop_hunt"] for r in rows], dtype="boolean"
+    )
+    df["mss_confirmed"] = _pd.array([None] * len(rows), dtype="boolean")
+    return df
+
+
+BreakerDetector.scan_closed_bars_batch = _br_method_scan_closed_bars_batch  # type: ignore[attr-defined]

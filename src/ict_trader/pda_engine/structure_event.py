@@ -294,3 +294,159 @@ def _assert_single_series(bars: list[Candle]) -> None:
             raise PDAInputError(
                 f"bars[{i}] timeframe={b.timeframe.value} != expected {timeframe.value}"
             )
+
+
+# ---------------------------------------------------------------------------
+# Batch backend (M2 Stream B / INN-EXEC-B1b — append-only per spec §4.7)
+# ---------------------------------------------------------------------------
+
+import json as _json  # noqa: E402
+from typing import Any as _Any  # noqa: E402
+
+import numpy as _np  # noqa: E402
+import pandas as _pd  # type: ignore[import-untyped]  # noqa: E402
+
+from ..numerical import find_swing_points as _find_swing_points  # noqa: E402
+
+
+def _se_empty_df() -> _pd.DataFrame:
+    return _pd.DataFrame(
+        {
+            "symbol": _pd.Series(dtype="string"),
+            "timeframe": _pd.Series(dtype="string"),
+            "event_type": _pd.Series(dtype="string"),
+            "direction": _pd.Series(dtype="string"),
+            "swing_idx": _pd.Series(dtype="int64"),
+            "swing_price": _pd.Series(dtype="float64"),
+            "swing_ts_ns": _pd.Series(dtype="int64"),
+            "trigger_bar_ts_ns": _pd.Series(dtype="int64"),
+            "trigger_bar_close": _pd.Series(dtype="float64"),
+            "prior_dir": _pd.Series(dtype="int64"),
+            "new_dir": _pd.Series(dtype="int64"),
+            "state": _pd.Series(dtype="string"),
+            "state_history_json": _pd.Series(dtype="string"),
+        }
+    )
+
+
+def _se_method_scan_closed_bars_batch(
+    self: StructureEventDetector,
+    arrays: dict[str, _Any],
+    **config_overrides: _Any,
+) -> _pd.DataFrame:
+    """Batch backend per ``docs/m2/pda_vectorization_contract.md`` §4.7.
+
+    Walks bars chronologically with a directional ``dir`` state (-1 / 0 / +1)
+    matching streaming Pine line ~340-380; emits MSS on direction reversal,
+    BOS on continuation. Same swings as OrderBlock detector via shared
+    ``find_swing_points``.
+    """
+    cfg = self._config
+    swing_length = int(config_overrides.get("swing_length", cfg.swing_length))
+
+    high_a = _np.asarray(arrays["high"], dtype=_np.float64)
+    low_a = _np.asarray(arrays["low"], dtype=_np.float64)
+    close_a = _np.asarray(arrays["close"], dtype=_np.float64)
+    ts_ns_a = _np.asarray(arrays["ts_utc_ns"], dtype=_np.int64)
+    n = int(high_a.shape[0])
+    if n == 0:
+        return _se_empty_df()
+    symbol = str(arrays["symbol"])
+    timeframe_s = str(arrays["timeframe"])
+
+    sh_idx, sl_idx = _find_swing_points(high_a, low_a, swing_length)
+    if sh_idx.size == 0 and sl_idx.size == 0:
+        return _se_empty_df()
+
+    sh_list = sh_idx.tolist()
+    sl_list = sl_idx.tolist()
+    crossed: set[int] = set()
+    dir_state = 0
+
+    rows: list[dict[str, _Any]] = []
+    for i in range(1, n):
+        c = float(close_a[i])
+
+        # Bullish trigger.
+        for s in reversed(sh_list):
+            if s >= i or s in crossed:
+                continue
+            sprice = float(high_a[s])
+            if c > sprice:
+                crossed.add(s)
+                new_dir = 1
+                event_type = "mss" if dir_state != new_dir else "bos"
+                rows.append(
+                    {
+                        "symbol": symbol,
+                        "timeframe": timeframe_s,
+                        "event_type": event_type,
+                        "direction": "bullish",
+                        "swing_idx": int(s),
+                        "swing_price": sprice,
+                        "swing_ts_ns": int(ts_ns_a[s]),
+                        "trigger_bar_ts_ns": int(ts_ns_a[i]),
+                        "trigger_bar_close": c,
+                        "prior_dir": dir_state,
+                        "new_dir": new_dir,
+                        "state": "detected",
+                        "state_history_json": _json.dumps([("detected", int(ts_ns_a[i]))]),
+                    }
+                )
+                dir_state = new_dir
+                break
+
+        # Bearish trigger.
+        for s in reversed(sl_list):
+            if s >= i or s in crossed:
+                continue
+            sprice = float(low_a[s])
+            if c < sprice:
+                crossed.add(s)
+                new_dir = -1
+                event_type = "mss" if dir_state != new_dir else "bos"
+                rows.append(
+                    {
+                        "symbol": symbol,
+                        "timeframe": timeframe_s,
+                        "event_type": event_type,
+                        "direction": "bearish",
+                        "swing_idx": int(s),
+                        "swing_price": sprice,
+                        "swing_ts_ns": int(ts_ns_a[s]),
+                        "trigger_bar_ts_ns": int(ts_ns_a[i]),
+                        "trigger_bar_close": c,
+                        "prior_dir": dir_state,
+                        "new_dir": new_dir,
+                        "state": "detected",
+                        "state_history_json": _json.dumps([("detected", int(ts_ns_a[i]))]),
+                    }
+                )
+                dir_state = new_dir
+                break
+
+    if not rows:
+        return _se_empty_df()
+
+    df = _pd.DataFrame(rows)
+    df = df.astype(
+        {
+            "symbol": "string",
+            "timeframe": "string",
+            "event_type": "string",
+            "direction": "string",
+            "swing_idx": "int64",
+            "swing_price": "float64",
+            "swing_ts_ns": "int64",
+            "trigger_bar_ts_ns": "int64",
+            "trigger_bar_close": "float64",
+            "prior_dir": "int64",
+            "new_dir": "int64",
+            "state": "string",
+            "state_history_json": "string",
+        }
+    )
+    return df
+
+
+StructureEventDetector.scan_closed_bars_batch = _se_method_scan_closed_bars_batch  # type: ignore[attr-defined]

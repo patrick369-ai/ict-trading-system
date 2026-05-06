@@ -278,3 +278,227 @@ def _validate_parent(parent: FVG) -> None:
             f"IFVGDetector.from_inverted_fvg requires parent.state=INVERTED, "
             f"got {parent.state.value}"
         )
+
+
+# ---------------------------------------------------------------------------
+# Batch backend (M2 Stream B / INN-EXEC-B1b — append-only per spec §4.2)
+# ---------------------------------------------------------------------------
+
+import json as _json  # noqa: E402
+from typing import Any as _Any  # noqa: E402
+
+import numpy as _np  # noqa: E402
+import pandas as _pd  # type: ignore[import-untyped]  # noqa: E402
+
+_NS_PER_SECOND = 1_000_000_000
+
+
+def _ifvg_empty_df() -> _pd.DataFrame:
+    return _pd.DataFrame(
+        {
+            "symbol": _pd.Series(dtype="string"),
+            "timeframe": _pd.Series(dtype="string"),
+            "direction": _pd.Series(dtype="string"),
+            "parent_left_ts_ns": _pd.Series(dtype="int64"),
+            "parent_mid_ts_ns": _pd.Series(dtype="int64"),
+            "parent_right_ts_ns": _pd.Series(dtype="int64"),
+            "top": _pd.Series(dtype="float64"),
+            "bottom": _pd.Series(dtype="float64"),
+            "formed_ts_ns": _pd.Series(dtype="int64"),
+            "state": _pd.Series(dtype="string"),
+            "state_history_json": _pd.Series(dtype="string"),
+            "had_displacement_on_invert": _pd.array([], dtype="boolean"),
+            "had_stop_hunt_before": _pd.array([], dtype="boolean"),
+            "htf_aligned": _pd.array([], dtype="boolean"),
+            "in_killzone": _pd.array([], dtype="boolean"),
+        }
+    )
+
+
+def _ifvg_state_after(
+    direction: str,
+    top: float,
+    bottom: float,
+    high_a: _np.ndarray,
+    low_a: _np.ndarray,
+    close_a: _np.ndarray,
+    ts_ns_a: _np.ndarray,
+    start_idx: int,
+    formed_ts_ns: int,
+) -> tuple[str, list[tuple[str, int]]]:
+    """Mirror of streaming ``IFVGDetector._advance_state`` over ``bars[start_idx:]``.
+
+    Returns the final state + history (state, ts_ns) pairs.
+    """
+    state = "formed"
+    history: list[tuple[str, int]] = [(state, formed_ts_ns)]
+    n = int(high_a.shape[0])
+    j = start_idx
+    while j < n:
+        h = float(high_a[j])
+        low = float(low_a[j])
+        c = float(close_a[j])
+        ts_ns = int(ts_ns_a[j])
+        touches = low <= top and h >= bottom
+        if state in ("validated", "failed"):
+            break
+
+        if state == "formed" and not touches:
+            state = "active"
+            history.append((state, ts_ns))
+
+        elif state == "active" and touches:
+            state = "tested"
+            history.append((state, ts_ns))
+
+        elif state == "tested":
+            # FAILED: close back into parent's direction (against IFVG).
+            fail = c < bottom if direction == "bullish" else c > top
+            if fail:
+                state = "failed"
+                history.append((state, ts_ns))
+                j += 1
+                continue
+            # VALIDATED: bar exits in IFVG direction with bar range >= zone size.
+            zone_size = top - bottom
+            exits_dir = c > top if direction == "bullish" else c < bottom
+            if exits_dir and (h - low) >= zone_size:
+                state = "validated"
+                history.append((state, ts_ns))
+        j += 1
+    return state, history
+
+
+def _ifvg_method_scan_closed_bars_batch(
+    self: IFVGDetector,
+    fvgs_batch: _pd.DataFrame,
+    arrays: dict[str, _Any],
+    **config_overrides: _Any,
+) -> _pd.DataFrame:
+    """Batch backend per ``docs/m2/pda_vectorization_contract.md`` §4.2.
+
+    For every ``fvgs_batch`` row in state ``inverted``, derive an IFVG and
+    advance its state machine over the bar arrays. Mirrors streaming
+    ``from_inverted_fvg`` behaviour.
+
+    Args:
+        fvgs_batch: FVG batch DataFrame (output of ``FVGDetector
+            .scan_closed_bars_batch``).
+        arrays: bar arrays from ``candles_to_arrays``.
+        **config_overrides: optional ``IFVGConfig`` field overrides
+            (currently unused in vectorized geometry; reserved for future).
+
+    Returns:
+        ``pd.DataFrame`` with locked schema per spec §4.2.
+    """
+    _ = config_overrides  # reserved
+    _ = self  # detector parameters not yet branched
+
+    if fvgs_batch.empty:
+        return _ifvg_empty_df()
+
+    inverted = fvgs_batch[fvgs_batch["state"] == "inverted"]
+    if inverted.empty:
+        return _ifvg_empty_df()
+
+    high_a = _np.asarray(arrays["high"], dtype=_np.float64)
+    low_a = _np.asarray(arrays["low"], dtype=_np.float64)
+    close_a = _np.asarray(arrays["close"], dtype=_np.float64)
+    ts_ns_a = _np.asarray(arrays["ts_utc_ns"], dtype=_np.int64)
+    symbol = str(arrays["symbol"])
+    timeframe_s = str(arrays["timeframe"])
+    n = int(ts_ns_a.shape[0])
+
+    rows: list[dict[str, _Any]] = []
+    for _, parent in inverted.iterrows():
+        parent_dir = str(parent["direction"])
+        ifvg_dir = "bearish" if parent_dir == "bullish" else "bullish"
+        # parent state_history holds the inversion ts.
+        history_str = str(parent["state_history_json"])
+        try:
+            parent_history = _json.loads(history_str)
+        except (TypeError, ValueError):
+            continue
+        formed_ts_ns: int | None = None
+        for state_label, ts_val in parent_history:
+            if state_label == "inverted":
+                formed_ts_ns = int(ts_val)
+                break
+        if formed_ts_ns is None:
+            continue
+        # Locate trigger bar idx.
+        match = _np.where(ts_ns_a == formed_ts_ns)[0]
+        if match.size == 0:
+            continue
+        trigger_idx = int(match[0])
+        top = float(parent["top"])
+        bottom = float(parent["bottom"])
+
+        state, history = _ifvg_state_after(
+            ifvg_dir,
+            top,
+            bottom,
+            high_a,
+            low_a,
+            close_a,
+            ts_ns_a,
+            trigger_idx + 1,
+            formed_ts_ns,
+        )
+
+        rows.append(
+            {
+                "symbol": symbol,
+                "timeframe": timeframe_s,
+                "direction": ifvg_dir,
+                "parent_left_ts_ns": int(parent["left_ts_ns"]),
+                "parent_mid_ts_ns": int(parent["mid_ts_ns"]),
+                "parent_right_ts_ns": int(parent["right_ts_ns"]),
+                "top": top,
+                "bottom": bottom,
+                "formed_ts_ns": formed_ts_ns,
+                "state": state,
+                "state_history_json": _json.dumps(history),
+                # had_displacement_on_invert and had_stop_hunt_before are
+                # phase-4 quality flags; left as <NA> here so downstream
+                # backfill (B1c / B1d) populates them. Keeping the column
+                # present preserves schema parity with streaming entity.
+                "had_displacement_on_invert": None,
+                "had_stop_hunt_before": None,
+                "htf_aligned": None,
+                "in_killzone": None,
+            }
+        )
+        _ = n  # silence ruff
+
+    if not rows:
+        return _ifvg_empty_df()
+
+    df = _pd.DataFrame(rows)
+    df = df.astype(
+        {
+            "symbol": "string",
+            "timeframe": "string",
+            "direction": "string",
+            "parent_left_ts_ns": "int64",
+            "parent_mid_ts_ns": "int64",
+            "parent_right_ts_ns": "int64",
+            "top": "float64",
+            "bottom": "float64",
+            "formed_ts_ns": "int64",
+            "state": "string",
+            "state_history_json": "string",
+        }
+    )
+    df["had_displacement_on_invert"] = _pd.array(
+        [r["had_displacement_on_invert"] for r in rows], dtype="boolean"
+    )
+    df["had_stop_hunt_before"] = _pd.array(
+        [r["had_stop_hunt_before"] for r in rows], dtype="boolean"
+    )
+    df["htf_aligned"] = _pd.array([None] * len(rows), dtype="boolean")
+    df["in_killzone"] = _pd.array([None] * len(rows), dtype="boolean")
+    return df
+
+
+IFVGDetector.scan_closed_bars_batch = _ifvg_method_scan_closed_bars_batch  # type: ignore[attr-defined]

@@ -433,3 +433,331 @@ def _assert_single_series(bars: list[Candle]) -> None:
             raise PDAInputError(
                 f"bars[{i}] timeframe={b.timeframe.value} != expected {timeframe.value}"
             )
+
+
+# ---------------------------------------------------------------------------
+# Batch backend (M2 Stream B / INN-EXEC-B1b — append-only per spec §4.4)
+# ---------------------------------------------------------------------------
+
+import json as _json  # noqa: E402
+from typing import Any as _Any  # noqa: E402
+
+import numpy as _np  # noqa: E402
+import pandas as _pd  # type: ignore[import-untyped]  # noqa: E402
+
+from ..numerical import find_swing_points as _find_swing_points  # noqa: E402
+
+
+def _ob_empty_df() -> _pd.DataFrame:
+    return _pd.DataFrame(
+        {
+            "symbol": _pd.Series(dtype="string"),
+            "timeframe": _pd.Series(dtype="string"),
+            "direction": _pd.Series(dtype="string"),
+            "anchor_ts_ns": _pd.Series(dtype="int64"),
+            "anchor_open": _pd.Series(dtype="float64"),
+            "anchor_close": _pd.Series(dtype="float64"),
+            "top": _pd.Series(dtype="float64"),
+            "bottom": _pd.Series(dtype="float64"),
+            "displacement_bar_ts_ns": _pd.Series(dtype="int64"),
+            "displacement_bar_close": _pd.Series(dtype="float64"),
+            "swing_idx": _pd.Series(dtype="int64"),
+            "formation_type": _pd.Series(dtype="string"),
+            "state": _pd.Series(dtype="string"),
+            "state_history_json": _pd.Series(dtype="string"),
+            "had_stop_hunt_through_ob": _pd.array([], dtype="boolean"),
+        }
+    )
+
+
+def _ob_walk_back_lowest_body(
+    open_a: _np.ndarray,
+    close_a: _np.ndarray,
+    high_a: _np.ndarray,
+    low_a: _np.ndarray,
+    swing_idx: int,
+    trigger_idx: int,
+    use_body: bool,
+) -> int | None:
+    if trigger_idx <= swing_idx + 1:
+        return None
+    best_idx = trigger_idx - 1
+    best_low = (
+        min(float(open_a[best_idx]), float(close_a[best_idx]))
+        if use_body
+        else float(low_a[best_idx])
+    )
+    for k in range(trigger_idx - 1, swing_idx, -1):
+        cand = (
+            min(float(open_a[k]), float(close_a[k])) if use_body else float(low_a[k])
+        )
+        if cand < best_low:
+            best_low = cand
+            best_idx = k
+    return best_idx
+
+
+def _ob_walk_back_highest_body(
+    open_a: _np.ndarray,
+    close_a: _np.ndarray,
+    high_a: _np.ndarray,
+    low_a: _np.ndarray,
+    swing_idx: int,
+    trigger_idx: int,
+    use_body: bool,
+) -> int | None:
+    if trigger_idx <= swing_idx + 1:
+        return None
+    best_idx = trigger_idx - 1
+    best_high = (
+        max(float(open_a[best_idx]), float(close_a[best_idx]))
+        if use_body
+        else float(high_a[best_idx])
+    )
+    for k in range(trigger_idx - 1, swing_idx, -1):
+        cand = (
+            max(float(open_a[k]), float(close_a[k])) if use_body else float(high_a[k])
+        )
+        if cand > best_high:
+            best_high = cand
+            best_idx = k
+    return best_idx
+
+
+def _ob_advance_state(
+    state: str,
+    direction: str,
+    top: float,
+    bottom: float,
+    anchor_open: float,
+    high_a: _np.ndarray,
+    low_a: _np.ndarray,
+    close_a: _np.ndarray,
+    ts_ns_a: _np.ndarray,
+    start_idx: int,
+    history: list[tuple[str, int]],
+) -> tuple[str, list[tuple[str, int]], bool]:
+    """Advance OB state from start_idx; return final state, history, had_stop_hunt."""
+    n = int(close_a.shape[0])
+    had_stop_hunt = False
+    size = top - bottom
+    for j in range(start_idx, n):
+        c = float(close_a[j])
+        h = float(high_a[j])
+        low = float(low_a[j])
+        ts_ns = int(ts_ns_a[j])
+
+        broken = c < bottom if direction == "bullish" else c > top
+        if broken:
+            state = "broken"
+            history.append((state, ts_ns))
+            return state, history, had_stop_hunt
+
+        stop_hunt = (
+            low < bottom and c >= bottom
+            if direction == "bullish"
+            else h > top and c <= top
+        )
+
+        if state == "active" and low <= top and h >= bottom:
+            state = "tested"
+            history.append((state, ts_ns))
+            if stop_hunt:
+                had_stop_hunt = True
+            continue
+
+        if state == "tested":
+            if stop_hunt:
+                had_stop_hunt = True
+            travelled = c - anchor_open if direction == "bullish" else anchor_open - c
+            if travelled >= size * 0.5:
+                state = "validated"
+                history.append((state, ts_ns))
+                return state, history, had_stop_hunt
+
+    return state, history, had_stop_hunt
+
+
+def _ob_method_scan_closed_bars_batch(
+    self: OrderBlockDetector,
+    arrays: dict[str, _Any],
+    **config_overrides: _Any,
+) -> _pd.DataFrame:
+    """Batch backend per ``docs/m2/pda_vectorization_contract.md`` §4.4.
+
+    Mirrors streaming OrderBlockDetector: shared swing detection
+    (``numerical.find_swing_points`` ≡ ``_swings.detect_swings``), single-K
+    walk-back for OB candle, ``UNCLASSIFIED`` formation_type at emit time
+    (Phase 4 backfill), and 4-state machine
+    (ACTIVE → TESTED → VALIDATED / BROKEN).
+    """
+    cfg = self._config
+    swing_length: int = int(config_overrides.get("swing_length", cfg.swing_length))
+    use_body: bool = bool(config_overrides.get("use_body", cfg.use_body))
+
+    open_a = _np.asarray(arrays["open"], dtype=_np.float64)
+    high_a = _np.asarray(arrays["high"], dtype=_np.float64)
+    low_a = _np.asarray(arrays["low"], dtype=_np.float64)
+    close_a = _np.asarray(arrays["close"], dtype=_np.float64)
+    ts_ns_a = _np.asarray(arrays["ts_utc_ns"], dtype=_np.int64)
+    n = int(high_a.shape[0])
+    if n == 0:
+        return _ob_empty_df()
+    symbol = str(arrays["symbol"])
+    timeframe_s = str(arrays["timeframe"])
+
+    sh_idx, sl_idx = _find_swing_points(high_a, low_a, swing_length)
+    if sh_idx.size == 0 and sl_idx.size == 0:
+        return _ob_empty_df()
+
+    sh_list = sh_idx.tolist()
+    sl_list = sl_idx.tolist()
+    crossed: set[int] = set()
+
+    rows: list[dict[str, _Any]] = []
+    for i in range(1, n):
+        c = float(close_a[i])
+
+        # Bullish: most recent uncrossed swing high < i with close > price.
+        for s in reversed(sh_list):
+            if s >= i or s in crossed:
+                continue
+            sprice = float(high_a[s])
+            if c > sprice:
+                crossed.add(s)
+                ob_idx = _ob_walk_back_lowest_body(
+                    open_a, close_a, high_a, low_a, s, i, use_body
+                )
+                if ob_idx is not None:
+                    ob_top = (
+                        max(float(open_a[ob_idx]), float(close_a[ob_idx]))
+                        if use_body
+                        else float(high_a[ob_idx])
+                    )
+                    ob_bottom = (
+                        min(float(open_a[ob_idx]), float(close_a[ob_idx]))
+                        if use_body
+                        else float(low_a[ob_idx])
+                    )
+                    state = "active"
+                    history: list[tuple[str, int]] = [(state, int(ts_ns_a[i]))]
+                    state, history, had_sh = _ob_advance_state(
+                        state,
+                        "bullish",
+                        ob_top,
+                        ob_bottom,
+                        float(open_a[ob_idx]),
+                        high_a,
+                        low_a,
+                        close_a,
+                        ts_ns_a,
+                        i + 1,
+                        history,
+                    )
+                    rows.append(
+                        {
+                            "symbol": symbol,
+                            "timeframe": timeframe_s,
+                            "direction": "bullish",
+                            "anchor_ts_ns": int(ts_ns_a[ob_idx]),
+                            "anchor_open": float(open_a[ob_idx]),
+                            "anchor_close": float(close_a[ob_idx]),
+                            "top": ob_top,
+                            "bottom": ob_bottom,
+                            "displacement_bar_ts_ns": int(ts_ns_a[i]),
+                            "displacement_bar_close": c,
+                            "swing_idx": int(s),
+                            "formation_type": "unclassified",
+                            "state": state,
+                            "state_history_json": _json.dumps(history),
+                            "had_stop_hunt_through_ob": had_sh,
+                        }
+                    )
+                break
+
+        # Bearish: most recent uncrossed swing low < i with close < price.
+        for s in reversed(sl_list):
+            if s >= i or s in crossed:
+                continue
+            sprice = float(low_a[s])
+            if c < sprice:
+                crossed.add(s)
+                ob_idx = _ob_walk_back_highest_body(
+                    open_a, close_a, high_a, low_a, s, i, use_body
+                )
+                if ob_idx is not None:
+                    ob_top = (
+                        max(float(open_a[ob_idx]), float(close_a[ob_idx]))
+                        if use_body
+                        else float(high_a[ob_idx])
+                    )
+                    ob_bottom = (
+                        min(float(open_a[ob_idx]), float(close_a[ob_idx]))
+                        if use_body
+                        else float(low_a[ob_idx])
+                    )
+                    state = "active"
+                    history2: list[tuple[str, int]] = [(state, int(ts_ns_a[i]))]
+                    state, history2, had_sh = _ob_advance_state(
+                        state,
+                        "bearish",
+                        ob_top,
+                        ob_bottom,
+                        float(open_a[ob_idx]),
+                        high_a,
+                        low_a,
+                        close_a,
+                        ts_ns_a,
+                        i + 1,
+                        history2,
+                    )
+                    rows.append(
+                        {
+                            "symbol": symbol,
+                            "timeframe": timeframe_s,
+                            "direction": "bearish",
+                            "anchor_ts_ns": int(ts_ns_a[ob_idx]),
+                            "anchor_open": float(open_a[ob_idx]),
+                            "anchor_close": float(close_a[ob_idx]),
+                            "top": ob_top,
+                            "bottom": ob_bottom,
+                            "displacement_bar_ts_ns": int(ts_ns_a[i]),
+                            "displacement_bar_close": c,
+                            "swing_idx": int(s),
+                            "formation_type": "unclassified",
+                            "state": state,
+                            "state_history_json": _json.dumps(history2),
+                            "had_stop_hunt_through_ob": had_sh,
+                        }
+                    )
+                break
+
+    if not rows:
+        return _ob_empty_df()
+
+    df = _pd.DataFrame(rows)
+    df = df.astype(
+        {
+            "symbol": "string",
+            "timeframe": "string",
+            "direction": "string",
+            "anchor_ts_ns": "int64",
+            "anchor_open": "float64",
+            "anchor_close": "float64",
+            "top": "float64",
+            "bottom": "float64",
+            "displacement_bar_ts_ns": "int64",
+            "displacement_bar_close": "float64",
+            "swing_idx": "int64",
+            "formation_type": "string",
+            "state": "string",
+            "state_history_json": "string",
+        }
+    )
+    df["had_stop_hunt_through_ob"] = _pd.array(
+        [r["had_stop_hunt_through_ob"] for r in rows], dtype="boolean"
+    )
+    return df
+
+
+OrderBlockDetector.scan_closed_bars_batch = _ob_method_scan_closed_bars_batch  # type: ignore[attr-defined]
