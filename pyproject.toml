@@ -34,6 +34,7 @@ dependencies = [
     "typer>=0.12",
     "fastapi>=0.110",
     "uvicorn[standard]>=0.27",
+    "pyarrow>=14.0",
 ]
 
 [project.scripts]
@@ -89,6 +90,17 @@ warn_unused_configs = true
 [[tool.mypy.overrides]]
 module = ["apscheduler.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["pyarrow", "pyarrow.*"]
+ignore_missing_imports = true
+
+# pyarrow ships partial type stubs; ``pq.read_table`` / ``pq.write_table``
+# remain Any-typed so we relax ``disallow_untyped_calls`` only for the
+# capture module that consumes them.
+[[tool.mypy.overrides]]
+module = ["ict_trader.data_pipeline.capture.*", "tests.unit.data_pipeline.capture.*"]
+disallow_untyped_calls = false
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
