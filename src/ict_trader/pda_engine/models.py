@@ -1806,3 +1806,206 @@ class CISD(BaseModel):
         if new == CISDState.CONFIRMED:
             data["confirmed_ts"] = confirmed_ts if confirmed_ts is not None else ts
         return CISD(**data)
+
+
+# ---------------------------------------------------------------------------
+# Inducement (M2 / INN-156 — ICT canonical event atom)
+# Per knowledge/concepts/event/inducement.yaml v2.0 + atom_minimalism rule:
+#     Inducement = the counter-direction minor swing that smart money engineers
+#     to trap retail before reversing into the true HTF liquidity. The minor
+#     swing point itself is the Inducement entity.
+#     1 minor swing → 1 Inducement entity (no aggregation).
+#     2-state lifecycle PENDING → SWEPT (induced LL/HH被 stop-hunt 那一刻).
+#     direction = parent main-move direction (BULLISH parent → induced LL,
+#     BEARISH parent → induced HH); minor swing geometry is OPPOSITE.
+# ---------------------------------------------------------------------------
+
+
+class InducementState(StrEnum):
+    """Inducement lifecycle (atom_minimalism: 2 states only).
+
+    PENDING — minor swing identified relative to a parent ``StructureEvent``;
+              key-level break confirmed; awaiting stop-hunt.
+    SWEPT   — minor swing wicked through (induced LL: ``bar.low < minor``;
+              induced HH: ``bar.high > minor``), terminal.
+    """
+
+    PENDING = "pending"
+    SWEPT = "swept"
+
+
+_INDUCEMENT_TRANSITIONS: dict[InducementState, frozenset[InducementState]] = {
+    InducementState.PENDING: frozenset({InducementState.SWEPT}),
+    InducementState.SWEPT: frozenset(),
+}
+
+
+class IllegalInducementTransitionError(ValueError):
+    """Tried to advance an Inducement past terminal SWEPT or skip."""
+
+
+class Inducement(BaseModel):
+    """ICT canonical Inducement — counter-direction minor swing trap.
+
+    Per inducement.yaml definition:
+        Smart money 在去扫掠 true HTF liquidity 之前,故意制造的反方向 minor
+        swing 诱饵;这个被故意制造的 minor swing point 本身即 Inducement。
+
+    Direction convention:
+        ``direction`` = parent main-move direction (parent ``StructureEvent``
+        direction). The minor swing geometry is OPPOSITE:
+            BULLISH parent → induced LL (swing low BELOW the HL key level)
+            BEARISH parent → induced HH (swing high ABOVE the LH key level)
+
+    Geometry (hard rule — Decision #21 identification layer):
+        ``minor_swing_price`` strictly breaks ``key_level_price``:
+            BULLISH: minor_swing_price < key_level_price (induced LL < HL)
+            BEARISH: minor_swing_price > key_level_price (induced HH > LH)
+
+    State machine (atom_minimalism: 2 states only):
+        PENDING — minor swing emitted (parent structure + key-level break confirmed)
+        SWEPT   — induced LL/HH被 stop-hunt 那一刻;``swept_by_bar_close``
+                  flag 区分 wick-only vs body break;``swept_within_n_bars``
+                  记录 minor swing → sweep 的 bar 间距。
+
+    Quality flags (Decision #21 — never reject formation):
+        is_below_key_level: bool | None
+            Detector inline. 当前 hard rule 下始终 True,字段保留以便 Phase 5+
+            放宽 emit 条件时记录边界破口情况。
+        swept_by_bar_close: bool | None
+            On SWEPT: True if触发 bar 的 close 也越过了 minor_swing_price.
+        swept_within_n_bars: int | None
+            On SWEPT: bar count between minor swing and sweep bar.
+        magnitude_atr: Decimal | None
+            Phase 4 ATR 计算 backfill (break depth past key level).
+        htf_aligned / in_killzone: Phase 5/7 backfill.
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    parent_structure_event_id: UUID
+    symbol: str
+    timeframe: Timeframe
+    direction: FVGDirection  # parent main-move direction (NOT minor swing direction)
+
+    # Minor swing geometry (the induced LL or HH itself).
+    minor_swing_idx: int  # bar index of the induced minor swing K
+    minor_swing_ts: datetime
+    minor_swing_price: Decimal  # induced LL price (BULLISH) or HH price (BEARISH)
+
+    # Reference key level the minor swing broke.
+    # BULLISH parent: HL (most recent swing low BEFORE parent.trigger_bar_ts)
+    # BEARISH parent: LH (most recent swing high BEFORE parent.trigger_bar_ts)
+    key_level_swing_idx: int
+    key_level_swing_ts: datetime
+    key_level_price: Decimal
+
+    state: InducementState = InducementState.PENDING
+    state_history: list[tuple[InducementState, datetime]] = Field(default_factory=list)
+
+    # Sweep evidence (None until SWEPT).
+    swept_ts: datetime | None = None
+    swept_by_bar_close: bool | None = None
+    swept_within_n_bars: int | None = None
+
+    # Quality flags (Decision #21).
+    is_below_key_level: bool | None = None  # detector-inline geometric verification
+    magnitude_atr: Decimal | None = None  # Phase 4 ATR backfill
+    htf_aligned: bool | None = None  # Phase 7 Bias backfill
+    in_killzone: bool | None = None  # Phase 5 time engine backfill
+
+    @model_validator(mode="after")
+    def _validate_direction_geometry(self) -> Inducement:
+        """Hard rule: minor swing must strictly break key level on the
+        OPPOSITE side of the parent direction (induced LL < HL for bullish;
+        induced HH > LH for bearish)."""
+        if self.direction == FVGDirection.BULLISH:
+            if self.minor_swing_price >= self.key_level_price:
+                raise ValueError(
+                    f"BULLISH inducement requires minor_swing_price "
+                    f"({self.minor_swing_price}) < key_level_price "
+                    f"({self.key_level_price})"
+                )
+        else:  # BEARISH
+            if self.minor_swing_price <= self.key_level_price:
+                raise ValueError(
+                    f"BEARISH inducement requires minor_swing_price "
+                    f"({self.minor_swing_price}) > key_level_price "
+                    f"({self.key_level_price})"
+                )
+        if self.minor_swing_idx <= self.key_level_swing_idx:
+            raise ValueError(
+                f"minor_swing_idx ({self.minor_swing_idx}) must be > "
+                f"key_level_swing_idx ({self.key_level_swing_idx}); "
+                f"the induced swing forms AFTER the key level"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_swept_consistency(self) -> Inducement:
+        """SWEPT requires swept_ts + swept_by_bar_close + swept_within_n_bars
+        all set; PENDING forbids them."""
+        if self.state == InducementState.SWEPT:
+            if self.swept_ts is None:
+                raise ValueError("state=SWEPT requires swept_ts to be set")
+            if self.swept_by_bar_close is None:
+                raise ValueError(
+                    "state=SWEPT requires swept_by_bar_close (True/False, not None)"
+                )
+            if self.swept_within_n_bars is None:
+                raise ValueError(
+                    "state=SWEPT requires swept_within_n_bars (int, not None)"
+                )
+            if self.swept_within_n_bars <= 0:
+                raise ValueError(
+                    f"swept_within_n_bars ({self.swept_within_n_bars}) must be > 0"
+                )
+        else:
+            if self.swept_ts is not None:
+                raise ValueError("state=PENDING forbids swept_ts")
+            if self.swept_by_bar_close is not None:
+                raise ValueError("state=PENDING forbids swept_by_bar_close")
+            if self.swept_within_n_bars is not None:
+                raise ValueError("state=PENDING forbids swept_within_n_bars")
+        return self
+
+    @property
+    def break_distance(self) -> Decimal:
+        """Absolute distance between minor_swing_price and key_level_price."""
+        if self.direction == FVGDirection.BULLISH:
+            return self.key_level_price - self.minor_swing_price
+        return self.minor_swing_price - self.key_level_price
+
+    @staticmethod
+    def check_transition(old: InducementState, new: InducementState) -> None:
+        if old == new:
+            return
+        allowed = _INDUCEMENT_TRANSITIONS[old]
+        if new not in allowed:
+            raise IllegalInducementTransitionError(
+                f"illegal Inducement transition {old.value} -> {new.value}; "
+                f"allowed from {old.value}: {sorted(s.value for s in allowed)}"
+            )
+
+    def transition(
+        self,
+        new: InducementState,
+        ts: datetime,
+        *,
+        swept_ts: datetime | None = None,
+        swept_by_bar_close: bool | None = None,
+        swept_within_n_bars: int | None = None,
+    ) -> Inducement:
+        """Advance state, optionally setting sweep evidence on SWEPT transition."""
+        self.check_transition(self.state, new)
+        if new == self.state:
+            return self
+        data = self.model_dump()
+        data["state"] = new
+        data["state_history"] = [*self.state_history, (new, ts)]
+        if new == InducementState.SWEPT:
+            data["swept_ts"] = swept_ts if swept_ts is not None else ts
+            data["swept_by_bar_close"] = swept_by_bar_close
+            data["swept_within_n_bars"] = swept_within_n_bars
+        return Inducement(**data)

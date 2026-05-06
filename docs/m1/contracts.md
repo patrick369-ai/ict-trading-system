@@ -728,6 +728,8 @@ Broker status mapping:
 
 Future broker adapter implementation must first prove this projection with local / fake adapter evidence tests before any TV paper broker、Tradovate、live broker、external API、token、secret or real order handling is activated.
 
+See-Also: BrokerAdapter `BrokerCapabilities` 与第 10 method `get_portfolio_summary() -> PortfolioSummary` 的 multi-instrument scope 在 `docs/m2/broker_adapter_scope_v1.md` 锁定（INN-154 / ADR-001 v2.2 changelog）。`PortfolioSummary` 是 adapter 私域 read-only snapshot，**不进** `OrderIntent` / `ExecutionReport` / `PositionState` / `TradeReview` 任何字段；§6.5.1 broker projection boundary 不变，本 See-Also 仅作 cross-reference。
+
 ### 6.5.2 Post-Fill Bar-Step Monitoring
 
 `6.5.2` 是 M2 `INN-121` spec patch。本节定义 entry fill 之后，由 closed bar 驱动的 SL / TP / trailing / EOD 出场如何机械、可复现地落到 `ExecutionReport` 与 `PositionState` 上。本节是 contract spec（**WHAT**）；executor / monitor 实现归 `INN-EXEC-A`，acceptance / regression 归 `INN-EXEC-B`。

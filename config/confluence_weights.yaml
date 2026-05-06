@@ -1,0 +1,121 @@
+# Confluence engine v0.2 — per docs/m2/confluence_layer_contract.md §2A / §4A / §5A
+# Patrick 2026-05-06 22:30 CST 锁:
+#   位置 (Location 0.30) > 事件 (0.20) = 叙事 (0.20) > 几何 (0.15) > timing (0.15)
+#   timing inner: macro 0.50 > killzone 0.33 > ec 0.17
+#
+# 修改本 yaml 任一阈值之前先读 spec §17.2 CCR 触发条件:
+#   - tier_thresholds 4 个值变更 → CCR (per §17.2.13)
+#   - weights 7 outer / timing 3 inner default 调整 → 仅本 PR 内更新 spec 表 (不需 CCR)
+#   - engine_version_pin 必须与 ConfluenceEngine._DEFAULT_ENGINE_VERSION ("v0.2") 一致, 否则 fail-fast
+
+engine_version_pin: "v0.2"
+
+# 7 outer dimension weights, 合计 1.00 (engine init 校验, tolerance 0.0001 →
+# ConfluenceConfigWeightsImbalance)
+weights:
+  htf_pda_overlap: "0.10"          # Location 1/3 — HTF PDA 多周期重叠 (M15 ∩ H1 ∩ H4)
+  key_level_proximity: "0.10"      # Location 2/3 — Key level (PDH/PDL/PWH/PWL/PMH/PML) proximity
+  pd_zone: "0.10"                  # Location 3/3 — Premium/Discount/Equilibrium 象限
+  event_confluence: "0.20"         # sweep / MSS / inducement_swept / cisd / displacement / bos
+  bias_alignment: "0.20"           # 4-tier narrative aggregator coherence
+  geometry: "0.15"                 # atom 自身 quality (FVG / OB size, OTE 0.705 sweet spot)
+  timing_context: "0.15"           # umbrella for 3 inner (macro / killzone / ec)
+
+# timing_context 3 inner sub-weights, 合计 1.00 (engine init 校验)
+timing_inner_weights:
+  macro_window: "0.50"             # NYC 5/15min macros
+  killzone_tier: "0.33"            # NY AM / London / NY PM / Asia / dead zone tier
+  ec_proximity: "0.17"             # NFP / CPI / FOMC distance (越远越好, 越近反向 reduce)
+
+graceful_degrade:
+  # 7 outer 中至少 4 维 valid; 不满足 → outcome=FAILED, total_score=None
+  min_dimensions_required: 4
+  default_subscore_when_atom_missing: null   # null = degrade None (不是 0, 不是 0.5)
+
+# SetupQualityTier 阈值 (Decimal 0..1)
+# 修改这 4 个值需要 CCR (per spec §17.2.13)
+tier_thresholds:
+  S: "0.75"     # ≥ 0.75 → S (full size)
+  A: "0.60"     # 0.60-0.74 → A (0.7 size)
+  B: "0.45"     # 0.45-0.59 → B (0.4 size)
+  C: "0.30"     # 0.30-0.44 → C (0.2 size)
+  # < 0.30 → reject (不开)
+
+# tier_size_multipliers 不需要 CCR (运行期 tunable per §17.5)
+tier_size_multipliers:
+  S: "1.0"
+  A: "0.7"
+  B: "0.4"
+  C: "0.2"
+  reject: "0.0"
+
+# ---- Per-dimension config ----
+
+htf_pda_overlap:
+  htf_timeframes: ["M15", "H1", "H4"]
+  full_overlap_score: "1.0"        # 3 tf overlap
+  two_tf_score: "0.7"
+  one_tf_score: "0.4"
+  zero_tf_score: "0.1"             # 0 tf overlap = 真实信号, 不 degrade None
+
+key_level_proximity:
+  too_close_atr_threshold: "0.25"   # ≤ 0.25 ATR → 1.0
+  too_far_atr_threshold: "2.0"      # ≥ 2.0 ATR → 0.0
+  atr_timeframe: "H1"
+
+pd_zone:
+  dealing_range_tf: "H4"
+  equilibrium_band: "0.05"          # entry 在 [0.45, 0.55] 视为 equilibrium
+
+event_confluence:
+  recent_events_lookback_bars: 20
+  weight_per_event:
+    liquidity_sweep_with_reversal: "0.25"
+    inducement_swept: "0.25"               # v0.2 新增
+    mss_confirmed_same_direction: "0.20"
+    cisd_present: "0.15"
+    displacement_recent: "0.10"
+    bos_recent: "0.05"
+    # 6 类合计 1.00; sum cap 1.0 in calculator
+
+bias_alignment:
+  bias_confidence_low_threshold: "0.4"
+  bias_confidence_high_threshold: "0.7"
+  # consume narrative.engine_versions: 4 tier 顺序 priority
+  tier_priority: ["intraday", "session", "daily", "weekly"]
+
+geometry:
+  zone_too_wide_ticks: 40           # > 40 ticks → component A degrade
+  zone_too_narrow_ticks: 2          # < 2 ticks → component A degrade
+  freshness_max_bars_since_formed: 50   # > 50 bars → component B = 0
+  default_tick_size: "0.25"         # MNQ default; caller 传 InstrumentSpec 时覆盖
+  ote_sweet_spot: "0.705"
+  ote_tight_band: "0.05"            # 偏离 ≤ 0.05 → 1.0; ≤ 0.15 → 0.7; > 0.15 → 0.4
+
+timing_context:
+  macro_window:
+    active_score: "1.0"             # 在 NYC 5/15min macro window 内
+    inactive_score: "0.3"           # 不在 macro window (常态, 不 degrade)
+    unknown_score: null             # 没 time_engine 数据 → degrade None
+  killzone_tier:
+    ny_am_score: "1.0"              # NY AM (07:00-10:00 ET)
+    london_score: "0.8"             # London open (02:00-05:00 ET)
+    ny_pm_score: "0.6"              # NY PM (13:30-16:00 ET)
+    asia_score: "0.3"               # Asia session
+    dead_zone_score: "0.1"          # explicit dead zone (killzone=False)
+    unknown_score: null             # killzone None + session_state None → degrade
+  ec_proximity:
+    far_hours_threshold: "24"       # ≥ 24h to next high-impact EC → far
+    near_hours_threshold: "1"       # < 1h → very near (high reduce)
+    far_score: "1.0"                # ≥ 24h
+    medium_score: "0.6"             # 6-24h
+    near_score: "0.3"               # 1-6h
+    very_near_score: "0.0"          # < 1h
+    unknown_score: null             # 没 EC calendar provider → degrade
+
+# atom quality_flag 回补 (per spec §6.5)
+# v0.2 决策: ConfluenceEngine 是 atom htf_aligned / at_htf_pda 单一 owner (CCR-0005)
+quality_flag_backfill:
+  enabled: true
+  htf_aligned_threshold: "0.6"           # bias_alignment subscore ≥ 0.6 → atom.htf_aligned = True
+  at_htf_pda_when_overlap_count_ge: 2    # htf_pda_overlap_count ≥ 2 → atom.at_htf_pda = True
