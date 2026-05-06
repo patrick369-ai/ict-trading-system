@@ -19,9 +19,10 @@ from __future__ import annotations
 import asyncio
 import os
 import pathlib
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 
 import pytest
+import pytest_asyncio
 
 REQUIRES_TIMESCALEDB_ENV_VAR = "TIMESCALEDB_AVAILABLE"
 DATABASE_URL_ENV_VAR = "DATABASE_URL"
@@ -126,9 +127,88 @@ async def _wipe_async(dsn: str) -> None:
         await conn.close()
 
 
+async def _wipe_and_prepare(dsn: str) -> None:
+    """Wipe schema, then pre-create ``alembic_version`` for upgrade head."""
+
+    await _wipe_async(dsn)
+    await _pre_create_alembic_version(dsn)
+
+
 @pytest.fixture
 def clean_schema(database_url: str) -> Iterator[None]:
     dsn = _to_asyncpg_dsn(database_url)
-    asyncio.run(_wipe_async(dsn))
+    asyncio.run(_wipe_and_prepare(dsn))
     yield
     asyncio.run(_wipe_async(dsn))
+
+
+async def _pre_create_alembic_version(dsn: str) -> None:
+    """Pre-create ``alembic_version`` with a wider ``version_num`` column.
+
+    Workaround for an A1 migration bug: revision identifiers like
+    ``0002_create_hypertable_market_data_candles`` (42 chars) exceed
+    alembic's default ``varchar(32)`` column, causing
+    ``StringDataRightTruncationError`` on the second migration step. By
+    creating the table up front with ``varchar(255)`` we let alembic use
+    the existing table without altering its schema.
+
+    TODO(A1-followup): rename migration revisions to short identifiers
+    (e.g. ``0001`` / ``0002``) or extend ``env.py`` to widen the column,
+    then drop this workaround. Tracked as a comment on the A2 issue.
+    """
+
+    import asyncpg
+
+    conn = await asyncpg.connect(dsn=dsn)
+    try:
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS alembic_version ("
+            "  version_num VARCHAR(255) NOT NULL,"
+            "  CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num)"
+            ")",
+        )
+    finally:
+        await conn.close()
+
+
+@pytest.fixture
+def migrated_pg(
+    alembic_config: object,
+    clean_schema: None,
+) -> Iterator[None]:
+    """Run ``alembic upgrade head`` over a freshly cleaned schema.
+
+    Repo integration tests need the full schema (extensions + 6 tables +
+    hypertable + policies) but do not need the upgrade ↔ downgrade
+    round-trip; this fixture is the minimal "schema present, ready for
+    repo CRUD" precondition. ``clean_schema`` already pre-creates
+    ``alembic_version`` with a wide-enough column.
+    """
+
+    from alembic import command
+
+    command.upgrade(alembic_config, "head")  # type: ignore[arg-type]
+    yield
+
+
+@pytest_asyncio.fixture
+async def pg_session(
+    database_url: str,
+    migrated_pg: None,
+) -> AsyncIterator[object]:
+    """Yield a SQLAlchemy ``AsyncSession`` bound to the migrated PG.
+
+    Per-test engine + session — repo tests don't need a long-lived pool
+    and a fresh engine ensures connection-level state doesn't leak
+    between tests.
+    """
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    engine = create_async_engine(database_url, future=True)
+    factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+    try:
+        async with factory() as session:
+            yield session
+    finally:
+        await engine.dispose()
