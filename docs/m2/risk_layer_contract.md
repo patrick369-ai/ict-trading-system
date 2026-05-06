@@ -2038,6 +2038,8 @@ IMPLEMENTATION_PLAN 是 *baseline*（per CLAUDE.md "不能擅自修改 docs/IMPL
 
 何时升正式 CCR：R2 EXEC 落地后立即（v1 上线就需要正确的 exit reason 标记 retro）。
 
+**Status (2026-05-06, INN-153 [drift-consol])**: **Accepted as `CCR-0005`** in `docs/m1/contract_change_requests.md` §10. `contracts.md` §6.5.2.2 已加新枚举值；R2 EXEC follow-up PR 在 `src/ict_trader/execution_engine/models.py` 切换 placeholder (`eod_force_close` + audit notes) 到正式枚举值。
+
 ### 17.3 CCR draft — `RiskBudget` 扩字段（v2 / multi-strategy）
 
 何时升正式 CCR：v2 引入多策略 / 多账户 + per-strategy / per-instrument override 时。
