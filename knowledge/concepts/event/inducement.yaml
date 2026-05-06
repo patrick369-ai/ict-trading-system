@@ -11,103 +11,202 @@ source_refs:
   - file: docs/reading-reports/mentorship-2024-lec-1-15.md
     section: "Inducement = small swing engineered to trap retail before reversal"
 
+# ========== 定义层 ==========
 definition:
-  short: "MSS / 主要 move 之前 institutional 故意制造的小 swing,目的是诱导 retail 进入反向 stop pool。"
+  short: >
+    Inducement = 市场在去扫掠 true HTF liquidity 之前,故意制造的反方向 minor
+    swing 诱饵;这个被故意制造的 minor swing point 本身即 Inducement。
   detailed: >
-    Inducement (IDM) 是 ICT 体系内的"诱导"概念 — institutional 在主要 move 之前,
-    故意制造一个小 swing 让 retail 误以为方向已定,从而在 retail 入场后**反向 sweep**:
+    Inducement (IDM) 是 ICT canonical 概念。在已确立的 HH/HL(bullish)或
+    LL/LH(bearish)主结构链路下,smart money 会在反向扫掠 true HTF liquidity
+    之前先制造一个反方向 minor swing 把 retail 诱入错误方向(止损 / 顺势开
+    反向单),其 stop pool 成为后续反转动作的 fuel。
 
-    - bullish Inducement(为 bearish move 服务):
-      - 主要 bearish move 之前,价格制造一个小 bullish swing,把 retail 引诱多头入场
-      - 然后 institutional 反向 sweep retail 多单 stop(即 sweep 这个小 swing 的 high 之上)
-      - displacement 反向(向下)
-    - bearish Inducement(为 bullish move 服务):
-      - 镜像
+    视觉示例(long setup):
 
-    与 MSS / BOS 区别:
-    - MSS / BOS 是结构事件(swing 被破)
-    - Inducement 是**诱导动作** — institutional 工程化制造 small swing 引诱 retail
-    - Inducement 之后通常跟随 sweep + MSS
+      HH₁ - HL₁ - HH₂ - HL₂ - [induced LL] - 反转扫 BSL
+                                ↑
+                            Inducement
 
-    与 Liquidity Sweep 区别:
-    - Liquidity Sweep 是"扫"动作(穿过 swing 触发 stop)
-    - Inducement 是"造"动作(刻意制造 swing 让 retail 入场)
-    - Inducement 形成 → retail 进 → Sweep retail stop → MSS 反向
+    - 主结构方向 = bullish(HH/HL chain)
+    - induced LL 是低于 HL₂ 的反方向 swing low(minor swing)
+    - retail 在 induced LL 处触发买入止损 / 开空头
+    - smart money 反转扫 retail stop 作 fuel,接着扫上方 BSL
 
-    检测难点:
-    - Inducement 是**事后识别**(institutional 反向 sweep 后才能确认前一 swing 是 IDM)
-    - Phase 4 实施 — 需要 retrospective 标注,不是实时事件
+    与相邻概念区别:
 
-formation_conditions:
-  required:
-    - "存在小 swing(规模显著小于主 trend swing)"
-    - "small swing 之后被反向 displacement sweep + MSS / BOS 反转"
-    - "small swing 与主 trend 方向**相反**(诱导)"
-  preferred:
-    - "small swing 形成于 Killzone / Macro 时间窗(institutional 工程化时间)"
-    - "small swing 后伴随 retail 入场信号(成交量小幅放大)"
-    - "sweep 后立即反向 displacement(典型诱导→反转模式)"
+    - **Liquidity Sweep** 是"扫"动作(price 突破 level + 反转,扫掠发生那一刻)
+    - **Inducement** 是"诱饵"实体(被故意制造的 minor swing point 本身,
+      前置于 true sweep);Inducement 形成 → retail 进 → induced minor swing
+      被 swept(stop hunt) → smart money 反转扫 true HTF liquidity
+    - **MSS / BOS** 是结构事件(swing 被 close-through 破);Inducement 通常
+      在两个同向 MSS / BOS 之间或在主结构事件之后 retracement 阶段形成
+
+    检测策略:
+
+    - **Identification(geometric / hard rule)**:在某个方向的主结构事件
+      (parent ``StructureEvent`` MSS 或 BOS)之后,首个反方向 swing point
+      其价格突破对应的 key level(bullish parent 的 HL,bearish parent 的
+      LH),即认定为 Inducement candidate。
+    - **State machine**:``PENDING → SWEPT``。SWEPT 触发于后续 bar wick 越过
+      minor swing 的"对侧":
+        - bullish inducement(induced LL):``bar.low < minor_swing_price``
+          (价格再次下穿 LL,完成 stop hunt;即 induced LL 自身 SSL 被扫)
+        - bearish inducement(induced HH):``bar.high > minor_swing_price``
+          (价格再次上穿 HH,完成 stop hunt)
+    - **Decision #21 separation**:identification 用 swing geometry;quality
+      flags(``magnitude_atr`` / ``swept_within_n_bars`` / ``htf_aligned`` /
+      ``in_killzone``)只用于 Phase 5+ scoring,不参与 emit 判定。
+
+# ========== 方向约定 ==========
+direction_convention:
+  field: direction
+  semantics: >
+    ``direction`` = 主结构 / 主 move 方向(parent ``StructureEvent.direction``)。
+    ``BULLISH`` = 主结构 bullish(induced minor swing 是 LOW,在 HL 下方);
+    ``BEARISH`` = 主结构 bearish(induced minor swing 是 HIGH,在 LH 上方)。
+    minor swing 自身方向恰与 ``direction`` 相反。
 
 variants:
   - id: BULLISH_INDUCEMENT
     direction: bullish
-    description: "bullish small swing 诱导多头,然后反向 bearish move"
+    description: "主结构 bullish + induced LL(swing low 在 HL 下方,后续被下穿扫掠)"
   - id: BEARISH_INDUCEMENT
     direction: bearish
-    description: "bearish small swing 诱导空头,然后反向 bullish move"
+    description: "主结构 bearish + induced HH(swing high 在 LH 上方,后续被上穿扫掠)"
 
+# ========== 关键 levels ==========
 key_levels:
-  - name: inducement_swing_high
-    cn: 诱导 swing 高
-  - name: inducement_swing_low
-    cn: 诱导 swing 低
+  - name: minor_swing_price
+    cn: 诱导 minor swing 价位
+    description: "Inducement 实体本身的 swing price(induced LL 或 induced HH)"
+  - name: key_level_price
+    cn: 主结构 key level
+    description: >
+      bullish parent → HL(parent ``StructureEvent`` 之前最近的 swing low);
+      bearish parent → LH(parent ``StructureEvent`` 之前最近的 swing high)。
+      Inducement 必须严格突破该 level(bullish: minor < HL;bearish: minor > LH)。
 
+# ========== 识别条件(hard rule)==========
+formation_conditions:
+  required:
+    - "存在 parent ``StructureEvent``(MSS 或 BOS)以确立主结构方向"
+    - "parent 之前存在反方向 swing(bullish parent 的 HL,bearish parent 的 LH)"
+    - "在 parent.trigger_bar_ts 之后形成的首个反方向 swing point"
+    - "minor swing 严格突破 key level(bullish: price < HL;bearish: price > LH)"
+  preferred:
+    - "minor swing 位于 Killzone / Macro 时间窗"
+    - "minor swing 后伴随同方向 displacement / MSS(主 move 恢复)"
+    - "minor swing magnitude(in ATR units)在 0.5-2.0 之间(典型诱导深度)"
+
+# ========== 状态机 ==========
 states:
-  - id: detected
-    cn: 已检测(retrospective)
-    description: "事后识别 — 当反向 sweep 发生后,标记前一 small swing 为 Inducement"
-  - id: validated
-    cn: 已验证
-    description: "Inducement 后 MSS / BOS / displacement 反向确认"
-  - id: invalidated
-    cn: 失效
-    description: "small swing 之后趋势同向延续(非诱导,只是普通 small swing)"
+  - id: pending
+    cn: 待扫
+    description: "Inducement candidate 已识别,minor swing 尚未被 swept"
+  - id: swept
+    cn: 已扫
+    description: >
+      minor swing 自身被 swept(induced LL 被下穿 / induced HH 被上穿),
+      stop hunt 完成;``swept_by_bar_close`` flag 区分 wick-only vs body 穿越。
 
+state_transitions:
+  - from: pending
+    to: swept
+    condition: >
+      bullish: 后续 bar.low < minor_swing_price;
+      bearish: 后续 bar.high > minor_swing_price
+
+# ========== 质量 flags(Decision #21)==========
+quality_flags:
+  - name: is_below_key_level
+    type: "bool | None"
+    description: >
+      minor swing 是否严格突破 parent 的 key level。当前 detector 硬规则要求
+      ``True``;字段保留以便 Phase 5+ 放宽 emit 条件时记录边界破口情况。
+  - name: swept_by_bar_close
+    type: "bool | None"
+    description: >
+      仅 SWEPT 后填充。True = 触发 bar 的 close 也越过了 minor_swing_price
+      (body break,强 stop hunt);False = wick-only。
+  - name: swept_within_n_bars
+    type: "int | None"
+    description: >
+      仅 SWEPT 后填充。minor swing 形成至 sweep 的 bar 间距,Phase 5+ 用于
+      区分 quick stop hunt(典型 ≤ 5 bars)与延迟 sweep。
+  - name: magnitude_atr
+    type: "Decimal | None"
+    description: >
+      minor swing 突破 key level 的深度(Phase 4 ATR 计算 backfill)。
+  - name: htf_aligned
+    type: "bool | None"
+    description: "Phase 7 Bias backfill"
+  - name: in_killzone
+    type: "bool | None"
+    description: "Phase 5 time engine backfill"
+
+# ========== 参数化 ==========
+parameters:
+  - name: swing_length
+    type: int
+    default: 10
+    description: "Pine ``swings(length)`` 共享参数,与 OB / StructureEvent / LP detectors 一致"
+  - name: min_break_ticks
+    type: Decimal
+    default: "0"
+    description: >
+      minor swing 突破 key level 的最小绝对距离。0 = 任意严格突破;调高可过滤
+      边界擦边的 marginal break。
+
+# ========== 使用规则 ==========
 usage:
-  as_quality_filter:
-    description: "Entry Model 在已 detected Inducement 之后入场,胜率提升"
+  as_entry_quality_flag:
+    description: "Unicorn / OTE / Silver Bullet entry SOP 的 confluence 输入(detected Inducement 提升胜率)"
   as_narrative_input:
-    description: "Daily Bias / MMXM phase tracking 输入(institutional 诱导动作显示当前阶段)"
+    description: "MMXM Engineering 阶段标志,Daily Bias / Phase 7 Narrative 引用"
   as_sl_anchor:
-    description: "SL 放在 Inducement swing 极值外(被诱导 retail 的 stop pool 之外)"
+    description: "SL 放在 Inducement minor_swing_price 极值外(retail stop pool 之外)"
 
+# ========== 关系 ==========
 related:
   depends_on:
-    - SWING_POINT       # Inducement 是 swing 的特殊语境
-    - LIQUIDITY_SWEEP   # Inducement 后伴随 sweep
-    - MSS               # 或 MSS/BOS 反转
+    - SWING_POINT       # minor swing 由 _swings.detect_swings 产出
+    - MSS               # parent structure event(reversal)
+    - BOS               # parent structure event(continuation)
   composes:
-    - MMXM              # institutional 诱导是 MMXM Engineering 阶段的标志
+    - MMXM              # Engineering 阶段的标志
+    - LIQUIDITY_SWEEP   # induced minor swing 的 stop hunt 即一次 LiquiditySweep
   used_by:
     - HTF_PDA_DETECTION_SOP
     - DAILY_BIAS_SOP
-    - 多个 Entry SOP(quality flag)
+    - UNICORN_ENTRY_SOP
+    - OTE_ENTRY_SOP
+    - SILVER_BULLET_SOP
 
+# ========== 实现策略 ==========
 implementation_strategy:
-  policy: pine_to_python
-  status: pending_sprint_3_or_later
-  pine_inventory_ref: docs/PINE_INDICATOR_INVENTORY.md
-  methodology_ref: docs/PINE_TO_PYTHON_METHODOLOGY.md
-  schema_retained: true
-  ict_canon_primacy: true
-  notes: "Pine 候选:Drevax IDM / LuxAlgo SMC Inducement;实施依赖 SWING_POINT + LIQUIDITY_SWEEP + MSS detector;retrospective 检测,非实时"
+  policy: ict_canonical_from_scratch
+  status: implemented_m2
+  notes: >
+    Pine 社区无成熟 Inducement 翻译候选(Drevax IDM / LuxAlgo SMC Inducement
+    与 ICT canonical 语义有出入);本 detector 走 ICT canonical from-scratch
+    路径,基于 ``_swings.detect_swings`` 与 ``StructureEvent`` 组合。schema
+    遵循 atom_minimalism v2(2 状态 + None convention)。
+  module: src/ict_trader/pda_engine/inducement.py
 
+# ========== 备注 ==========
 notes: |
-  - Patrick 2026-04-28 主动提名为独立 F1 Event atom
-  - ICT 教学中 Inducement 是关键概念,但常被 retail 课程忽略 — Decision #27 显式建档
-  - 检测特性:**事后识别**(retrospective),需 sweep + MSS 都 emit 后才回填本 event 标记
-  - Inducement 与 MMXM Engineering 阶段(F2 narrative)紧密关联,作输入信号
+  - Patrick 2026-04-28 提名为独立 F1 Event atom(Decision #27 / Taxonomy v2.1)
+  - 2026-05-06 重写 yaml + 实施 detector — Unicorn / OTE / Silver Bullet entry
+    confluence 必依赖,v0 跳过的 confluence 项靠本 atom 补齐
+  - atom_minimalism v2:1 minor swing → 1 Inducement 实体,无 cluster;状态机
+    PENDING → SWEPT 二态;variant 字段(BULLISH_INDUCEMENT / BEARISH_INDUCEMENT)
+    通过 ``direction`` 区分,不另立子类
+  - 与 LiquidityPool 关系:induced minor swing 自身就是一个 swing-1:1 liquidity
+    pool;但语义不同(LP 是 generic stop pool,Inducement 是 narrative-grade
+    "诱饵")。两个 atom 平行存在,Phase 5+ Confluence 自行决定是否合并 view
 
-version: "1.0"
+version: "2.0"
 version_history:
-  - "1.0 (2026-04-28): 初版,Patrick 提名 / Decision #27 / Taxonomy v2.1"
+  - "1.0 (2026-04-28): 初版,Patrick 提名 / Decision #27 / Taxonomy v2.1(retrospective Phase 4 计划)"
+  - "2.0 (2026-05-06): atom_minimalism v2 重写;detector M2 内实施;PENDING/SWEPT 状态机锁;移除 retrospective Phase 4 计划"
