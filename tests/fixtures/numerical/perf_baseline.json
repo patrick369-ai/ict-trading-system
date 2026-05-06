@@ -1,0 +1,26 @@
+{
+  "targets": {
+    "streaming_scan_closed_bars[large_oscillating@100]": {
+      "bar_count": 100,
+      "captured_by": "tests/acceptance/test_streaming_perf_regression.py",
+      "fixture": "large_oscillating",
+      "median_seconds": 0.014596707998862257,
+      "min_seconds": 0.013377616996876895,
+      "runs": 11,
+      "samples_seconds": [
+        0.019021574000362307,
+        0.014869113998429384,
+        0.014596707998862257,
+        0.013727287001529476,
+        0.013377616996876895,
+        0.013937585001258412,
+        0.013557007998315385,
+        0.015107742001418956,
+        0.016495131003466668,
+        0.015410460000566673,
+        0.014378782998392126
+      ]
+    }
+  },
+  "version": 1
+}
