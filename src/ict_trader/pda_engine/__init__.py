@@ -69,6 +69,7 @@ from .models import (
     IllegalOBTransitionError,
     IllegalOpeningGapTransitionError,
     IllegalOTEZoneTransitionError,
+    IllegalSMTDivergenceTransitionError,
     IllegalStructureEventTransitionError,
     Inducement,
     InducementState,
@@ -85,6 +86,8 @@ from .models import (
     OrderBlock,
     OTEZone,
     OTEZoneState,
+    SMTDivergence,
+    SMTDivergenceState,
     StructureEvent,
     StructureEventState,
     StructureEventType,
@@ -92,6 +95,7 @@ from .models import (
 from .opening_gap import OpeningGapConfig, OpeningGapDetector
 from .order_block import OrderBlockConfig, OrderBlockDetector
 from .ote_zone import OTEZoneConfig, OTEZoneDetector
+from .smt_divergence import SMTDivergenceConfig, SMTDivergenceDetector
 from .structure_event import (
     StructureEventConfig,
     StructureEventDetector,
@@ -151,6 +155,7 @@ __all__ = [
     "IllegalOBTransitionError",
     "IllegalOTEZoneTransitionError",
     "IllegalOpeningGapTransitionError",
+    "IllegalSMTDivergenceTransitionError",
     "IllegalStructureEventTransitionError",
     "Inducement",
     "InducementConfig",
@@ -182,6 +187,10 @@ __all__ = [
     "PDADetector",
     "PDAError",
     "PDAInputError",
+    "SMTDivergence",
+    "SMTDivergenceConfig",
+    "SMTDivergenceDetector",
+    "SMTDivergenceState",
     "StructureEvent",
     "StructureEventConfig",
     "StructureEventDetector",
