@@ -52,6 +52,7 @@ dev = [
     "types-pyyaml>=6.0",
     "types-redis>=4.6",
     "freezegun>=1.4",
+    "psycopg2-binary>=2.9",
 ]
 
 [tool.setuptools.packages.find]
@@ -97,4 +98,5 @@ markers = [
     "requires_tv: integration test that needs a live TradingView Desktop + CDP:9222 + tradingview-mcp",
     "requires_timescaledb: integration test that needs a running PostgreSQL instance with TimescaleDB + pgvector extensions (env TIMESCALEDB_AVAILABLE=1, DATABASE_URL set, see docker/postgres-compose.yaml)",
     "requires_socket_bind: integration test that needs to bind a real TCP socket on localhost (env SOCKET_BIND_AVAILABLE=1, see docs/m2/cli_layer_contract.md §6.2)",
+    "requires_postgres: integration test that needs a running PostgreSQL instance for the APScheduler SQLAlchemyJobStore (env TIMESCALEDB_AVAILABLE=1 + DATABASE_URL set, see docs/m2/scheduler_layer_contract.md §6.2)",
 ]
