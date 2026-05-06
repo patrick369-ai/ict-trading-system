@@ -1,8 +1,8 @@
 # M1 Contract Change Requests
 
-Date: 2026-05-04
+Date: 2026-05-07 (v0.2 confluence draft)
 
-Status: Draft v9; `INN-102` prepared `CCR-0004` for decision; open CCR: `CCR-0004`
+Status: Draft v10; `INN-102` prepared `CCR-0004` for decision; `INN-155` prepared `CCR-0005` (HTF Authority + atom quality_flag backfill) draft; open CCR: `CCR-0004`, `CCR-0005`
 
 本文集中记录 M1 contract 的变更请求。任何影响 `docs/m1/contracts.md` 的字段、状态、边界、对象关系或跨 context 数据流的修改，都必须先进入本文件。
 
@@ -72,6 +72,7 @@ Accepted / Rejected / Deferred，附理由。
 | `CCR-0002` | Define ExecutionReport and paper-sim fill boundary | Accepted | `INN-26`, `INN-27`, `INN-28` | 主架构师于 2026-05-01 裁决接受最小 `ExecutionReport` contract；`INN-27` 已按该 contract 完成 paper-sim execution，`INN-28` 已完成 observability gate。 |
 | `CCR-0003` | Broker adapter projection into ExecutionReport | Accepted | `INN-32`, future broker adapter issue | 接受最小 broker projection contract：现有 `ExecutionReport.source="broker"` 足够；不新增字段；raw broker payload 只能留在 adapter-local evidence，通过 `raw_ref` 引用。 |
 | `CCR-0004` | Instrument registry and session calendar for multi-symbol detector defaults | Proposed | `INN-100`, `INN-102` | Decision-ready shape drafted by `INN-102`; 多品种 detector 默认 `tick_size`、session gap、rollover / holiday gap 不能由 Structure layer 猜测；需要 contract-facing registry/calendar 输入。 |
+| `CCR-0005` | HTF Authority — Confluence Engine 单一 HTF score owner + atom `htf_aligned` / `at_htf_pda` 回补归属 | Proposed | `INN-155`, future `INN-155-C1` / `INN-155-C2` | Patrick 2026-05-06 22:30 CST 决断锁；ConfluenceEngine v0.2 是 HTF score 单一 owner（不新建独立 HTFEngine），同时拥有 atom `MarketStructureEvent.htf_aligned` / `.at_htf_pda` 字段回补 ownership；`docs/m2/confluence_layer_contract.md` v0.2 §1.3.11 partial supersede（engine 允许写 atom 2 字段）。详见本文 §11。 |
 
 当前 open CCR：`CCR-0004`。`INN-32` 已接受 `CCR-0003`；第七批至第十三批已在现有 contract 内作为 fake / recorded / local / local historical evidence gate 完成。`INN-78` 对 `local_historical` / future `recorded-live` / future realtime candle adapter 的 closed candle stream 语义做 contract clarification，不新增字段、状态、对象或跨 context 数据流，因此不需要新 CCR。`INN-102` 仅把 `CCR-0004` 推进到可裁决状态；在用户 / `Main Session Codex` 裁决前，状态仍为 `Proposed`，执行 Agent 不得把 registry / calendar 对象写成已接受 contract。
 
@@ -597,6 +598,140 @@ Pending Architecture Lead / user decision.
 minimum acceptable decision shape. Accepting less than this leaves at least one of `tick_size`,
 `point_value`, contract family, mini / micro relation, session gap classification, rollover boundary
 or unknown gap policy ambiguous, which would let Structure / Data / QA reintroduce local guessing.
+
+## 11. CCR-0005: HTF Authority — Confluence Engine 单一 HTF score owner + atom quality_flag 回补归属
+
+Status: Proposed
+
+Owner: Architecture Lead / `ict-architecture-lead`
+
+Related Issues: `INN-155`, future `INN-155-C1`, `INN-155-C2`
+
+### Request
+
+裁决两件相关事：
+
+1. **HTF Authority 归属**：HTF score（多周期 PDA 重叠 / Key Level proximity / Premium-Discount zone）由谁拥有 — 独立 HTFEngine 模块 vs ConfluenceEngine 内含 vs Narrative Aggregator 内含？
+2. **atom `htf_aligned` / `at_htf_pda` 字段回补归属**：`pda_engine/models.py` 各 atom 已存在 `htf_aligned: bool | None = None  # Phase 7 Bias backfill` / `at_htf_pda: bool | None = None  # Phase 5 Confluence backfill` 字段（codex 时期占位），但 v0 阶段未实施；现需要锁定回补 owner 与回补路径（in-memory vs Redis pubsub）。
+
+本 CCR 与 `docs/m2/confluence_layer_contract.md` v0.2 升级（INN-155）配套；spec PR (`[M2][confluence-spec] v0.2`) 已落 §2C / §6.5 / §17.2 章节，本 CCR 锁 contract-level 决议。
+
+### Reason
+
+Patrick 2026-05-06 22:30 CST 决断锁 ICT 框架"位置 > 事件 > 叙事 > 几何 > 时间上下文"权重顺序 + 7 维 weighted Confluence 评分。HTF score 是位置维度（最高优先级 0.30 group weight）的核心组成；如何归属影响：
+
+- 独立 HTFEngine：与 narrative aggregator (4-tier weekly+daily+session+intraday) 职责重叠；下游 caller 需要 HTFEngine + ConfluenceEngine + Narrative Aggregator 三重调用，复杂度高
+- ConfluenceEngine 内含：复用 narrative aggregator 输出（dol_hierarchy + engine_versions），caller 单次 `ConfluenceEngine.score()` 拿全集；HTF score 透出为 ConfluenceScore.subscores 中 LocationGroup 3 维（htf_pda_overlap / key_level_proximity / pd_zone）
+- Narrative Aggregator 内含：违背 aggregator "纯方向 / DOL / profile 聚合，不打分" 不变量
+
+atom quality_flag 回补：
+
+- codex 时期标 "Phase 5/7 backfill"（注释挂 `pda_engine/models.py:107 / :316 / :470 / :610 / :766 / ...`）但实施未落地；v0 spec §1.3.11 锁 ConfluenceEngine 不写回 snapshot（防止边界泄漏）
+- v0.2 升级要求 atom 含 HTF aligned 信号供下游 setup_engine / risk 消费；继续 None 等于永远不实施
+- 写回路径选择影响 v4 drop-Redis directive（不能引入新 Redis pubsub）
+
+### Impact
+
+影响 bounded contexts:
+
+- Confluence Engine (M2 §6.5 / §2C)
+- Market Structure Detector (atom field semantics)
+- Narrative producer (Bias engine, M2 §3.2-§7)
+- Setup Context (consumer of atom HTF flags)
+- Risk Context (consumer of atom HTF flags via candidate evidence)
+
+影响文件和测试:
+
+- `docs/m2/confluence_layer_contract.md` (v0.2 已 in-place 升级，本 CCR 同 PR 落)
+- `docs/m2/bias_layer_contract.md` (consumer-side 引用 — narrative.dol_hierarchy / engine_versions 字段已 spec)
+- `config/confluence_weights.yaml` (新建，本 PR 同 commit 落)
+- future `src/ict_trader/confluence_engine/engine.py` (v0.2 EXEC C1 落)
+- future `src/ict_trader/confluence_engine/calculators/htf_pda_overlap.py` / `key_level_proximity.py` / `pd_zone.py` (v0.2 EXEC C1 落)
+- future `tests/unit/confluence_engine/test_atom_backfill.py` (v0.2 EXEC C1 落)
+- future `tests/integration/test_confluence_v02_e2e.py` (v0.2 EXEC C2 落)
+- `pda_engine/models.py` 各 atom 既存 `htf_aligned` / `at_htf_pda` 字段注释更新（"Phase 5/7 backfill" → "ConfluenceEngine v0.2+ backfill, see docs/m2/confluence_layer_contract.md §6.5"）
+
+影响不变量:
+
+- `docs/m2/confluence_layer_contract.md` v0 §1.3.11 "No write-back to snapshot / setup" — partial supersede（仅允许写 atom 2 字段，其余仍禁止）
+- HTF score 单一 owner 不变量（其它 engine 不允许重新计算 HTF score）
+
+### Proposed Change
+
+#### A. HTF Authority — ConfluenceEngine 内含
+
+锁定 **ConfluenceEngine 是 HTF score 单一 owner**：
+
+- 不新建独立 `src/ict_trader/htf_engine/` 模块
+- HTF score 由 ConfluenceEngine LocationGroup 3 outer 维度（`htf_pda_overlap` / `key_level_proximity` / `pd_zone`）实施，per `confluence_layer_contract.md` v0.2 §2A.2 / §4A.1-§4A.3
+- ConfluenceScore 通过 `subscores` 暴露 LocationGroup 3 维 + `htf_authority_evidence` dict 记录每维实际看了哪些 narrative-derived HTF entity / atom（per §2C.3）
+- 下游 setup / risk / order **不允许**直接消费 narrative 或 active_events 重算 HTF score；只能从 ConfluenceScore frozen 实体反查（per §2A.5 不变量 #17）
+
+#### B. atom quality_flag 回补 — ConfluenceEngine ownership
+
+锁定 **ConfluenceEngine 是 atom `htf_aligned` / `at_htf_pda` 字段回补单一 owner**：
+
+- 回补由 `ConfluenceEngine.score()` 同 sync call 内完成（per `confluence_layer_contract.md` v0.2 §6.5）
+- 回补路径 = **in-memory mutation**（直接 mutate atom 实例，atom dataclass mutable）；**不**走 Redis pubsub（per v4 drop-Redis directive）
+- 回补阈值由 `config/confluence_weights.yaml.quality_flag_backfill:` 段 yaml-driven（default：`htf_aligned_threshold=0.6` / `at_htf_pda_when_overlap_count_ge=2`）；阈值变更不需 CCR（per §17.5 不需 CCR 增量空间）
+- 同 snapshot 多次 score 必须 idempotent（写入相同 bool）；first-write-wins 兜底防 race
+- 回补**不**写新 audit_log（已在 ConfluenceScore.htf_authority_evidence frozen 实体体现）
+
+#### C. §1.3.11 不变量 partial supersede
+
+`docs/m2/confluence_layer_contract.md` v0 §1.3.11 "Confluence Engine **不写**任何回 MarketStateSnapshot / Setup / SetupDecision" 在 v0.2 partial supersede：
+
+> v0.2：Confluence Engine 仅允许写 `MarketStructureEvent` / atom 实例的 `htf_aligned` / `at_htf_pda` 两个字段；其余 snapshot / setup / decision 字段仍**不**允许写。
+
+#### D. atom 字段注释更新
+
+`pda_engine/models.py` 各 atom 内 `htf_aligned` / `at_htf_pda` 字段的"Phase 5/7 backfill"注释更新为：
+
+```python
+htf_aligned: bool | None = None  # ConfluenceEngine v0.2+ backfill (see docs/m2/confluence_layer_contract.md §6.5)
+at_htf_pda: bool | None = None   # ConfluenceEngine v0.2+ backfill (see docs/m2/confluence_layer_contract.md §6.5)
+```
+
+注释更新由 v0.2 EXEC C1（FLOW Agent）在实施时同 PR 落，**不**算 contract 变更（仅 docstring）。
+
+### Compatibility
+
+向后兼容当前 M1 / v0：
+
+- `ExecutionReport` / `OrderIntent` / `TradingPlan` / `MarketNarrative` 等核心 contract 字段**不**变
+- `TradeCandidate.confluence_score: Decimal | None` 字段保持原义（0..1 归一化分数）；tier 由 caller 持 ConfluenceScore 实体读取，**不**新增 candidate 字段
+- v0 frozen `ConfluenceScore`（如已有历史 score）不重算（per `docs/m2/confluence_layer_contract.md` v0 §13.3 frozen invariant）；v0.2 EXEC 落地后新 score 用 v0.2 schema
+- `config/confluence.yaml` (v0) 归档 `.bak`；`config/confluence_weights.yaml` (v0.2) 新建 — yaml schema 完全重写，无 yaml-level 兼容性
+- atom `htf_aligned` / `at_htf_pda` 字段在 v0 阶段一直 None，v0.2 后才有 backfill 值；下游消费方（如有）仍兼容 None 语义（`bool | None` 既存类型不变）
+
+### Test Plan
+
+v0.2 EXEC C1 落：
+
+- unit tests:
+  - `ConfluenceEngine.score()` 在 score 出口后回补 atom `htf_aligned` / `at_htf_pda` 到 active_events
+  - 同 snapshot 多次 score idempotent（同 atom 多次写相同值）
+  - bias_alignment subscore < 0.6 → atom.htf_aligned = False；≥ 0.6 → True
+  - htf_pda_overlap_count >= 2 → atom.at_htf_pda = True；< 2 → False
+  - bias_alignment subscore=None → atom.htf_aligned 保持 None（不强制写 False）
+  - `quality_flag_backfill.enabled=False` → 不回补（atom 保持原状）
+- integration tests:
+  - end-to-end pipeline (Setup → Confluence → entry_engine.candidates) atom backfill 端到端断言（builder 看到 backfilled atom）
+  - acceptance：multi-setup same-snapshot scenario 验证 atom backfill 一致性
+
+### Decision
+
+Pending Architecture Lead / Main Session Claude / user decision.
+
+`INN-155` (LEAD) recommendation: Accept；理由：
+
+- ConfluenceEngine 内含 HTF score 是 v0.2 升级的核心组件，独立 HTFEngine 与 narrative aggregator 职责重叠且增加 caller 复杂度；v0.2 7 维 + LocationGroup 3 outer 已在 spec 中物理化 HTF score
+- atom backfill 由 ConfluenceEngine ownership 是最小代价（confluence 已读 narrative + active_events 全集）；in-memory mutation 路径对齐 v4 drop-Redis directive
+- §1.3.11 partial supersede 仅放宽 2 字段写权限，其余仍锁；boundary 防漏明确（per `confluence_layer_contract.md` v0.2 §6.5.4）
+
+如不 Accept，confluence v0.2 spec PR review 应同步标 v0.2 §2C / §6.5 / §17.2 章节为 Pending；EXEC C1 / C2 issue 不得开启。
+
+---
 
 ## 8. Deferred Questions
 
