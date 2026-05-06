@@ -1,0 +1,67 @@
+{
+  "schema_version": "m2.bias_backtest_manifest.v1",
+  "fixture_set_version": "fixtures-v0.1",
+  "frozen_at": "REPLACE_WITH_ISO8601_UTC",
+  "harness_version": "v0.1",
+  "engines": {
+    "daily": {
+      "engine_version_at_freeze": "v0.1",
+      "prompt_hash_at_freeze": "REPLACE_WITH_SHA256_OF_daily_bias_v0.md",
+      "sop_yaml_hash_at_freeze": "REPLACE_WITH_SHA256_OF_knowledge_sops_bias_daily_bias.yaml",
+      "fixture_count": 0,
+      "stratification": {
+        "happy": 0,
+        "boundary": 0,
+        "edge": 0,
+        "failure": 0
+      },
+      "fixtures": []
+    },
+    "weekly": {
+      "engine_version_at_freeze": "pending_b1_merge",
+      "prompt_hash_at_freeze": "pending_b1_merge",
+      "sop_yaml_hash_at_freeze": "pending_b1_merge",
+      "fixture_count": 0,
+      "stratification": {"happy": 0, "boundary": 0, "edge": 0, "failure": 0},
+      "fixtures": []
+    },
+    "session": {
+      "engine_version_at_freeze": "pending_b2_merge",
+      "prompt_hash_at_freeze": "pending_b2_merge",
+      "sop_yaml_hash_at_freeze": "pending_b2_merge",
+      "fixture_count": 0,
+      "stratification": {"happy": 0, "boundary": 0, "edge": 0, "failure": 0},
+      "fixtures": []
+    },
+    "intraday": {
+      "engine_version_at_freeze": "pending_b3_merge",
+      "prompt_hash_at_freeze": "pending_b3_merge",
+      "sop_yaml_hash_at_freeze": "pending_b3_merge",
+      "fixture_count": 0,
+      "stratification": {"happy": 0, "boundary": 0, "edge": 0, "failure": 0},
+      "fixtures": []
+    }
+  },
+  "aggregator": {
+    "engine_version_at_freeze": "pending_b4_merge",
+    "fixture_count": 0,
+    "stratification": {
+      "happy_aligned": 0,
+      "disagreement": 0,
+      "fail_closed": 0,
+      "dol_stack": 0,
+      "regime_drift": 0
+    },
+    "fixtures": []
+  },
+  "ground_truth_review_log": [
+    {
+      "ts": "REPLACE_WITH_ISO8601_UTC",
+      "reviewer": "Patrick",
+      "scope": "initial_freeze",
+      "fixture_count_reviewed": 0,
+      "fixture_ids_changed": [],
+      "ground_truth_changes": []
+    }
+  ]
+}

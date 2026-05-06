@@ -1,0 +1,3 @@
+# Weekly bias fixture set — wired when B1 (WeeklyBiasEngine) lands.
+# Critical fields locked: bias_direction, matched_weekly_profile, current_price_position.
+# Production target: ≥ 50 fixtures (happy ≥20 / boundary ≥15 / edge ≥10 / failure ≥5).

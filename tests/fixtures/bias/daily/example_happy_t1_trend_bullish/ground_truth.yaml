@@ -1,0 +1,25 @@
+schema_version: m2.bias_harness.ground_truth.v1
+engine: daily
+scenario: example_happy_t1_trend_bullish
+labeled_at: "2026-05-07T00:00:00+00:00"
+labeled_by: ict-qa-replay
+label_method: manual
+critical_fields:
+  bias_direction: BULLISH
+  expected_day_type: T1_TREND_BULLISH
+soft_fields:
+  confidence_min: 0.55
+  confidence_max: 0.85
+  draw_on_liquidity_target: "19250.00"
+  draw_on_liquidity_target_tolerance_ticks: 5
+  narrative_reason_must_mention:
+    - "PDL"
+    - "BSL"
+    - "weekly bias"
+  narrative_reason_must_not_mention:
+    - "BEARISH"
+rationale: >
+  Synthetic example seeded by INN-167 harness landing PR. PDL swept ⇒ draw
+  shifts to BSL above; weekly bullish lifts confidence; no high-impact news
+  today caps at 0.65. Expected day type T1 (trend bullish OLHC).
+expected_failure_kind: null
