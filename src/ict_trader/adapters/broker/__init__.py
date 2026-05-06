@@ -1,4 +1,4 @@
-"""Broker adapters — abstract Protocol + Phase 1 TV paper implementation."""
+"""Broker adapters — abstract Protocol + concrete TV-paper / paper-sim impls."""
 
 from .base import (
     BrokerAdapter,
@@ -8,7 +8,13 @@ from .base import (
     BrokerOrderError,
 )
 from .evidence import FakeBrokerEvidence, FakeBrokerEvidenceKind, FakeBrokerEvidenceStatus
-from .factory import build_tv_paper_adapter, create_broker, load_tv_config
+from .factory import (
+    build_paper_sim_adapter,
+    build_tv_paper_adapter,
+    create_broker,
+    load_tv_config,
+)
+from .instruments import BrokerInstrumentRegistry, BrokerInstrumentSpec
 from .models import (
     BrokerCapabilities,
     HealthStatus,
@@ -18,9 +24,12 @@ from .models import (
     OrderSide,
     OrderStatus,
     OrderType,
+    PerSymbolPortfolio,
+    PortfolioSummary,
     Position,
     PositionSide,
 )
+from .paper_sim import CloseReason, PaperSimBrokerAdapter, PaperSimConfig
 from .tv_paper import TVAdapterConfig, TVPaperBrokerAdapter
 
 __all__ = [
@@ -29,7 +38,10 @@ __all__ = [
     "BrokerCapabilityError",
     "BrokerConnectionError",
     "BrokerError",
+    "BrokerInstrumentRegistry",
+    "BrokerInstrumentSpec",
     "BrokerOrderError",
+    "CloseReason",
     "FakeBrokerEvidence",
     "FakeBrokerEvidenceKind",
     "FakeBrokerEvidenceStatus",
@@ -40,10 +52,15 @@ __all__ = [
     "OrderSide",
     "OrderStatus",
     "OrderType",
+    "PaperSimBrokerAdapter",
+    "PaperSimConfig",
+    "PerSymbolPortfolio",
+    "PortfolioSummary",
     "Position",
     "PositionSide",
     "TVAdapterConfig",
     "TVPaperBrokerAdapter",
+    "build_paper_sim_adapter",
     "build_tv_paper_adapter",
     "create_broker",
     "load_tv_config",

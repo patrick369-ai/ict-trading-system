@@ -29,3 +29,38 @@ instruments:
       CL:
         micro: MCL
         standard: CL
+
+# Broker-side instrument specs — tick_size / tick_value / contract_size used by
+# PaperSimBrokerAdapter (and future production broker adapters) for fill simulation
+# and dollar P&L computation. Strings are quoted to preserve Decimal precision
+# when loaded by yaml.safe_load + Decimal(str(...)).
+#
+# tick_value (USD) = tick_size (price) * contract_size (contracts × underlying multiplier).
+# point_value     = tick_value / tick_size, i.e. USD per 1.00 price-point per contract.
+broker_specs:
+  default_symbol: MNQ
+  symbols:
+    MNQ:
+      description: Micro E-mini Nasdaq-100 futures
+      tick_size: "0.25"
+      tick_value: "0.50"
+      contract_size: "2"
+      currency: USD
+    MES:
+      description: Micro E-mini S&P 500 futures
+      tick_size: "0.25"
+      tick_value: "1.25"
+      contract_size: "5"
+      currency: USD
+    MGC:
+      description: Micro Gold futures (10 troy oz)
+      tick_size: "0.10"
+      tick_value: "1.00"
+      contract_size: "10"
+      currency: USD
+    MCL:
+      description: Micro WTI Crude Oil futures (100 barrels)
+      tick_size: "0.01"
+      tick_value: "1.00"
+      contract_size: "100"
+      currency: USD
