@@ -27,6 +27,13 @@ from .displacement import (
 )
 from .equal_levels import EqualLevelsConfig, EqualLevelsDetector
 from .fvg import FVGConfig, FVGDetector
+from .htf_pda_overlap import (
+    DetectorPool,
+    HTFPDAOverlapConfig,
+    HTFPDAOverlapDetector,
+    backfill_htf_aligned,
+    filter_active_pool,
+)
 from .ifvg import IFVGConfig, IFVGDetector
 from .inducement import InducementConfig, InducementDetector
 from .liquidity_pool import LiquidityPoolConfig, LiquidityPoolDetector
@@ -46,12 +53,15 @@ from .models import (
     FVGDirection,
     FVGState,
     FVGStrength,
+    HTFPDAOverlap,
+    HTFPDAOverlapState,
     IFVGState,
     IllegalBPRTransitionError,
     IllegalBreakerTransitionError,
     IllegalCISDTransitionError,
     IllegalEqualLevelsTransitionError,
     IllegalFVGTransitionError,
+    IllegalHTFPDAOverlapTransitionError,
     IllegalIFVGTransitionError,
     IllegalInducementTransitionError,
     IllegalLiquidityPoolTransitionError,
@@ -104,6 +114,7 @@ __all__ = [
     "CISDConfig",
     "CISDDetector",
     "CISDState",
+    "DetectorPool",
     "Displacement",
     "DisplacementCandidate",
     "DisplacementConfig",
@@ -119,6 +130,10 @@ __all__ = [
     "FVGDirection",
     "FVGState",
     "FVGStrength",
+    "HTFPDAOverlap",
+    "HTFPDAOverlapConfig",
+    "HTFPDAOverlapDetector",
+    "HTFPDAOverlapState",
     "IFVGConfig",
     "IFVGDetector",
     "IFVGState",
@@ -128,6 +143,7 @@ __all__ = [
     "IllegalDisplacementTransitionError",
     "IllegalEqualLevelsTransitionError",
     "IllegalFVGTransitionError",
+    "IllegalHTFPDAOverlapTransitionError",
     "IllegalIFVGTransitionError",
     "IllegalInducementTransitionError",
     "IllegalLiquidityPoolTransitionError",
@@ -172,5 +188,7 @@ __all__ = [
     "StructureEventState",
     "StructureEventType",
     "backfill_breaker_mss_confirmed",
+    "backfill_htf_aligned",
     "backfill_ob_formation_type",
+    "filter_active_pool",
 ]
