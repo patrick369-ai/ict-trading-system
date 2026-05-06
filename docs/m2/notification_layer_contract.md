@@ -1163,9 +1163,9 @@ drift：v0 §4.2 表锁 `queue:notif` queue + §4.3 DLQ → PostgreSQL bridge + 
 
 本 spec 不动 `redis_layer_contract.md` 文件；仅在 §1.2.x 与 §10 列 drift 项。
 
-### §10.2 `scheduler_layer_contract.md` v0 §3.2 `SchedulerDeps`
+### §10.2 `scheduler_layer_contract.md` v0 §3.2 `SchedulerDeps` — RESOLVED in `INN-153 [drift-consol]` (2026-05-06)
 
-drift：spec §3.2 `SchedulerDeps` 含
+历史 drift（v0 文本，已修复）：spec §3.2 `SchedulerDeps` 含
 
 ```python
 redis_client: RedisClient
@@ -1175,15 +1175,14 @@ redis_pubsub: RedisPubSub
 
 且 §7.2 alert path 写 "transport：`deps.redis_queue.push("queue:notif", QueueMessage(...))`"。
 
-v4 drop Redis 后，正确形态应为：
+修复（`INN-153 [drift-consol]` 落 scheduler spec v0.1 fold-in）：`SchedulerDeps` 已改为
 
 ```python
-notification_client: NotificationClient   # per 本 spec §3.4
+notification_client: NotificationClient                          # per 本 spec §3.4
+engine_event_callback: Callable[[EngineEvent], Awaitable[None]]  # in-process async fanout (replaces redis_pubsub events:* channels)
 ```
 
-scheduler alert path 应改 `await deps.notification_client.enqueue(NotificationEnqueueRequest(event_kind="scheduler_alert", urgency="high", ...))`。
-
-行动：CCR 决议 scheduler spec revise + EXEC-S2 落地（S2 listener wire alert 时直接用 `NotificationClient` 替代 `RedisQueue.push`）。本 spec 不动 `scheduler_layer_contract.md`。CLI spec `cli_layer_contract.md` §3.4 `notification_lifecycle` 已经 wire `PgQueueWorker`，但 `SchedulerDeps` 没 wire `NotificationClient`，CCR 后由 Main Session 决定是否在 N1 PR 内一并加 `SchedulerDeps.notification_client` 字段（拓展不破坏现有 deps，但属 scheduler 的写域）。
+scheduler alert path 已改 `await deps.notification_client.enqueue(NotificationEnqueueRequest(event_kind="scheduler_alert", urgency="high", ...))`。EXEC-S2 落地时直接用 `NotificationClient.enqueue` 替代 `RedisQueue.push`，无 Redis 依赖。CLI spec `cli_layer_contract.md` §3.4 `notification_lifecycle` 已 wire `PgQueueWorker`；scheduler EXEC-S2 / `paper-run` daemon `build_deps_from_config` 时把同一个 `notification_client` 实例传入 `SchedulerDeps.notification_client`。
 
 ### §10.3 `redis_layer_contract.md` §5 Pub-Sub `events:notification:dlq` channel
 
@@ -1209,7 +1208,7 @@ CLI spec 已锁 import path + try-import skip + factory call 形态。本 spec �
 
 行动：N1 PR 在 `notification.worker.PgQueueWorker.from_config` 签名中**默认**接受 `adapter_registry: ChannelAdapterRegistry | None = None`，None 时内部调 `build_adapter_registry(config)` factory；CLI spec lifecycle wire 不需改。这是 spec-internal 兼容性约束，不算 cross-spec drift；列在此处便于 N1 实施时确认。
 
-CCR 责任：上述 §10.1 / §10.2 / §10.3 drift 治理由 Main Session Claude 单独 CCR；§10.4 drift 由 N2 acceptance catch + blocker；§10.5 / §10.6 不需 CCR。
+CCR 责任：§10.2 已在 `INN-153 [drift-consol]` (2026-05-06) 落 scheduler spec v0.1 fold-in 修复；§10.1 / §10.3 由 redis_layer_contract.md owner 在 future cleanup PR 整段标 deprecated（不影响 v4 落地，可低优先级）；§10.4 drift 由 N2 acceptance catch + blocker；§10.5 / §10.6 不需 CCR。
 
 ---
 

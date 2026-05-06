@@ -3,18 +3,19 @@
 - Activity Actor: `ict-architecture-lead`
 - Approved By: User (production_tech_stack v3 已锁 APScheduler 3 (AsyncIOScheduler) + jobstore PostgreSQL 方向)
 - Dispatched by: Main Session Claude
-- Source: `docs/m2/production_tech_stack.md` v3 §2.3（commit `35cbedd`）；`docs/m2/storage_layer_contract.md` v0 §2.2 / §2.3（PR #72，merged at `05d4f2f`）；`docs/m2/redis_layer_contract.md` v0 §4 / §5（PR #75，merged at `8f025f0`）；`docs/m2/recorded_live_data_contract.md` v0（PR #74，merged at `2fdd489`）；`config/schedule.yaml`（已存在的 8 job cron 表）；`instructions/SOUL.md` ⓪ Top-Down 分析链（HTF Bias → Daily Profile → Session Bias → Kill Zone → HTF PDA → LTF CISD/MSS → Entry/SL/TP）。
-- Investigation baseline: `8f025f0 Draft Redis layer spec for M2 INN-130 (#75)`
+- Source: `docs/m2/production_tech_stack.md` v4 §2.8（commit `2f103d4`，drop Redis from MVP scope）+ §2.3 APScheduler 方向锁；`docs/m2/storage_layer_contract.md` v0 §2.2 / §2.3（PR #72，merged at `05d4f2f`）；`docs/m2/notification_layer_contract.md` v0 §3 / §4（PR #100，PG durable queue + Feishu webhook）；`docs/m2/recorded_live_data_contract.md` v0（PR #74，merged at `2fdd489`）；`config/schedule.yaml`（已存在的 8 job cron 表）；`instructions/SOUL.md` ⓪ Top-Down 分析链（HTF Bias → Daily Profile → Session Bias → Kill Zone → HTF PDA → LTF CISD/MSS → Entry/SL/TP）。
+- Investigation baseline: `8c80c07 Scheduler v0 spec (#76)` (Redis-era baseline; v4 drop-Redis fold-in 在 `INN-153 [drift-consol]` 落地)
 - Current task time: 2026-05-06 09:27:17 CST / `2026-05-06T09:27:17+08:00`
-- Status: Draft v0 for `INN-133`. spec-only；INN-EXEC 实施由 Main Session Claude 创建并指派 `ict-trading-flow` / `ict-qa-replay`.
+- Status: Draft v0.1 for `INN-133` + `INN-153 [drift-consol]` v4 drop-Redis fold-in. spec-only；INN-EXEC 实施由 Main Session Claude 创建并指派 `ict-trading-flow` / `ict-qa-replay`.
 
 Revision history:
 
-- v0 (2026-05-06 09:27 CST)：初版 spec。production_tech_stack v3 §2.3 锁定 APScheduler 3 AsyncIOScheduler + PG-backed jobstore 方向后，本 spec 落地：（1）`AsyncIOSchedulerService` 单例 + lifecycle（`start` / `pause` / `resume` / `shutdown`）；（2）`SQLAlchemyJobStore`（sync psycopg2 driver，与 storage spec async asyncpg 池显式解耦）；（3）`JobRegistry` + `JobHandler` Protocol（`async def run(context: JobContext) -> JobResult`）+ per-job module `src/ict_trader/scheduler/jobs/<name>.py`；（4）`config/schedule.yaml` → `ScheduleConfig` Pydantic v2 loader，热 reload 走 `reschedule_job` 接口；（5）显式声明 **bar-close trigger 不在 scheduler scope** —— 它是 data-event-driven，由 `recorded_live_data_contract` / 未来 live data adapter 通过 Redis `events:market_data:bar_closed` 推送，由 bar pipeline subscriber 消费；（6）per-job misfire / coalesce 策略；（7）prometheus job metrics + `audit_log` JSONB context；（8）连续 N 次 fail 触发 `queue:notif` Feishu alert，与 `redis_layer_contract` §4 / `notification` 模块对齐；（9）unit test 用 `MemoryJobStore` + `freezegun`，integration test 用 docker `timescale/timescaledb-ha:pg16` 真 PG；（10）INN-EXEC 切分 3 sub-issue（S1 bootstrap + 3 v0 job handler / S2 PG jobstore + lifecycle hooks + Prometheus / S3 integration acceptance + cron timing + restart recovery）。v0 实际 ready 的 handler：`daily_bias`（INN-bias-daily 已 in-place）/ `health_check` / `ny_flatten`；其余 5 job（`session_bias` x3 / `orderflow` / `daily_review` / `weekly_review` / `cost_report`）注册时使用 `PendingHandler` 占位器（启动 schedule 但 handler 抛 `JobNotReadyError` + audit warn，不让缺 handler 阻塞 schedule wiring）。
+- v0 (2026-05-06 09:27 CST)：初版 spec。production_tech_stack v3 §2.3 锁定 APScheduler 3 AsyncIOScheduler + PG-backed jobstore 方向后，本 spec 落地：（1）`AsyncIOSchedulerService` 单例 + lifecycle（`start` / `pause` / `resume` / `shutdown`）；（2）`SQLAlchemyJobStore`（sync psycopg2 driver，与 storage spec async asyncpg 池显式解耦）；（3）`JobRegistry` + `JobHandler` Protocol（`async def run(context: JobContext) -> JobResult`）+ per-job module `src/ict_trader/scheduler/jobs/<name>.py`；（4）`config/schedule.yaml` → `ScheduleConfig` Pydantic v2 loader，热 reload 走 `reschedule_job` 接口；（5）显式声明 **bar-close trigger 不在 scheduler scope** —— 它是 data-event-driven，由 `recorded_live_data_contract` / 未来 live data adapter emit 而由 bar pipeline subscriber 消费；（6）per-job misfire / coalesce 策略；（7）prometheus job metrics + `audit_log` JSONB context；（8）连续 N 次 fail 触发 Feishu alert，走 `notification_layer_contract` PG durable queue；（9）unit test 用 `MemoryJobStore` + `freezegun`，integration test 用 docker `timescale/timescaledb-ha:pg16` 真 PG；（10）INN-EXEC 切分 3 sub-issue（S1 bootstrap + 3 v0 job handler / S2 PG jobstore + lifecycle hooks + Prometheus / S3 integration acceptance + cron timing + restart recovery）。v0 实际 ready 的 handler：`daily_bias`（INN-bias-daily 已 in-place）/ `health_check` / `ny_flatten`；其余 5 job（`session_bias` x3 / `orderflow` / `daily_review` / `weekly_review` / `cost_report`）注册时使用 `PendingHandler` 占位器。
+- v0.1 (2026-05-06 23:35 CST, `INN-153 [drift-consol]`)：v4 drop-Redis fold-in。`production_tech_stack` v4 §2.8 (commit `2f103d4`) drop Redis from MVP scope 后，scheduler spec 一次性收敛到 v4-final 表述，**不再保留 v3 残留的 `RedisClient / RedisQueue / RedisPubSub` / `events:* pubsub channel` / `cache:other:* Redis key` / `queue:notif` 等任何 Redis 引用**。具体替换：（a）`SchedulerDeps` 删除 `redis_client / redis_queue / redis_pubsub` 字段，改 `notification_client: NotificationClient`（per `notification_layer_contract.md` §3.4，alert / EOD critical 走 PG durable queue）+ `engine_event_callback: Callable[[EngineEvent], Awaitable[None]]`（in-process async fanout，替 `events:engine:health` / `events:position:flatten_request` / `events:market_data:bar_closed` Redis pubsub，由 caller wire 到具体 subscriber，如 bar pipeline / trade_manager / health-status sink）；（b）`daily_bias` / `ny_flatten` idempotent skip 走 `audit_log` 当日 query（不再写 Redis cache key）；（c）`health_check` 删 Redis PING 项 + 删 watermark Redis lookup（read `audit_log` `event_kind="bar_closed"` 最新行 / 或 `engine_event_callback` 内部缓存）；（d）`scheduler_consecutive_failures` Gauge 由 in-memory dict 持有（worker single-instance，无跨进程共享需求；多 worker 部署走 future CCR）；（e）alert path `notification_client.enqueue(NotificationEnqueueRequest(event_kind="scheduler_alert", urgency="high"|"critical", ...))`；（f）bar-close trigger 边界陈述改为 "in-process `engine_event_callback` 由 bar pipeline emit / consume；多进程 / HA 阶段如需跨进程总线再走 CCR 引入 PG LISTEN-NOTIFY 或重新评估外部 broker"。本次 fold-in 不修改 §2.2 cron 表 / §5.2 misfire 表 / §10 INN-EXEC 切分 / §12 CCR 触发条件等业务语义；仅做 dependency wiring 与文本表述的 v4-final 化。
 
 ---
 
-本文是 cron / interval-driven job orchestration 跨 context contract — 它把 `config/schedule.yaml` 已锁的 8 个 cron 表项映射到 APScheduler 3 AsyncIOScheduler，定义 job handler 接口、jobstore 持久化、misfire / coalesce 策略、lifecycle、observability 与失败处理边界。本 spec 不替代 `docs/m1/contracts.md`（M1 domain contract，schedule 不属业务实体），不替代 `docs/m2/storage_layer_contract.md`（jobstore 表由 APScheduler 自管，非 Alembic-managed），不替代 `docs/m2/redis_layer_contract.md`（pub-sub / queue / DLQ 是 scheduler 失败回退的 transport，本 spec 复用其 namespace）。
+本文是 cron / interval-driven job orchestration 跨 context contract — 它把 `config/schedule.yaml` 已锁的 8 个 cron 表项映射到 APScheduler 3 AsyncIOScheduler，定义 job handler 接口、jobstore 持久化、misfire / coalesce 策略、lifecycle、observability 与失败处理边界。本 spec 不替代 `docs/m1/contracts.md`（M1 domain contract，schedule 不属业务实体），不替代 `docs/m2/storage_layer_contract.md`（jobstore 表由 APScheduler 自管，非 Alembic-managed），不替代 `docs/m2/notification_layer_contract.md`（PG durable queue + DLQ + Feishu webhook 由 notification spec 治理；scheduler 仅作为 producer 调 `NotificationClient.enqueue` 上报 alert）。
 
 Scheduler 是 cross-cutting infrastructure，**不读 detector / setup / risk 私有结构、不替业务做交易决策**。它只决定"何时调用某个 handler"；handler 内部执行什么、产出什么、与 contract 的关系，由各 caller engine spec 负责。任何修改 handler interface / job registry shape / jobstore 选型的变更必须先走 CCR；任何新增 cron 表项可在 PR 内更新 `config/schedule.yaml` + 本 spec §2.2 表，不需要 CCR。
 
@@ -34,14 +35,14 @@ Scheduler 是 cross-cutting infrastructure，**不读 detector / setup / risk �
 8. **Executor**：`apscheduler.executors.asyncio.AsyncIOExecutor`（与 `AsyncIOScheduler` 配套，handler 是 `async def`）。
 9. **Misfire / coalesce** per-job 策略（spec §5）。
 10. **Lifecycle hooks**：service `start()` / `shutdown()` 由 CLI app（INN-cli-api scope）通过 stable factory 调用；spec 锁定接口 + signal handler 行为。
-11. **Failure handling**：handler 抛异常 → APScheduler `EVENT_JOB_ERROR` listener 捕获 → log + Prometheus counter + audit_log + 连续 N 次 fail 触发 `queue:notif` alert（spec §7）。
+11. **Failure handling**：handler 抛异常 → APScheduler `EVENT_JOB_ERROR` listener 捕获 → log + Prometheus counter + audit_log + 连续 N 次 fail 触发 `notification_client.enqueue(NotificationEnqueueRequest(event_kind="scheduler_alert", urgency="high", ...))` alert（spec §7；走 `notification_layer_contract` PG durable queue → Feishu webhook）。
 12. **Observability**：prometheus_client metric `scheduler_jobs_total{name,status}` Counter / `scheduler_job_duration_seconds{name}` Histogram / `scheduler_next_run_timestamp{name}` Gauge / `scheduler_state` Gauge（spec §8）。
 13. **Test 矩阵**：unit 用 `MemoryJobStore` + `freezegun` + `AsyncIOScheduler` 真实 instance（毫秒级 cron 触发）；integration 用 docker `timescale/timescaledb-ha:pg16` 真 PG `SQLAlchemyJobStore` 验证持久化 + restart recovery（spec §6）。
 14. **CCR-free 增量空间**：在 `config/schedule.yaml` 增减 job、调整 cron、调整 misfire_grace_time / coalesce 默认表（spec §5.2），无需 CCR；新增 job 必须先在 `src/ict_trader/scheduler/jobs/` 添加 handler module（或 `PendingHandler`）+ 更新 spec §2.2 表。
 
 ### 1.2 Out-of-range（v0 不做，需要后续 CCR / issue 推进）
 
-1. **Bar-close trigger**：bar-close 是 data-event-driven（recorded-live capture / 未来 live broker WS），不是 cron job。本 spec **明确不接管**；data adapter（per `recorded_live_data_contract.md`）/ 未来 `LiveCandleSource` 自行通过 Redis `events:market_data:bar_closed` channel 推 closed bar event，bar-pipeline subscriber 消费。spec §3.4 给出形态锁定但实施由 INN-Recorded-Live (RL3) / 未来 INN-Live spec 各自完成。
+1. **Bar-close trigger**：bar-close 是 data-event-driven（recorded-live capture / 未来 live broker WS），不是 cron job。本 spec **明确不接管**；data adapter（per `recorded_live_data_contract.md`）/ 未来 `LiveCandleSource` 自行通过 in-process `engine_event_callback`（`SchedulerDeps.engine_event_callback`，per spec §3.2）emit `EngineEvent(kind="bar_closed", ...)`，bar-pipeline subscriber 在 caller wire 时绑定到该 callback。spec §3.4 给出形态锁定但实施由 INN-Recorded-Live (RL3) / 未来 INN-Live spec 各自完成。多进程 / HA 阶段如需跨进程总线（PG LISTEN-NOTIFY / 重新评估外部 broker）走 CCR。
 2. **APScheduler 4.x async-native jobstore**：APScheduler 4 提供 `data_store` 抽象（含原生 async PG），但 4.x 仍 alpha；v0 锁 3.x SQLAlchemyJobStore + sync psycopg2 driver。future 升 4.x 走 CCR。
 3. **Distributed scheduler / multi-node leader election**：单 instance 起步；APScheduler 不原生支持分布式（社区 plugin 不稳定）。多 node 部署留 cloud hardening issue。
 4. **Job priority queues**：APScheduler 不原生支持 priority。如未来需要"critical job 抢占"，单独 issue 引入或换 Celery（v0 不做）。
@@ -59,7 +60,7 @@ Scheduler 是 cross-cutting infrastructure，**不读 detector / setup / risk �
 3. **Time field 一律 timezone-aware**：cron 解析时 timezone 来自 `system.yaml.timezone`（默认 `America/New_York`）；APScheduler 内部全 UTC；`JobContext.scheduled_run_time` / `JobResult.started_at` / `finished_at` 永远 UTC-aware。
 4. **Jobstore 与 app 数据库连接显式隔离**：APScheduler 3 `SQLAlchemyJobStore` 用 sync `psycopg2`（同一 PG instance、同一 database、不同 connection / 不同 SQLAlchemy engine）；不复用 `storage/db.py` 的 async asyncpg engine（混用 sync/async engine 在 SQLAlchemy 2 中是 anti-pattern）。两者通过同一 PG instance 透明共存。
 5. **No business persistence in jobstore**：`apscheduler_jobs` 表只存 trigger 元数据 + serialized callable args；trade history / pnl / audit 持久化走 `storage_layer_contract.md` §2.2 表。Jobstore 重建（schema drop / recreate）不应丢失业务数据。
-6. **Bar-close trigger 不进 scheduler**：scheduler 只处理 cron / interval / one-off triggers；bar-close 是 data-event 必须走 `events:market_data:bar_closed` Redis channel（spec §3.4）。caller 误把"bar 闭合后调用"塞 scheduler `interval=1m` 是 anti-pattern（cron 时刻 ≠ vendor 实际推 bar 时刻），spec §3.4 显式拒绝。
+6. **Bar-close trigger 不进 scheduler**：scheduler 只处理 cron / interval / one-off triggers；bar-close 是 data-event 必须走 in-process `engine_event_callback`（`EngineEvent(kind="bar_closed", ...)`，per spec §3.4）。caller 误把"bar 闭合后调用"塞 scheduler `interval=1m` 是 anti-pattern（cron 时刻 ≠ vendor 实际推 bar 时刻），spec §3.4 显式拒绝。
 7. **Failure 不吞异常**：handler 抛异常 → listener 捕获 + 入 metric + audit + alert；**不**自动 retry handler（避免 hidden retry loop 让数据 / order 重复执行）；retry 由 handler 内部决定（per-handler idempotency contract）。
 8. **Secret 永远不进 git**：jobstore PG URL 走 `!env JOBSTORE_DATABASE_URL`（与 storage spec async URL 不同 env var，避免混用）；`.env.example` 加 placeholder。
 9. **Caller transparency**：业务模块通过 `JobHandler` Protocol 接入；不感知 APScheduler SDK / Trigger 类 / Job 类。换 scheduler 实现（如未来切 APScheduler 4 / Temporal）不应让 handler 改业务逻辑。
@@ -166,7 +167,7 @@ class JobHandler(Protocol):
 约束：
 
 - `run` 必须是 `async def`；返回 `JobResult`，**不允许** `None` / 业务自定义 dict。
-- handler 自身负责 timeout：业务 IO（LLM / broker / DB / Redis）必须有显式 `asyncio.wait_for(...)` 或 client 层 timeout；spec 不强行注入 wrapper（per §1.2.9）。
+- handler 自身负责 timeout：业务 IO（LLM / broker / DB / `NotificationClient.enqueue`）必须有显式 `asyncio.wait_for(...)` 或 client 层 timeout；spec 不强行注入 wrapper（per §1.2.9）。
 - handler **必须 idempotent**：spec §1.3.2 要求 + 每个 v0 handler 在 §3.5 显式声明 idempotency 策略。
 - handler 抛异常会被 `EVENT_JOB_ERROR` listener 捕获 + 走 §7 流程；**不允许** 在 handler 内 `try / except: pass` 静默吞异常。
 
@@ -183,23 +184,44 @@ class JobContext(BaseModel):
     correlation_id: UUID                   # 每次 invocation 新生成；进 audit / metric label
     misfire_grace_time_seconds: float      # 当前生效的 misfire grace
     is_misfire_recovery: bool              # APScheduler 标记 misfire 后补跑
-    deps: SchedulerDeps                    # DI 注入: storage / redis / llm_client / notification dispatcher / config
+    deps: SchedulerDeps                    # DI 注入: storage / notification_client / engine_event_callback / llm_client / config
 ```
 
-`SchedulerDeps` 是 v0 引入的 dependency injection envelope（`src/ict_trader/scheduler/deps.py`）：
+`SchedulerDeps` 是 v0 引入的 dependency injection envelope（`src/ict_trader/scheduler/deps.py`），v0.1（INN-153 drift-consol）后已 v4-final（**无任何 Redis 依赖**）：
 
 ```python
 class SchedulerDeps(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, frozen=True)
 
-    storage: StorageEngine                 # per storage_layer_contract.md
-    redis_client: RedisClient              # per redis_layer_contract.md §2
-    redis_queue: RedisQueue                # per redis_layer_contract.md §4 (for notif alerts)
-    redis_pubsub: RedisPubSub              # per redis_layer_contract.md §5 (for events:engine:health)
-    llm_client: LLMClient                  # per llm_provider_contract.md
+    storage: StorageEngine                                       # per storage_layer_contract.md
+    notification_client: NotificationClient                      # per notification_layer_contract.md §3.4 (PG durable queue producer; replaces redis_queue queue:notif)
+    engine_event_callback: Callable[[EngineEvent], Awaitable[None]]  # in-process async fanout (replaces redis_pubsub events:* channels); caller wire 到具体 subscriber (bar pipeline / trade_manager / health-status sink)
+    llm_client: LLMClient                                        # per llm_provider_contract.md
     schedule_config: ScheduleConfig
-    system_config: SystemConfig            # 时区 / 业务参数
+    system_config: SystemConfig                                  # 时区 / 业务参数
 ```
+
+`EngineEvent` 是 in-process value 对象（`src/ict_trader/scheduler/events.py`），最小 shape：
+
+```python
+class EngineEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal[
+        "bar_closed",                  # bar pipeline emit (replaces events:market_data:bar_closed)
+        "engine_health",               # health_check emit (replaces events:engine:health)
+        "position_flatten_request",    # ny_flatten fallback emit (replaces events:position:flatten_request)
+    ]
+    payload: dict[str, Any] = Field(default_factory=dict)
+    occurred_at: datetime              # UTC-aware
+    correlation_id: UUID
+```
+
+wire 责任：
+
+- caller（CLI `paper-run` daemon / replay loop）在 `build_deps_from_config(...)` 时构造 `engine_event_callback`，内部典型实现是 `asyncio.Queue` + 后台 dispatcher task，把每个 `EngineEvent` fan-out 到注册的 in-process subscriber（bar pipeline consumer / trade_manager listener / health sink）。
+- handler 不感知 callback 内部实现，只调用 `await deps.engine_event_callback(event)`；callback 抛异常由 handler 视情况 try/except（fallback 路径，per `ny_flatten` §3.5.3）或 propagate（critical 路径，per `health_check` §3.5.2 emit not best-effort）。
+- 多进程 / HA 阶段如需要跨进程总线（典型：bar pipeline 与 trade_manager 部署在不同 process）走 CCR 引入 PG LISTEN-NOTIFY 或重新评估外部 broker（Redis Streams / RabbitMQ / NATS）；v0 single-process MVP 不引。
 
 DI 在进程启动时构造一次，传入 `build_registry(deps)`。handler 不直接 `import` 单例，所有依赖通过 `context.deps` 拿（便于测试 monkeypatch）。
 
@@ -244,28 +266,29 @@ async_m1_closed_bar_inputs_from_source_steps  (existing, 不动)
                               ↓
 M1BarDrivenRunner.run_pseudo_live_async  (existing, 不动)
                               ↓
-(optional) emit Redis pubsub events:market_data:bar_closed for cross-process subscriber
+(optional) await deps.engine_event_callback(EngineEvent(kind="bar_closed", payload={"symbol": ..., "ts_utc": ..., "watermark": ...}, ...))
+                              for in-process subscriber (bar pipeline consumer / health sink)
 ```
 
 或 future live broker WS direct path：
 
 ```
 LiveCandleSource (future)  → 同 ClosedBarSourceStep envelope → 同 runner
-                          → publish events:market_data:bar_closed
+                          → await deps.engine_event_callback(EngineEvent(kind="bar_closed", ...))
 ```
 
 scheduler 与 bar-close 路径**唯一**的接触点：
 
-- `health_check` job（cron `* * * * *`）每分钟 ping bar pipeline 的最新 watermark（从 Redis key `cache:other:bar_pipeline:last_watermark` 或 `audit_log` 读），若超过 `system.yaml bar_freshness_threshold_seconds`（默认 180s）→ emit `events:engine:health` warning + `queue:notif` alert（spec §7）。这是 scheduler 监控 bar pipeline，不是 scheduler 触发 bar-close。
+- `health_check` job（cron `* * * * *`）每分钟检查 bar pipeline 的最新 watermark（从 `audit_log` `event_kind="bar_closed"` 最新行 / 或 `engine_event_callback` 内部缓存的最近 `EngineEvent(kind="bar_closed")` 时间戳），若 `now - watermark > system.yaml bar_freshness_threshold_seconds`（默认 180s）→ `await deps.engine_event_callback(EngineEvent(kind="engine_health", payload={"degraded": True, "reason": "bar_pipeline_stale", ...}, ...))` + `await deps.notification_client.enqueue(NotificationEnqueueRequest(event_kind="scheduler_alert", urgency="high", ...))`（spec §7）。这是 scheduler 监控 bar pipeline，不是 scheduler 触发 bar-close。
 
-`events:market_data:bar_closed` channel 命名锁定（写入 `redis_layer_contract.md` §5.2 的 channel 表 by RL3 / 未来 live spec）；本 spec 仅声明边界，不创建 channel。
+`bar_closed` `EngineEvent.kind` 命名锁定（in-process value 对象，由 RL3 / 未来 live spec 的 emit 端 + bar pipeline consumer 共同遵守）；本 spec 仅声明边界，不创建 transport。
 
 ### 3.5 v0 ready handler 业务形态
 
 #### 3.5.1 `daily_bias` (cron `0 0 * * *` ET)
 
-- 调用：`deps.llm_client.complete(model_tier="daily_bias", prompt=...)` → 写 `bias:nq:<YYYY-MM-DD>` Redis key (`cache:other:bias:nq:<date>`，TTL 26h) + 写 `audit_log` JSONB context（含 LLM provider / model / cost / cache_hit）。
-- 幂等性：handler 启动前 `RedisCache.get(cache:other:bias:nq:<date>)`；命中且 `force_rerun=False` → `status="skipped"` summary `"bias already computed today"`。
+- 调用：`deps.llm_client.complete(model_tier="daily_bias", prompt=...)` → 写 `bias_engine` 既有持久化路径（`MarketNarrative` / Redis-free 时段缓存由 bias_engine spec owner 决定，scheduler 不接管）+ 写 `audit_log` JSONB context（含 LLM provider / model / cost / cache_hit）。
+- 幂等性：handler 启动前查 `audit_log` 当日 `event_kind="daily_bias_computed"` 行（per `storage_layer_contract.md` §2.2 audit_log 表）；命中且 `force_rerun=False` → `status="skipped"` summary `"bias already computed today"`。
 - 失败：LLM client 自带 retry / fallback chain（per llm_provider_contract）；handler 仅传播异常，listener 走 §7。
 - 注意：spec 不锁 LLM prompt 内容（在 `bias_engine/prompts/daily_bias_v0.md`）；handler 只是 wiring。
 
@@ -273,18 +296,17 @@ scheduler 与 bar-close 路径**唯一**的接触点：
 
 - 检查项（每项 timeout 1s，串行）：
   1. PG `SELECT 1`（via `deps.storage.healthcheck()`）→ bool。
-  2. Redis `PING`（via `deps.redis_client.healthcheck()`）→ bool。
-  3. Bar pipeline freshness：读 `cache:other:bar_pipeline:last_watermark`（由 bar pipeline 每 closed bar 写入）；若 `now - watermark > system.yaml bar_freshness_threshold_seconds`（默认 180s）→ degrade。
-  4. APScheduler 自身状态：`AsyncIOSchedulerService.list_jobs()` 数量 == `len(schedule_config.jobs)`。
-- 输出：`status="ok"` 全绿；`status="skipped"` 任一 degrade（不抛异常防 listener 把例行 degrade 当 fatal）；并 `redis_pubsub.publish("events:engine:health", {...})` + `metrics={"pg_ok": 1, "redis_ok": 1, "bar_fresh": 0, ...}`。
+  2. Bar pipeline freshness：读 `audit_log` 最新 `event_kind="bar_closed"` 行的 `occurred_at`（或由 caller 在 `engine_event_callback` 内部缓存的最近 `EngineEvent(kind="bar_closed")` 时间戳，via `deps.engine_event_callback.get_last_seen("bar_closed")` 或等价 read-only API，由 caller 实现注入）；若 `now - watermark > system.yaml bar_freshness_threshold_seconds`（默认 180s）→ degrade。
+  3. APScheduler 自身状态：`AsyncIOSchedulerService.list_jobs()` 数量 == `len(schedule_config.jobs)`。
+- 输出：`status="ok"` 全绿；`status="skipped"` 任一 degrade（不抛异常防 listener 把例行 degrade 当 fatal）；并 `await deps.engine_event_callback(EngineEvent(kind="engine_health", payload={"degraded": ..., "pg_ok": ..., "bar_fresh": ..., "scheduler_ok": ...}, ...))` + `metrics={"pg_ok": 1, "bar_fresh": 0, ...}`。
 - 幂等性：天然幂等（read-only 探测 + emit）；coalesce=False 让每分钟独立执行，符合监控语义。
 - 失败：health_check 内部捕获子项异常并降级为 `skipped`，**不抛**到 listener（防止 monitoring job 自身拉响 alert noise）。
 
 #### 3.5.3 `ny_flatten` (cron `55 15 * * 1-5`)
 
-- 行为：US Eastern 周一至周五 15:55，调用 `deps.position_manager.flatten_all_open_positions(reason="ny_eod_flatten")`（属 trade_manager scope，本 spec 引用其 stable interface；未 ready 时 v0 handler fallback 调 `deps.redis_pubsub.publish("events:position:flatten_request", {...})` + audit log + `status="ok"` summary `"emitted flatten request; awaiting trade_manager handler"`）。
-- 幂等性：handler 检查"今日是否已 flatten"（读 `cache:other:ny_flatten:<YYYY-MM-DD>`，TTL 12h）→ 命中 `status="skipped"` summary `"already flattened today"`；未命中执行后写入 cache key。
-- 失败：handler 失败必须立即触发 `queue:notif` critical alert（spec §7）—— 未平仓 EOD 是 critical 风险事件，不能等连续失败计数。
+- 行为：US Eastern 周一至周五 15:55，调用 `deps.position_manager.flatten_all_open_positions(reason="ny_eod_flatten")`（属 trade_manager scope，本 spec 引用其 stable interface；未 ready 时 v0 handler fallback 调 `await deps.engine_event_callback(EngineEvent(kind="position_flatten_request", payload={"reason": "ny_eod_flatten", ...}, ...))` + audit log + `status="ok"` summary `"emitted flatten request; awaiting trade_manager handler"`）。
+- 幂等性：handler 检查"今日是否已 flatten"（读 `audit_log` 当日 `event_kind="ny_flatten_executed"` 或 `"ny_flatten_request_emitted"` 行）→ 命中 `status="skipped"` summary `"already flattened today"`；未命中执行后由 listener 在 `audit_log` 写当日行为 audit trail。
+- 失败：handler 失败必须立即调 `await deps.notification_client.enqueue(NotificationEnqueueRequest(event_kind="scheduler_alert", urgency="critical", payload={"job_name": "ny_flatten", ...}))`（spec §7）—— 未平仓 EOD 是 critical 风险事件，不能等连续失败计数。
 - 注意：`coalesce=False` 是为了 misfire recovery 时仍尝试一次；`misfire_grace_time=60`（短）防止 scheduler 启动晚于 16:00 后误补跑。
 
 ---
@@ -401,7 +423,7 @@ session_bias:
 - `JobContext` / `JobResult` Pydantic 边界（extra forbid / frozen / UTC-aware）。
 - `PendingHandler` 抛 `JobNotReadyError` + listener 转 `pending_skip` 路径。
 - 每个 v0 handler（`daily_bias` / `health_check` / `ny_flatten`）的纯逻辑：
-  - mock `deps.llm_client` / `deps.redis_client` / `deps.storage` / `deps.position_manager`；
+  - mock `deps.llm_client` / `deps.notification_client` / `deps.engine_event_callback` / `deps.storage` / `deps.position_manager`；
   - 验证 cache hit / miss 分支 / idempotent skip；
   - 验证 `JobResult.status` 在各分支正确。
 - Misfire / coalesce listener 行为：用 `freezegun` 把时间往前跳过 misfire window，断言 listener 触发 `EVENT_JOB_MISSED` + metric 走 `status="missed"`。
@@ -483,14 +505,14 @@ async def in_memory_scheduler(deps):
 
 ### 7.2 Alert 路径
 
-- transport：`deps.redis_queue.push("queue:notif", QueueMessage(...))`，由 `notification.worker.FeishuRetryWorker`（per `notification` 模块 spec scope）消费 → Feishu webhook。
+- transport：`await deps.notification_client.enqueue(NotificationEnqueueRequest(...))`（per `notification_layer_contract.md` §3.4 producer 接口；底层 PG durable queue + DLQ + Feishu webhook 由 `notification` 模块 spec / `PgQueueWorker` 消费）。
 - payload：`event_kind="scheduler_alert"`, `urgency` 见下表，`payload={"job_name": ..., "consecutive_failures": ..., "last_error_class": ..., "last_error_summary": ...}`。
 - urgency 表：
 
 | 触发条件 | urgency |
 | --- | --- |
 | `ny_flatten` 单次失败 | `critical` |
-| `health_check` PG / Redis 不通连续 3min | `critical` |
+| `health_check` PG 不通连续 3min | `critical` |
 | 任一 job 连续失败 ≥ `consecutive_fail_alert_threshold`（默认 3） | `high` |
 | `EVENT_JOB_MAX_INSTANCES` | `high` |
 | `bar_pipeline` watermark stale > `bar_freshness_threshold_seconds` | `high` |
@@ -498,9 +520,9 @@ async def in_memory_scheduler(deps):
 
 ### 7.3 失败计数
 
-- 计数粒度 = 每 job 独立 counter；存 `cache:other:scheduler:fail_count:<job_name>` Redis key（TTL 24h）。
+- 计数粒度 = 每 job 独立 counter；存 in-memory `dict[str, int]` on `AsyncIOSchedulerService`（v0.1，per INN-153 drift-consol — single-instance MVP，跨进程共享不在 v0 scope）。
 - handler 成功（`status in {"ok","skipped","no_op"}`）→ counter reset 为 0。
-- counter 持久化在 Redis 而不是 jobstore 里（避免每次失败都触发 jobstore write IO）；Redis down 时 fail-open（不计数也不告警，consistent with redis_layer §6）。
+- counter 不持久化（scheduler 进程重启即清零，等同"重启即重新评估失败 streak"）；这与 v0 single-instance + systemd auto-restart 部署语义一致。如未来切多进程 / HA 部署需要跨实例共享 fail counter，单独走 CCR 评估 PG `scheduler_consecutive_failures` 表 / `audit_log` 反查重建。
 
 ### 7.4 No retry inside scheduler
 
@@ -524,7 +546,7 @@ handler 失败 scheduler **不自动 retry**；理由：
 | `scheduler_job_duration_seconds` | Histogram | `name` | handler `started_at` → `finished_at`；buckets `[0.05, 0.1, 0.5, 1, 2, 5, 10, 30, 60, 300, 1800]` |
 | `scheduler_next_run_timestamp` | Gauge | `name` | unix timestamp of next scheduled run；by `JobRegistry` walk 每分钟刷新（`health_check` job 内 wired） |
 | `scheduler_state` | Gauge | — | `1`=running, `0`=stopped |
-| `scheduler_consecutive_failures` | Gauge | `name` | mirror Redis `cache:other:scheduler:fail_count:*` |
+| `scheduler_consecutive_failures` | Gauge | `name` | mirror in-memory `AsyncIOSchedulerService._fail_counter` (per §7.3) |
 
 label 命名严格 lowercase + underscore；`name` 必须 match `JobRegistry` 注册名（防 typo）。
 
@@ -621,7 +643,7 @@ class JobInfo(BaseModel):
 2. `service = AsyncIOSchedulerService.from_config(...)` 。
 3. `await service.start()`。
 4. asyncio main loop hold（CLI 主线程 await 一个 long-lived event）。
-5. `SIGTERM` / `SIGINT` handler → `await service.shutdown(wait=True)` → cleanup deps（`await deps.redis_client.aclose()` / `await deps.storage.aclose()`）→ exit。
+5. `SIGTERM` / `SIGINT` handler → `await service.shutdown(wait=True)` → cleanup deps（`await deps.notification_client.aclose()` / `await deps.storage.aclose()` / drain `engine_event_callback` in-process queue）→ exit。
 
 `ict-trader scheduler list-jobs` / `ict-trader scheduler pause-job <id>` 等 CLI subcommand 由 INN-cli-api spec 落地；本 spec 仅锁 `AsyncIOSchedulerService` public method 形态，subcommand UX 不属本 spec。
 
@@ -677,7 +699,7 @@ Owner: `ict-trading-flow`
 - `JobRegistry.register("daily_bias", ...)` 重复 → `ValueError`；name 不 match regex → `ValueError`。
 - `ScheduleConfig.from_yaml(Path("config/schedule.yaml"))` 加载 8 个 job，每个 job trigger 类型正确（list-of-cron → `OrTrigger` 元数据）。
 - `PendingHandler.run(...)` 抛 `JobNotReadyError`。
-- `daily_bias.Handler.run(...)` mock LLM client + Redis cache，验证 cache hit / miss 分支 + idempotent skip。
+- `daily_bias.Handler.run(...)` mock LLM client + audit_log query helper，验证已计算 hit / miss 分支 + idempotent skip。
 - `health_check.Handler.run(...)` 全绿 / 任一 degrade 分支 + `JobResult.metrics` 字段正确。
 - `ny_flatten.Handler.run(...)` mock position_manager 接口（缺失时走 fallback pubsub publish）+ idempotent skip cache key。
 - 无 src 业务 engine 改动（dispatcher / worker / position_manager 不动）。
@@ -689,12 +711,12 @@ Owner: `ict-trading-flow`
 写域：
 
 - `src/ict_trader/scheduler/service.py`（`AsyncIOSchedulerService` lifecycle / `start` / `shutdown` / `pause` / `resume` / `pause_job` / `resume_job` / `reschedule_job` / `list_jobs` / `get_next_run_time`）
-- `src/ict_trader/scheduler/listeners.py`（`EVENT_JOB_EXECUTED` / `EVENT_JOB_ERROR` / `EVENT_JOB_MISSED` / `EVENT_JOB_MAX_INSTANCES` / `EVENT_SCHEDULER_STARTED` / `EVENT_SCHEDULER_SHUTDOWN` listener 实施 + alert 触发 wire to `RedisQueue`）
+- `src/ict_trader/scheduler/listeners.py`（`EVENT_JOB_EXECUTED` / `EVENT_JOB_ERROR` / `EVENT_JOB_MISSED` / `EVENT_JOB_MAX_INSTANCES` / `EVENT_SCHEDULER_STARTED` / `EVENT_SCHEDULER_SHUTDOWN` listener 实施 + alert 触发 wire to `NotificationClient.enqueue`）
 - `src/ict_trader/scheduler/metrics.py`（per §8.1 metrics 定义 + 注册到 prometheus_client global registry）
 - `src/ict_trader/scheduler/audit.py`（audit_log 写入 helper，复用 `storage` `AuditRepo`）
 - `src/ict_trader/scheduler/runner.py`（`run_job_by_name(job_name)` module-level callable，jobstore reference target）
 - `tests/unit/scheduler/test_service.py`（lifecycle / pause / resume / reschedule / list_jobs / `_reset_for_test`，用 `MemoryJobStore`）
-- `tests/unit/scheduler/test_listeners.py`（listener 矩阵 + alert push to mocked RedisQueue + audit write to mocked AuditRepo）
+- `tests/unit/scheduler/test_listeners.py`（listener 矩阵 + alert push to mocked `NotificationClient` + audit write to mocked AuditRepo）
 - `tests/unit/scheduler/test_metrics.py`（Counter / Histogram / Gauge label 正确）
 - `tests/integration/scheduler/__init__.py`（新建）
 - `tests/integration/scheduler/test_pg_jobstore.py`（真 PG `SQLAlchemyJobStore` start / build table / restart recovery；`@pytest.mark.requires_postgres`）
@@ -713,8 +735,8 @@ Owner: `ict-trading-flow`
 - `pytest tests/unit/scheduler/` 全 pass，含 listener / metrics / lifecycle 路径。
 - `pytest tests/integration/scheduler/test_pg_jobstore.py` 在本地 docker PG 上 pass：start → schedule cron 1min later → stop after 30s → restart 5s 后 → coalesce 后正确补跑一次。
 - `AsyncIOSchedulerService.list_jobs()` 在启动后返回 8 个 `JobInfo`（含 `is_pending_handler` 标记 5 个为 True）。
-- `EVENT_JOB_ERROR` listener 在 mocked handler 抛 `RuntimeError("boom")` 时：metric `scheduler_jobs_total{name="x", status="error"} == 1`，audit_log 写 1 行（`event_kind="scheduler_job_error"`），Redis fail counter +1（mock）。
-- 连续 3 失败 → `RedisQueue.push("queue:notif", ...)` 被调用 1 次，payload `event_kind="scheduler_alert"`, `urgency="high"`。
+- `EVENT_JOB_ERROR` listener 在 mocked handler 抛 `RuntimeError("boom")` 时：metric `scheduler_jobs_total{name="x", status="error"} == 1`，audit_log 写 1 行（`event_kind="scheduler_job_error"`），in-memory fail counter +1。
+- 连续 3 失败 → `NotificationClient.enqueue(...)` 被调用 1 次，payload `event_kind="scheduler_alert"`, `urgency="high"`。
 - `EVENT_JOB_MAX_INSTANCES` 单次发生 → `urgency="high"` alert 立即触发。
 - shutdown 优雅清理：`scheduler_state` Gauge 切 0，无 dangling thread。
 
@@ -744,10 +766,10 @@ Owner: `ict-qa-replay`
 - `pytest tests/acceptance/test_scheduler_restart_recovery.py` 在 docker PG 上 pass，含 process kill / restart cycle。
 - `pytest tests/acceptance/test_scheduler_cron_timing.py` 全矩阵 pass。
 - runbook 包含：
-  - 干净机起 scheduler 的 step-by-step（含 PG / Redis 前置）。
+  - 干净机起 scheduler 的 step-by-step（含 PG 前置；v4 drop-Redis 后无 Redis 前置）。
   - 8 job 表（与 spec §2.2 同步）+ misfire / coalesce 表（与 §5.2 同步）。
   - pause / resume / reschedule SOP。
-  - 故障排查（job 不触发 / handler 抛错 / restart 后 missed job 行为 / Redis down 时 alert 路径）。
+  - 故障排查（job 不触发 / handler 抛错 / restart 后 missed job 行为 / `NotificationClient` PG queue degraded 时 alert 路径行为）。
 - 不引入新 contract / 不改业务语义。
 
 ### 10.4 依赖偏序总览
@@ -772,7 +794,7 @@ S1 单独串行；S2 必须先于 S3（QA 需要 lifecycle service 真实可用�
 4. **Hot reload of `schedule.yaml` via file watcher**：v0 锁显式 `reschedule_job` API；future watch + apply 自动化单独 issue。
 5. **Job timeout wrapper**：v0 由 caller handler 自带 timeout；如出现普遍超时治理需求，单独 issue 引入 `asyncio.wait_for` 包裹。
 6. **`session_bias` / `orderflow` / `daily_review` / `weekly_review` / `cost_report` 真实 handler 业务实现**：等下游 engine ready 后单独 INN-EXEC issue（参考 S1 模式：写 `jobs/<name>.py` + 替换 `PendingHandler` wiring + 加 unit test）。
-7. **Bar-close 事件总线落地**：`events:market_data:bar_closed` channel 命名锁定，但 publisher / subscriber 实施由 INN-Recorded-Live RL3 / 未来 INN-Live spec / INN-bar-pipeline-consumer spec 各自完成。
+7. **Bar-close 事件总线落地**：`EngineEvent(kind="bar_closed", ...)` in-process callback 形态锁定（per spec §3.2 / §3.4），publisher / subscriber 实施由 INN-Recorded-Live RL3 / 未来 INN-Live spec / INN-bar-pipeline-consumer spec 各自完成；多进程跨实例总线（PG LISTEN-NOTIFY / 外部 broker）走 future CCR。
 8. **Scheduler-driven Engine 启停 supervisor**：systemd 角色，per `production_tech_stack.md` §2.7；本 spec 不接管。
 9. **Job replay UI / 历史可视化**：v0 audit_log JSONB 已能 SQL 查询；可视化留 future Grafana 或独立工具。
 10. **Cross-process job lock**：`max_instances=1` 是 process-local；多 process 部署时 jobstore lock 依赖 PG row lock，存在 race；spec 锁定单 process 部署，多 process 走 cloud / k8s leader election 单独 issue。
@@ -783,9 +805,11 @@ S1 单独串行；S2 必须先于 S3（QA 需要 lifecycle service 真实可用�
 
 - 任何修改 `JobHandler` Protocol / `JobContext` / `JobResult` / `JobInfo` 接口签名 / 语义。
 - 任何引入新 trigger 类型（cron / interval / one-off 之外）。
-- 切换 jobstore 选型（如换 Memory / SQLite / Redis）或换 driver（asyncpg / pg8000）。
+- 切换 jobstore 选型（如换 Memory / SQLite）或换 driver（asyncpg / pg8000）。
 - 升级 APScheduler 跨大版本（如 3.x → 4.x）。
 - 引入 retry-inside-scheduler 行为（与 §7.4 不变量冲突）。
 - 引入 distributed scheduler / 多 node leader election。
-- `events:market_data:bar_closed` channel publisher / subscriber 移到 scheduler scope（与 §3.4 边界冲突）。
+- `EngineEvent(kind="bar_closed", ...)` publisher / subscriber 移到 scheduler scope（与 §3.4 边界冲突）。
+- 引入跨进程 / HA 事件总线（PG LISTEN-NOTIFY / Redis Streams / NATS / RabbitMQ）— v0.1 锁 in-process `engine_event_callback`，跨进程拓展破不变量。
+- `SchedulerDeps` 新增 / 删除字段（如重新引入 `redis_client` 或新增 `external_broker_client`）。
 - 修改 `schedule.yaml` 顶层结构（如把 cron 表达式改成 dict 形态）—— 与 `config/schedule.yaml` 已锁 yaml shape 不同。

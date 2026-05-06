@@ -819,3 +819,127 @@ No-go:
   order intent or downstream lifecycle.
 - No manual snapshot, manual plan or fallback provider pretending to be detector-backed
   setup-specific real-data readiness.
+
+## 17. INN-153 [drift-consol] M2 Cross-Spec Drift Consolidation
+
+Activity Actor: `ict-architecture-lead`
+
+Approved By: User (M2 production-grade pivot 决断 2026-05-06 22:30 CST)
+
+Dispatched by: Main Session Claude (备用账号)
+
+Issue: `INN-153` — `[M2][drift-consol] v4 drop-Redis fold-in + CCR §17 5 accept + enum 合并 + SetupQualityFlags 隔离`
+
+Current task time confirmed: 2026-05-06 23:35:44 CST / `2026-05-06T23:35:44+08:00`
+
+本次 spec-only fold-in 收敛 4 件残留 drift。**写域只是 spec / contract docs，不动 src/ 代码**（src 落地由 Main Session Claude 在后续 INN-EXEC 切分给 trading-flow / market-structure 各 owner）。
+
+### 17.1 v4 drop-Redis 全栈 fold-in
+
+`production_tech_stack.md` v4 §2.8 (commit `2f103d4`) drop Redis from MVP scope 后，scheduler / notification spec 一次性收敛到 v4-final 表述。具体：
+
+- `docs/m2/scheduler_layer_contract.md` 升级到 v0.1：`SchedulerDeps` 删除 `redis_client / redis_queue / redis_pubsub` 字段，改 `notification_client: NotificationClient` (per `notification_layer_contract.md` §3.4) + `engine_event_callback: Callable[[EngineEvent], Awaitable[None]]` (in-process async fanout)；`daily_bias` / `ny_flatten` idempotent skip 走 `audit_log` 当日 query（不再写 Redis cache key）；`health_check` 删 Redis PING + watermark 走 audit_log；`scheduler_consecutive_failures` Gauge 由 in-memory dict 持有；alert path `notification_client.enqueue(...)`；bar-close 总线改 in-process `engine_event_callback`。
+- `docs/m2/notification_layer_contract.md` §10.2 cross-spec drift 标 RESOLVED（指向 scheduler v0.1 fold-in）。
+- `pyproject.toml` 删除 `redis>=5.0` + `types-redis>=4.6` 依赖（src 已无 import redis 引用，验证过）。
+- 所有 spec 文本不再保留"v3 残留 + v4 drop"双轨表述；只剩 v4 final 写法 + 历史 revision history 记录。
+
+### 17.2 5 处 CCR draft Accepted (CCR-0006 … CCR-0010)
+
+| CCR | Title | Source spec § | Notes |
+| --- | --- | --- | --- |
+| `CCR-0006` | `ExecutionExitReason.dead_man_triggered` enum value | `risk_layer_contract.md` §17.2 / §8.5.1 | R2 EXEC v0 临时 placeholder (`eod_force_close` + audit notes) 由本 CCR Accepted 后切换正式枚举值 |
+| `CCR-0007` | `TradeCandidate.confluence_score` producer formalization | `confluence_layer_contract.md` §15.8 | placeholder 升正式字段；producer = ConfluenceEngine v0+；evidence trail 走 `EntityRef(kind="confluence_score", ...)` |
+| `CCR-0008` | `MarketNarrative.dol_hierarchy: list[DOLEntry]` | `bias_layer_contract.md` §17.1 | HTF→LTF DOL stack；下游 risk / setup 选 TP 用 |
+| `CCR-0009` | `MarketNarrative.evidence: list[EntityRef]` | `bias_layer_contract.md` §17.2 | confluence v1 / setup_engine v1 atom-level evidence trail；v0 暂空 |
+| `CCR-0010` | `MarketNarrative.aggregator_warnings + engine_versions + aggregator_version` | `bias_layer_contract.md` §17.3 | observability + backtest harness frozen cohort 接入 |
+
+5 CCR 全部 Accepted 在同一 PR；`docs/m1/contracts.md` §5.1 / §6.2 / §6.5.2.2 同 PR 加字段；source spec 内的 §17 / §15.8 段全部标 Accepted + 反向引用 CCR 号。详见 `docs/m1/contract_change_requests.md` §10–§14。
+
+### 17.3 Enum 合并 directive (spec only — src 由 trading-flow / market-structure 后续 EXEC 落地)
+
+领域模型扫描发现 src 内有以下 enum 重复 / 隔离误判，本 spec 锁 directive；EXEC 实施由 Main Session Claude 在后续 issue 切分给对应 owner。
+
+#### 17.3.1 `OrderSide` 单源定义
+
+- **drift**：`src/ict_trader/order_engine/models.py:13-15` 与 `src/ict_trader/adapters/broker/models.py:23-25` 各定义一份 `OrderSide(BUY | SELL)`，且当前 13 处导入散在 `tools/` / `tests/` / `src/` 各处，部分 import `order_engine.models.OrderSide`，部分 import `adapters.broker.models.OrderSide`。
+- **directive**：单源定义在 `src/ict_trader/adapters/broker/models.py::OrderSide`（broker context 是 *order side* 的 canonical owner，按 `bounded_contexts.md` §11 Execution Adapter / Order 边界，broker adapter 是 order side 语义在系统内的入口）。`order_engine/models.py::OrderSide` 改为 `from src.ict_trader.adapters.broker.models import OrderSide` 重导出（保持 import path 稳定）。
+- **不破不变量**：`OrderSide(BUY | SELL)` enum 值不变；既存 import path 全部继续可用；Pydantic field 类型不变。
+- **EXEC owner**：trading-flow（动 order_engine 是 trading flow 写域）。
+- **不在本 INN-153 写域**：本 issue 是 spec-only。
+
+#### 17.3.2 `DailyProfile` 与 `ExpectedDayType` 合并
+
+- **drift**：
+  - `src/ict_trader/planning/models.py:34-45` 定义 `DailyProfile(UNKNOWN, T1_TREND_BULLISH_OLHC, T2_TREND_BEARISH_OHLC, T3_NY_REVERSAL_BULLISH, T4_NY_REVERSAL_BEARISH, T5_NY_MANIPULATION_BULLISH, T6_NY_MANIPULATION_BEARISH, T7_RANGE_OR_INSIDE_DAY, T8_REVERSAL_DAY_MIDDAY_PIVOT)`。
+  - `src/ict_trader/bias_engine/daily.py:55-69` 定义 `ExpectedDayType(T1_TREND_BULLISH, T2_TREND_BEARISH, T3_NY_REVERSAL_BULLISH, T4_NY_REVERSAL_BEARISH, T5_NY_MANIPULATION_BULLISH, T6_NY_MANIPULATION_BEARISH, T7_RANGE_OR_INSIDE, T8_MIDDAY_REVERSAL, UNKNOWN)`。
+  - 两套 enum 表达同一域概念（T1..T8 + UNKNOWN），命名后缀漂移（如 `T1_TREND_BULLISH_OLHC` vs `T1_TREND_BULLISH`）。
+- **directive**：合并为单一 enum，命名取 **`DailyProfile`**（planning 是消费方，contracts.md §5.1 `MarketNarrative.daily_profile: DailyProfile | None` 已锁该名）；values 以 `DailyProfile`（含 `OLHC` / `OHLC` / `_DAY` / `_PIVOT` 等更明确后缀）为准。`bias_engine/daily.py::ExpectedDayType` 改为 `from src.ict_trader.planning.models import DailyProfile as ExpectedDayType`（保留 import path 兼容）或直接换 `DailyProfile`（视 EXEC 评估迁移成本）。
+- **不破不变量**：`MarketNarrative.daily_profile` Pydantic field 类型不变；planning builder + provider + 既存 fixture / acceptance test 不动。
+- **EXEC owner**：trading-flow（bias_engine 与 planning 都是 trading flow 写域）。
+
+#### 17.3.3 `Direction` 与 `FVGDirection` 不合并（保留有意区别）
+
+- **drift**：表面看像重复，实际不是：
+  - `src/ict_trader/market_structure/models.py:21-24` `Direction(BULLISH, BEARISH, NEUTRAL)` 用于 setup / bias / market structure 上下文，含 `NEUTRAL`。
+  - `src/ict_trader/pda_engine/models.py:24-26` `FVGDirection(BULLISH, BEARISH)` 用于 FVG atom 几何方向，**不含 NEUTRAL**（FVG 本质是有向 gap，"neutral FVG" 没有几何意义）。
+- **directive**：**不合并**。在两个 enum 的 docstring / 模块顶部注释里显式说明：
+  - `Direction` 含 `NEUTRAL`，用于 setup / bias / structural direction。
+  - `FVGDirection` 不含 `NEUTRAL`，限于 atom 几何方向；想表达"无 FVG"用 `Optional[FVGDirection]` 或缺失 `EntityRef`，不强行塞 NEUTRAL。
+- **不破不变量**：现有所有 import 不动。
+- **EXEC owner**：market-structure（PDA atom 写域）+ trading-flow（market_structure / setup_engine 写域）。EXEC 落地仅加注释，无 enum 值变更。
+
+### 17.4 SetupQualityFlags model-specific 字段隔离
+
+- **drift**：`src/ict_trader/entry_engine/models.py:61-98` 当前 `SetupQualityFlags` 混入了 model-specific 字段：
+  - 通用：`bias_aligned: bool` / `killzone: bool | None` / `news_blackout: bool | None` / `htf_narrative_clear: bool | None` / `near_dol: bool | None`
+  - **OTE-specific**：`dealing_range_clear: bool | None` / `entered_at_sweet_spot: bool | None`
+  - **Unicorn-specific**：`overlap_size_ticks: int | None`
+
+  混合违反 atom_minimalism / 层级隔离原则（per `instructions/SOUL.md` §⓪ "atom_minimalism — atom 不混业务标签"以及 `Decision #27` 5 层架构 atoms / engines 分离）。
+- **directive**：`SetupQualityFlags` 只承载**通用**字段；model-specific 字段移入对应 entry model 的子结构：
+
+  ```text
+  class SetupQualityFlags(BaseModel):
+      """Generic quality flags shared by ALL setup models."""
+      bias_aligned: bool
+      killzone: bool | None
+      news_blackout: bool | None
+      htf_narrative_clear: bool | None
+      near_dol: bool | None
+
+  class UnicornSpecificFlags(BaseModel):
+      """Unicorn-only quality flags (overlap_size_ticks etc.)."""
+      overlap_size_ticks: int | None
+      # 未来 Unicorn 加字段在此
+
+  class OTESpecificFlags(BaseModel):
+      """OTE-only quality flags (dealing_range / sweet_spot etc.)."""
+      dealing_range_clear: bool | None
+      entered_at_sweet_spot: bool | None
+      # 未来 OTE 加字段在此
+  ```
+
+  消费侧：
+  - Unicorn `Setup` / `TradeCandidate.evidence` 中含 `quality: SetupQualityFlags` + `unicorn_flags: UnicornSpecificFlags`。
+  - OTE `Setup` / `TradeCandidate.evidence` 中含 `quality: SetupQualityFlags` + `ote_flags: OTESpecificFlags`。
+- **迁移路径**：本 spec 仅锁 directive，不在本 INN-153 PR 改 src。
+  1. EXEC follow-up issue（trading-flow owner）：在 `src/ict_trader/entry_engine/models.py` 拆分 3 个 model + 改 `Setup` 字段；
+  2. 同 PR 改 `src/ict_trader/entry_engine/unicorn.py:68` / `src/ict_trader/entry_engine/ote.py:69` 的写入点；
+  3. 同 PR 改 `tests/unit/entry/test_setup_compat.py:12` 的 fixture / 期望值；
+  4. acceptance regression：Unicorn / OTE M1 fixture 回放不破。
+- **EXEC owner**：trading-flow。
+- **不在本 INN-153 写域**：本 issue spec-only。
+
+### 17.5 验收
+
+- 单 PR 集成 4 件 drift（v4 fold-in + 5 CCR + enum directive + SetupQualityFlags directive）。
+- PR body 列出修改文件 + 每件 1 行摘要。
+- mypy / ruff 不动 src，pass 不必本 PR 验证（spec-only）。
+- CCR-0006..0009 状态 Proposed → Accepted（已在 `contract_change_requests.md` §4 当前队列表 + §10–§14 detail 同步）。
+- spec 文本绝不出现 "Redis cache / Redis queue / Redis pubsub / fakeredis / redis_client" 任何 v0.1 active 引用（仅历史 revision history / Resolved drift 段保留作 audit）。
+
+### 17.6 Activity Attribution
+
+- Activity Actor: `ict-architecture-lead`
+- Approved By: User (M2 production-grade pivot 决断 2026-05-06 22:30 CST)
+- Dispatched by: Main Session Claude (备用账号)
