@@ -15,6 +15,15 @@
   - **pgvector 表** for future ICT 知识库 RAG / 相似 trade 检索 embeddings
   - 三类共一个 instance + 一套 SQLAlchemy 2 + 一套 Alembic，无切换成本
   - 历史回测 5 年 × 1m × 多品种 ≈ 5M+ bars，原生 PG 行扫描会卡，TimescaleDB 是 production-grade 量化系统的标准选择
+- v4 changes (Main Session Claude self-correction 2026-05-06)：**Drop Redis from MVP scope**
+  - User 反问 "我们 Redis 引入目的是什么" 触发我重新过 3 问 gate
+  - 4 个 stated 用途真实必要性：LLM cache **0 命中率**（DailyBias 1次/天 / SessionBias 不同时段 / Orderflow snapshot 每根不同）；scheduler→engine pub-sub **只在多进程才需要**；notification queue / DLQ **PG durable queue 可替代**（`SELECT FOR UPDATE SKIP LOCKED` pattern）；cross-process state **MVP 单进程不需要**
+  - 我把云端分布式 production pattern 误搬到 1 trader / 1 paper account 单实例 → 过度工程
+  - **MVP 用单进程 Python asyncio app + PG (TimescaleDB) + systemd 监管 = 真 production-grade**（Discord / Sentry / GitLab 大量组件单进程跑）
+  - INN-130 Redis spec 文档保留作 future reference (multi-process / HA 阶段重启)，本批 **不 dispatch INN-EXEC R1/R2/R3/R4**
+  - DeepSeek v0.1 spec 中的 Redis cache wiring **defer 到多进程阶段**（cache hit 0% 反正没收益）
+  - Notification spec 改用 PG durable queue
+  - Scheduler spec 改用 in-process asyncio callback for scheduler→engine
 - Baseline: `51906be M2 architecture Q&A doc` (#61)
 
 ## 0. 原则
@@ -41,7 +50,7 @@
 | Config | **Pydantic Settings v2 + YAML** | TOML / hydra | 已用 yaml；Pydantic Settings 加 env-var 覆盖 |
 | Storage (relational + time-series + vector) | **PostgreSQL 16 + TimescaleDB extension + pgvector via asyncpg + SQLAlchemy 2 async** | SQLite / InfluxDB / QuestDB / DuckDB / MongoDB | TimescaleDB hypertable for OHLCV/tick (10-100x 压缩 + 时间范围优化)；普通 PG 表 for OLTP（trade history / pnl / audit / dlq）；pgvector for 未来 RAG；同一 instance / SQL / Alembic / SQLAlchemy 2 |
 | Numerical processing | **numpy + pandas vectorized 层** (PDA + backtest)；Polars optional | 纯 Python loop (现状) | PDA detector 纯 Python loop 在 backtest 上 10-100x 慢；引入 array vectorized layer，detector 双模（streaming live / batch backtest）共享业务逻辑 |
-| Cache + pub-sub | **Redis 7+ via redis-py async** | in-memory dict / KeyDB | scheduler→engine event bus + notification retry queue + 跨进程 ephemeral state；LLM response cache 按 §2.4 v0 不引（hit 率太低）；Docker compose 跑本地 instance |
+| Cache + pub-sub | **DROPPED from MVP** (v4 self-correction; INN-130 spec doc 保留 reference) | Redis 7+ via redis-py async | 单进程 asyncio = 不需要 pub-sub；LLM cache hit 0% = 不需要；notification queue → PG durable queue (`SELECT FOR UPDATE SKIP LOCKED`)；多进程 / HA 阶段再引 |
 | Scheduler | **APScheduler 3 (AsyncIOScheduler)** | 自写 asyncio+croniter / Celery / Temporal | 生产级 cron + interval + one-off triggers；jobstore 持久化到 PostgreSQL；lifecycle 完整；Celery / Temporal 对单 trader 过度 |
 | Logging | **structlog + python-json-logger** | loguru / stdlib | structlog 已部分接入；JSON 输出 ready for 未来 ship 到 Loki / Datadog；contextvars 支持 trade_id / position_id 上下文 |
 | Metrics | **prometheus_client + /metrics endpoint** | OpenTelemetry / statsd | prometheus_client 是事实标准；本地 scrape 即可；未来直接接 Grafana 不改代码 |
@@ -49,7 +58,7 @@
 | HTTP server (metrics + future status API) | **FastAPI + uvicorn** | aiohttp / Starlette 裸 | FastAPI 自带 OpenAPI / pydantic 集成 / async-first |
 | LLM gateway | **现有 client.py 升级 + tenacity retry + circuitbreaker + cost tracking** | langchain | langchain 太重；tenacity (retry) + circuitbreaker (CB) + 自写 cost tracker 即可生产级 |
 | LLM providers | **DeepSeek primary (v4-pro) + Anthropic + Gemini fallback** | 单 provider | 已在 INN-123 spec drafting；OpenAI-compatible endpoint for DeepSeek |
-| Notification | **Feishu webhook + Redis-backed retry queue + DLQ** | Slack / Telegram / 邮件 | Patrick 已用飞书；Redis queue 做 retry / DLQ |
+| Notification | **Feishu webhook + PG durable queue + DLQ** (v4 update; was Redis) | Slack / Telegram / 邮件 | Patrick 已用飞书；PG `notification_queue` table 做 durable queue (`SELECT FOR UPDATE SKIP LOCKED` worker pattern) + `notification_dlq` for fail-N-retries |
 | Process supervision | **systemd user service** | supervisord / docker-compose / nohup | Linux native；自动重启；journalctl 集成；user-level 不需要 root |
 | Containerization | Docker (deferred Phase 12) | k8s / podman | 不立即；本地 systemd 起步，云上再容器 |
 | Secrets management | **`.env` via python-dotenv (dev)** + future Vault | AWS Secrets / 1Password | 单 trader 本地起 .env 够；多机 / 云端再升 Vault |
