@@ -202,4 +202,5 @@ broker:
 
 - 2026-04-23 v2 — 推翻 v1,改为 TV UI Adapter PILOT → Internal Paper Broker(Phase 3)→ Tradovate(Phase 13)
 - 2026-04-24 v2.1 — 追加 Implementation Notes 的 "Shared-Account Safety Policy" 节。由 B4 smoke 暴露的 cancelAllTVOrders 误伤 Patrick 手动挂单事故驱动。Phase 13 Tradovate ADR 必须继承。非接口变更,不升大版本。
+- 2026-05-07 v2.2 — `BrokerCapabilities` 扩三字段 (`supports_multi_instrument` / `supports_concurrent_orders` / `max_concurrent_positions`) + 第 10 method `get_portfolio_summary() -> PortfolioSummary`(capability-gated)+ 三个 profile (`paper-sim` / `tv-mcp` / `external`) capability matrix。9-method Protocol 签名仍然 frozen,本次只**追加** capability 字段与新方法 + 锁定三 profile spec。详见 `docs/m2/broker_adapter_scope_v1.md`(INN-154,Activity Actor: ict-architecture-lead,Approved By: User 2026-05-06 22:30 CST broker 自研 + multi-instrument 决断)。同步把"链路同源"不变量与 `ClosedBarSource` Protocol 收口规则锁进 broker scope spec(消费方对 historical / recorded-live / future live 三 source 不区分)。非接口破坏性变更,不升大版本。
 - 原 v1 归档于 `docs/ADR/archive/001-broker-adapter-choice-v1.md`(建议 agent Phase 1 kickoff 时归档)
