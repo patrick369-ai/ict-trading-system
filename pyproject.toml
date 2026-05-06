@@ -31,7 +31,13 @@ dependencies = [
     "alembic>=1.13",
     "pgvector>=0.2",
     "prometheus-client>=0.20",
+    "typer>=0.12",
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.27",
 ]
+
+[project.scripts]
+ict-trader = "ict_trader.cli:app"
 
 [project.optional-dependencies]
 dev = [
@@ -62,6 +68,17 @@ ignore = ["E501"]
 [tool.ruff.lint.isort]
 known-first-party = ["ict_trader"]
 
+[tool.ruff.lint.per-file-ignores]
+# Typer subcommand callbacks rely on ``typer.Option`` / ``typer.Argument``
+# in argument defaults — that is the documented framework pattern, not
+# a B008 mutable-default bug.
+"src/ict_trader/cli/commands/*.py" = ["B008"]
+# Tests intentionally fire-and-forget driver tasks while waiting on the
+# daemon under ``asyncio.wait_for``; storing the reference would not
+# change the lifetime semantics here.
+"tests/unit/cli/test_paper_run.py" = ["RUF006"]
+"tests/integration/cli/test_paper_run_lifecycle.py" = ["RUF006"]
+
 [tool.mypy]
 python_version = "3.11"
 strict = true
@@ -79,4 +96,5 @@ testpaths = ["tests"]
 markers = [
     "requires_tv: integration test that needs a live TradingView Desktop + CDP:9222 + tradingview-mcp",
     "requires_timescaledb: integration test that needs a running PostgreSQL instance with TimescaleDB + pgvector extensions (env TIMESCALEDB_AVAILABLE=1, DATABASE_URL set, see docker/postgres-compose.yaml)",
+    "requires_socket_bind: integration test that needs to bind a real TCP socket on localhost (env SOCKET_BIND_AVAILABLE=1, see docs/m2/cli_layer_contract.md §6.2)",
 ]
