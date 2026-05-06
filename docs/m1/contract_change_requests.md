@@ -2,7 +2,7 @@
 
 Date: 2026-05-06
 
-Status: Draft v10; `INN-102` prepared `CCR-0004` for decision; `INN-153 [drift-consol]` Accepted `CCR-0005` … `CCR-0009` (M2 cross-spec drift consolidation, 2026-05-06). Open CCR: `CCR-0004`.
+Status: Draft v10; `INN-102` prepared `CCR-0004` for decision; `INN-153 [drift-consol]` Accepted `CCR-0006` … `CCR-0010` (M2 cross-spec drift consolidation, 2026-05-06). Open CCR: `CCR-0004`.
 
 本文集中记录 M1 contract 的变更请求。任何影响 `docs/m1/contracts.md` 的字段、状态、边界、对象关系或跨 context 数据流的修改，都必须先进入本文件。
 
@@ -72,13 +72,13 @@ Accepted / Rejected / Deferred，附理由。
 | `CCR-0002` | Define ExecutionReport and paper-sim fill boundary | Accepted | `INN-26`, `INN-27`, `INN-28` | 主架构师于 2026-05-01 裁决接受最小 `ExecutionReport` contract；`INN-27` 已按该 contract 完成 paper-sim execution，`INN-28` 已完成 observability gate。 |
 | `CCR-0003` | Broker adapter projection into ExecutionReport | Accepted | `INN-32`, future broker adapter issue | 接受最小 broker projection contract：现有 `ExecutionReport.source="broker"` 足够；不新增字段；raw broker payload 只能留在 adapter-local evidence，通过 `raw_ref` 引用。 |
 | `CCR-0004` | Instrument registry and session calendar for multi-symbol detector defaults | Proposed | `INN-100`, `INN-102` | Decision-ready shape drafted by `INN-102`; 多品种 detector 默认 `tick_size`、session gap、rollover / holiday gap 不能由 Structure layer 猜测；需要 contract-facing registry/calendar 输入。 |
-| `CCR-0005` | `ExecutionExitReason.dead_man_triggered` enum value | Accepted | `INN-142`, `INN-153` | Risk Manager v1 `dead_man_switch` 兜底强平专用 exit reason；R2 EXEC v0 临时 placeholder（`eod_force_close` + audit notes）由本 CCR Accepted 后切换到正式枚举值。 |
-| `CCR-0006` | `TradeCandidate.confluence_score` producer formalization | Accepted | `INN-138`, `INN-153` | placeholder 字段在 v0 已存于 `contracts.md` §6.2；本 CCR 把 producer 锁为 `ConfluenceEngine` v0+，evidence trail 走 `EntityRef(kind="confluence_score", ...)`，risk_engine v0 advisory 消费；不改字段类型。 |
-| `CCR-0007` | `MarketNarrative.dol_hierarchy: list[DOLEntry]` | Accepted | `INN-143`, `INN-153` | 多 TF DOL stack 进 narrative；下游 risk / setup 在选 TP / 排序时可看 HTF→LTF 各层 target；向后兼容 (`default_factory=list`)。 |
-| `CCR-0008` | `MarketNarrative.evidence: list[EntityRef]` | Accepted | `INN-143`, `INN-153` | confluence v1 / setup_engine v1 需要 narrative 提供 atom-level evidence trail；v0 暂空 (`default_factory=list`)，v0.1+ detector evidence wiring 接入。 |
-| `CCR-0009` | `MarketNarrative.aggregator_warnings + engine_versions + aggregator_version` | Accepted | `INN-143`, `INN-153` | observability + backtest harness frozen cohort 接入；3 字段同 PR Accept；向后兼容 default。 |
+| `CCR-0006` | `ExecutionExitReason.dead_man_triggered` enum value | Accepted | `INN-142`, `INN-153` | Risk Manager v1 `dead_man_switch` 兜底强平专用 exit reason；R2 EXEC v0 临时 placeholder（`eod_force_close` + audit notes）由本 CCR Accepted 后切换到正式枚举值。 |
+| `CCR-0007` | `TradeCandidate.confluence_score` producer formalization | Accepted | `INN-138`, `INN-153` | placeholder 字段在 v0 已存于 `contracts.md` §6.2；本 CCR 把 producer 锁为 `ConfluenceEngine` v0+，evidence trail 走 `EntityRef(kind="confluence_score", ...)`，risk_engine v0 advisory 消费；不改字段类型。 |
+| `CCR-0008` | `MarketNarrative.dol_hierarchy: list[DOLEntry]` | Accepted | `INN-143`, `INN-153` | 多 TF DOL stack 进 narrative；下游 risk / setup 在选 TP / 排序时可看 HTF→LTF 各层 target；向后兼容 (`default_factory=list`)。 |
+| `CCR-0009` | `MarketNarrative.evidence: list[EntityRef]` | Accepted | `INN-143`, `INN-153` | confluence v1 / setup_engine v1 需要 narrative 提供 atom-level evidence trail；v0 暂空 (`default_factory=list`)，v0.1+ detector evidence wiring 接入。 |
+| `CCR-0010` | `MarketNarrative.aggregator_warnings + engine_versions + aggregator_version` | Accepted | `INN-143`, `INN-153` | observability + backtest harness frozen cohort 接入；3 字段同 PR Accept；向后兼容 default。 |
 
-当前 open CCR：`CCR-0004`。`CCR-0005` … `CCR-0009` 已在 `INN-153 [M2][drift-consol]` (2026-05-06) Accepted；详见 §10–§14。`INN-32` 已接受 `CCR-0003`；第七批至第十三批已在现有 contract 内作为 fake / recorded / local / local historical evidence gate 完成。`INN-78` 对 `local_historical` / future `recorded-live` / future realtime candle adapter 的 closed candle stream 语义做 contract clarification，不新增字段、状态、对象或跨 context 数据流，因此不需要新 CCR。`INN-102` 仅把 `CCR-0004` 推进到可裁决状态；在用户 / `Main Session Codex` 裁决前，状态仍为 `Proposed`，执行 Agent 不得把 registry / calendar 对象写成已接受 contract。
+当前 open CCR：`CCR-0004`。`CCR-0006` … `CCR-0010` 已在 `INN-153 [M2][drift-consol]` (2026-05-06) Accepted；详见 §10–§14。`INN-32` 已接受 `CCR-0003`；第七批至第十三批已在现有 contract 内作为 fake / recorded / local / local historical evidence gate 完成。`INN-78` 对 `local_historical` / future `recorded-live` / future realtime candle adapter 的 closed candle stream 语义做 contract clarification，不新增字段、状态、对象或跨 context 数据流，因此不需要新 CCR。`INN-102` 仅把 `CCR-0004` 推进到可裁决状态；在用户 / `Main Session Codex` 裁决前，状态仍为 `Proposed`，执行 Agent 不得把 registry / calendar 对象写成已接受 contract。
 
 第九批的 CCR 触发条件：
 
@@ -614,7 +614,7 @@ or unknown gap policy ambiguous, which would let Structure / Data / QA reintrodu
 - `TradeReview.plan_adherence` 是否需要从自由文本收敛为 enum。
 - `INN-22` 如发现 OTE 需要 `TradingPlan` 或 `MarketStateSnapshot` 新字段，必须先提出 CCR，不得在 OTE flow 中私加 contract。
 
-## 10. CCR-0005: `ExecutionExitReason.dead_man_triggered` enum value
+## 10. CCR-0006: `ExecutionExitReason.dead_man_triggered` enum value
 
 Status: Accepted
 
@@ -684,7 +684,7 @@ ExecutionExitReason
 
 Accepted by Architecture Lead on 2026-05-06 in `INN-153 [M2][drift-consol]`. Rationale: (a) dead-man 是 v1 risk 模块的 critical 路径，audit / retro / dashboard 必须能精确归因；(b) 临时 placeholder（`eod_force_close` + audit notes）失真，retro 阶段会让"自然 EOD vs 系统兜底"指标混淆；(c) 本 CCR Accepted 不破现有 schema，向后兼容；R2 EXEC follow-up PR 切换枚举值，工作量可控。
 
-## 11. CCR-0006: `TradeCandidate.confluence_score` producer formalization
+## 11. CCR-0007: `TradeCandidate.confluence_score` producer formalization
 
 Status: Accepted
 
@@ -747,7 +747,7 @@ confluence_layer_contract.md §15.8 flag：`contracts.md` §6.2 该字段历史�
 
 Accepted by Architecture Lead on 2026-05-06 in `INN-153 [M2][drift-consol]`. Rationale: confluence v0 spec 已 merge（`0ec9a5e`）+ EXEC C1 / C2 已落地；contracts.md §6.2 字段语义不能继续以 placeholder 形态留白，否则后续 LEAD / EXEC 会重复"它到底归谁写"的争论。本 CCR Accepted 后，`confluence_score` 是正式字段，未来类型变更或新增 `confluence_subscores` 等扩字段必须走新 CCR。
 
-## 12. CCR-0007: `MarketNarrative.dol_hierarchy: list[DOLEntry]`
+## 12. CCR-0008: `MarketNarrative.dol_hierarchy: list[DOLEntry]`
 
 Status: Accepted
 
@@ -795,7 +795,7 @@ dol_hierarchy: list[DOLEntry]
 
 Accepted by Architecture Lead on 2026-05-06 in `INN-153 [M2][drift-consol]`. Rationale: bias v0 spec §17.1 起草已成熟；INN-143 B4 EXEC 即将落地 narrative aggregator，本 CCR 必须先于 B4 Accepted，避免 aggregator 写代码时 contracts.md 还没字段。
 
-## 13. CCR-0008: `MarketNarrative.evidence: list[EntityRef]`
+## 13. CCR-0009: `MarketNarrative.evidence: list[EntityRef]`
 
 Status: Accepted
 
@@ -839,9 +839,9 @@ v0 暂空 (`default_factory=list`)；v0.1+ aggregator 收集每个 engine output
 
 ### Decision
 
-Accepted by Architecture Lead on 2026-05-06 in `INN-153 [M2][drift-consol]`. Rationale: 与 CCR-0007 同 PR 同 narrative schema 扩展，避免后续二次 CCR + 二次 schema 迁移。
+Accepted by Architecture Lead on 2026-05-06 in `INN-153 [M2][drift-consol]`. Rationale: 与 CCR-0008 同 PR 同 narrative schema 扩展，避免后续二次 CCR + 二次 schema 迁移。
 
-## 14. CCR-0009: `MarketNarrative.aggregator_warnings + engine_versions + aggregator_version`
+## 14. CCR-0010: `MarketNarrative.aggregator_warnings + engine_versions + aggregator_version`
 
 Status: Accepted
 
@@ -899,4 +899,4 @@ aggregator_version: str
 
 ### Decision
 
-Accepted by Architecture Lead on 2026-05-06 in `INN-153 [M2][drift-consol]`. Rationale: bias v0 spec §17.3 已起草；INN-143 B4 EXEC + bias backtest harness L5 都依赖该 3 字段。本 CCR 不 Accepted = harness 与 aggregator 失锚；同 PR 一起 Accepted CCR-0007/0008/0009 把 narrative schema 扩展三件套合并落地，避免分批 CCR 造成多次 schema 迁移。
+Accepted by Architecture Lead on 2026-05-06 in `INN-153 [M2][drift-consol]`. Rationale: bias v0 spec §17.3 已起草；INN-143 B4 EXEC + bias backtest harness L5 都依赖该 3 字段。本 CCR 不 Accepted = harness 与 aggregator 失锚；同 PR 一起 Accepted CCR-0008/0008/0009 把 narrative schema 扩展三件套合并落地，避免分批 CCR 造成多次 schema 迁移。

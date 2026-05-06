@@ -843,15 +843,15 @@ Current task time confirmed: 2026-05-06 23:35:44 CST / `2026-05-06T23:35:44+08:0
 - `pyproject.toml` 删除 `redis>=5.0` + `types-redis>=4.6` 依赖（src 已无 import redis 引用，验证过）。
 - 所有 spec 文本不再保留"v3 残留 + v4 drop"双轨表述；只剩 v4 final 写法 + 历史 revision history 记录。
 
-### 17.2 5 处 CCR draft Accepted (CCR-0005 … CCR-0009)
+### 17.2 5 处 CCR draft Accepted (CCR-0006 … CCR-0010)
 
 | CCR | Title | Source spec § | Notes |
 | --- | --- | --- | --- |
-| `CCR-0005` | `ExecutionExitReason.dead_man_triggered` enum value | `risk_layer_contract.md` §17.2 / §8.5.1 | R2 EXEC v0 临时 placeholder (`eod_force_close` + audit notes) 由本 CCR Accepted 后切换正式枚举值 |
-| `CCR-0006` | `TradeCandidate.confluence_score` producer formalization | `confluence_layer_contract.md` §15.8 | placeholder 升正式字段；producer = ConfluenceEngine v0+；evidence trail 走 `EntityRef(kind="confluence_score", ...)` |
-| `CCR-0007` | `MarketNarrative.dol_hierarchy: list[DOLEntry]` | `bias_layer_contract.md` §17.1 | HTF→LTF DOL stack；下游 risk / setup 选 TP 用 |
-| `CCR-0008` | `MarketNarrative.evidence: list[EntityRef]` | `bias_layer_contract.md` §17.2 | confluence v1 / setup_engine v1 atom-level evidence trail；v0 暂空 |
-| `CCR-0009` | `MarketNarrative.aggregator_warnings + engine_versions + aggregator_version` | `bias_layer_contract.md` §17.3 | observability + backtest harness frozen cohort 接入 |
+| `CCR-0006` | `ExecutionExitReason.dead_man_triggered` enum value | `risk_layer_contract.md` §17.2 / §8.5.1 | R2 EXEC v0 临时 placeholder (`eod_force_close` + audit notes) 由本 CCR Accepted 后切换正式枚举值 |
+| `CCR-0007` | `TradeCandidate.confluence_score` producer formalization | `confluence_layer_contract.md` §15.8 | placeholder 升正式字段；producer = ConfluenceEngine v0+；evidence trail 走 `EntityRef(kind="confluence_score", ...)` |
+| `CCR-0008` | `MarketNarrative.dol_hierarchy: list[DOLEntry]` | `bias_layer_contract.md` §17.1 | HTF→LTF DOL stack；下游 risk / setup 选 TP 用 |
+| `CCR-0009` | `MarketNarrative.evidence: list[EntityRef]` | `bias_layer_contract.md` §17.2 | confluence v1 / setup_engine v1 atom-level evidence trail；v0 暂空 |
+| `CCR-0010` | `MarketNarrative.aggregator_warnings + engine_versions + aggregator_version` | `bias_layer_contract.md` §17.3 | observability + backtest harness frozen cohort 接入 |
 
 5 CCR 全部 Accepted 在同一 PR；`docs/m1/contracts.md` §5.1 / §6.2 / §6.5.2.2 同 PR 加字段；source spec 内的 §17 / §15.8 段全部标 Accepted + 反向引用 CCR 号。详见 `docs/m1/contract_change_requests.md` §10–§14。
 
@@ -894,7 +894,7 @@ Current task time confirmed: 2026-05-06 23:35:44 CST / `2026-05-06T23:35:44+08:0
   - 通用：`bias_aligned: bool` / `killzone: bool | None` / `news_blackout: bool | None` / `htf_narrative_clear: bool | None` / `near_dol: bool | None`
   - **OTE-specific**：`dealing_range_clear: bool | None` / `entered_at_sweet_spot: bool | None`
   - **Unicorn-specific**：`overlap_size_ticks: int | None`
-  
+
   混合违反 atom_minimalism / 层级隔离原则（per `instructions/SOUL.md` §⓪ "atom_minimalism — atom 不混业务标签"以及 `Decision #27` 5 层架构 atoms / engines 分离）。
 - **directive**：`SetupQualityFlags` 只承载**通用**字段；model-specific 字段移入对应 entry model 的子结构：
 
@@ -935,7 +935,7 @@ Current task time confirmed: 2026-05-06 23:35:44 CST / `2026-05-06T23:35:44+08:0
 - 单 PR 集成 4 件 drift（v4 fold-in + 5 CCR + enum directive + SetupQualityFlags directive）。
 - PR body 列出修改文件 + 每件 1 行摘要。
 - mypy / ruff 不动 src，pass 不必本 PR 验证（spec-only）。
-- CCR-0005..0009 状态 Proposed → Accepted（已在 `contract_change_requests.md` §4 当前队列表 + §10–§14 detail 同步）。
+- CCR-0006..0009 状态 Proposed → Accepted（已在 `contract_change_requests.md` §4 当前队列表 + §10–§14 detail 同步）。
 - spec 文本绝不出现 "Redis cache / Redis queue / Redis pubsub / fakeredis / redis_client" 任何 v0.1 active 引用（仅历史 revision history / Resolved drift 段保留作 audit）。
 
 ### 17.6 Activity Attribution

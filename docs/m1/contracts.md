@@ -465,22 +465,22 @@ MarketNarrative
   reasoning: str
   invalidation_notes: list[str]
   warnings: list[str]
-  dol_hierarchy: list[DOLEntry]                  # CCR-0007; default []
-  evidence: list[EntityRef]                      # CCR-0008; default []
-  aggregator_warnings: list[str]                 # CCR-0009; default []
-  engine_versions: dict[str, str]                # CCR-0009; default {}
-  aggregator_version: str                        # CCR-0009; required from v0.1 narrative aggregator
+  dol_hierarchy: list[DOLEntry]                  # CCR-0008; default []
+  evidence: list[EntityRef]                      # CCR-0009; default []
+  aggregator_warnings: list[str]                 # CCR-0010; default []
+  engine_versions: dict[str, str]                # CCR-0010; default {}
+  aggregator_version: str                        # CCR-0010; required from v0.1 narrative aggregator
 ```
 
 M1 可以用现有 `DailyBiasOutput` 临时映射 `directional_bias`、`draw_on_liquidity`、`confidence` 和 `reasoning`。当 `draw_on_liquidity` 使用 `Decimal` 而不是 `EntityRef` 时，该价格必须能回溯到 snapshot 中已知 liquidity / key level；否则只能作为 narrative warning，不能进入可执行 `TradingPlan`。
 
-字段扩展语义（per CCR-0007 / CCR-0008 / CCR-0009，自 2026-05-06 Accepted）：
+字段扩展语义（per CCR-0008 / CCR-0009 / CCR-0010，自 2026-05-06 Accepted）：
 
-- `dol_hierarchy: list[DOLEntry]` (CCR-0007)：HTF→LTF DOL stack；下游 risk / setup 在选 TP / 排序时可看 HTF→LTF 各层 target，不再只看 single primary。`DOLEntry` shape 由 `docs/m2/bias_layer_contract.md` §17.1 锁；planning builder + provider + 现有 fixture 不读此字段（向后兼容 `default_factory=list`）。
-- `evidence: list[EntityRef]` (CCR-0008)：narrative aggregator 收集到的 atom-level evidence trail，用于 confluence v1 / setup_engine v1 消费。v0 暂空；v0.1+ detector evidence wiring 接入。
-- `aggregator_warnings: list[str]` (CCR-0009)：aggregator 内部产生的非致命告警（如 `"weekly_disagrees:bearish"` / `"intraday_lkg_stale"`）。risk v1.1 可考虑根据该列表降仓位；不破坏 v0 risk 现有读取（向后兼容）。
-- `engine_versions: dict[str, str]` (CCR-0009)：`{"daily": "v0.1", "weekly": "v0.1", "session": "v0.1", "intraday": "v0.1"}` 形态；用于 backtest harness 冻结 cohort + retro 排查 cross-engine drift。
-- `aggregator_version: str` (CCR-0009)：narrative aggregator 自身版本（`"v0.1"` baseline）；与 `engine_versions` 配套但独立 bump 规则（aggregator 公式 / 冲突合并策略变更 → bump）。
+- `dol_hierarchy: list[DOLEntry]` (CCR-0008)：HTF→LTF DOL stack；下游 risk / setup 在选 TP / 排序时可看 HTF→LTF 各层 target，不再只看 single primary。`DOLEntry` shape 由 `docs/m2/bias_layer_contract.md` §17.1 锁；planning builder + provider + 现有 fixture 不读此字段（向后兼容 `default_factory=list`）。
+- `evidence: list[EntityRef]` (CCR-0009)：narrative aggregator 收集到的 atom-level evidence trail，用于 confluence v1 / setup_engine v1 消费。v0 暂空；v0.1+ detector evidence wiring 接入。
+- `aggregator_warnings: list[str]` (CCR-0010)：aggregator 内部产生的非致命告警（如 `"weekly_disagrees:bearish"` / `"intraday_lkg_stale"`）。risk v1.1 可考虑根据该列表降仓位；不破坏 v0 risk 现有读取（向后兼容）。
+- `engine_versions: dict[str, str]` (CCR-0010)：`{"daily": "v0.1", "weekly": "v0.1", "session": "v0.1", "intraday": "v0.1"}` 形态；用于 backtest harness 冻结 cohort + retro 排查 cross-engine drift。
+- `aggregator_version: str` (CCR-0010)：narrative aggregator 自身版本（`"v0.1"` baseline）；与 `engine_versions` 配套但独立 bump 规则（aggregator 公式 / 冲突合并策略变更 → bump）。
 
 向后兼容：5 个新字段全部带默认值，既存历史 narrative 反序列化时自动以 `[]` / `{}` / aggregator_version 显式标注 `"v0"` 兜底；不需要数据迁移。
 
@@ -550,7 +550,7 @@ TradeCandidate
 
 现有 `entry_engine.Setup` 在 M1 迁移期可视为 `TradeCandidate` 的 legacy projection，但新 flow 文档和测试必须使用 `SetupDecision -> TradeCandidate` 语义。
 
-`confluence_score` 字段语义（per CCR-0006，自 2026-05-06 正式落实，不再视为 placeholder）：
+`confluence_score` 字段语义（per CCR-0007，自 2026-05-06 正式落实，不再视为 placeholder）：
 
 - producer：`ConfluenceEngine` v0+，定义在 `docs/m2/confluence_layer_contract.md` §3 / §6；evidence trail 通过 `TradeCandidate.evidence` 列表中 `EntityRef(kind="confluence_score", id=ConfluenceScore.id, context="confluence")` 一项回溯到 `ConfluenceScore` 实体（含 `engine_version` 等 ledger 字段）。
 - 写入方：`build_*_trade_candidate(...)` builder 接受 `confluence_score: Decimal | None = None` keyword-only 入参；orchestrator 在调 builder 之前调 `ConfluenceEngine.score(...)` 拿到分数 + evidence 列表后传入。`None` 是合法值（orchestrator 没接 engine 时的空载形态）。
@@ -769,7 +769,7 @@ ExecutionReport
 | `tp2_hit` | 当根 closed bar 触及 `OrderIntent.target_prices[1]`（或 final target），long: `bar.high >= tp2`；short: `bar.low <= tp2`。当只配置 TP1 时，本 reason 不适用。 |
 | `trailing_sl` | trailing SL 在 TP1 之后被推到 break-even 或锁利位置后被 closed bar 触及。trailing 是否启用由 `OrderIntent.metadata` / 未来 RiskPolicy 决定；M2 spec 默认 `disabled`，启用必须先走 CCR 扩 metadata。 |
 | `eod_force_close` | 当根 closed bar 在 ADR-009 NY 15:55 ET force-close 边界内，使 `PositionState` 从 `open` / `partial` 强制 `closed`。 |
-| `dead_man_triggered` | `dead_man_switch` v0 client-side 主动平仓（per `docs/m2/risk_layer_contract.md` §6 / CCR-0005）。`triggered_by` 指向触发本次 dead-man check 的 closed bar；`force_close_all_positions` 内部对每个 `open` / `partial` position 走 `PostFillBarStepMonitor` 既有 exit fill 路径产 exit phase `ExecutionReport`。`source` 在 v0 paper-sim 路径下为 `paper_sim`；live broker 路径走 future broker spec CCR。`audit_log` 必须额外记 `dead_man_trigger_reason` (heartbeat_dead / quantity_mismatch / scheduler_stuck / pg_dead / sl_breached) 子分类。 |
+| `dead_man_triggered` | `dead_man_switch` v0 client-side 主动平仓（per `docs/m2/risk_layer_contract.md` §6 / CCR-0006）。`triggered_by` 指向触发本次 dead-man check 的 closed bar；`force_close_all_positions` 内部对每个 `open` / `partial` position 走 `PostFillBarStepMonitor` 既有 exit fill 路径产 exit phase `ExecutionReport`。`source` 在 v0 paper-sim 路径下为 `paper_sim`；live broker 路径走 future broker spec CCR。`audit_log` 必须额外记 `dead_man_trigger_reason` (heartbeat_dead / quantity_mismatch / scheduler_stuck / pg_dead / sl_breached) 子分类。 |
 
 `triggered_by`：
 

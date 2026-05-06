@@ -1190,7 +1190,7 @@ def test_n_valid_threshold(...):
 ```python
 def test_e2e_setup_to_candidate_with_confluence(real_snapshot_fixture):
     """端到端：closed bar → SetupEngine → ConfluenceEngine → entry_engine.candidates → RiskEngine v0 advisory.
-    
+
     断言：
         - candidate.confluence_score 非 None（除非真实 fixture 触发 FAILED）
         - candidate.evidence 含 confluence atom refs
@@ -1501,7 +1501,7 @@ spec PR 已 merge，本 issue 实施代码 + 单测 + property test。
 - **现状**：placeholder 文本已存。
 - **drift**：本 spec 落地后该字段终于有"producer"。`contracts.md` §6.2 文字描述里没说 producer 是谁；可加一行 "producer: ConfluenceEngine v0+, see docs/m2/confluence_layer_contract.md"。
 - **建议**：CCR 视情况；contract 字段定义不变（只是补 producer 备注），轻微 drift。本 LEAD 不私改 `contracts.md`，由 Main Session Claude 决定。
-- **Status (2026-05-06, INN-153 [drift-consol])**: **Accepted as `CCR-0006`** in `docs/m1/contract_change_requests.md` §11. `contracts.md` §6.2 已加 `confluence_score` producer / consumer / evidence trail / frozen 语义段（字段类型不变）；INN-138 EXEC C1 既有硬编码 `Decimal("1.0")` 由 C1 EXEC follow-up 切换成 keyword-only 入参（不在本 CCR 写域）。
+- **Status (2026-05-06, INN-153 [drift-consol])**: **Accepted as `CCR-0007`** in `docs/m1/contract_change_requests.md` §11. `contracts.md` §6.2 已加 `confluence_score` producer / consumer / evidence trail / frozen 语义段（字段类型不变）；INN-138 EXEC C1 既有硬编码 `Decimal("1.0")` 由 C1 EXEC follow-up 切换成 keyword-only 入参（不在本 CCR 写域）。
 
 ### 15.9 `architecture_lead_memory.md` 新增 confluence 段
 

@@ -1037,16 +1037,16 @@ dead-man 强平产 exit phase ExecutionReport 时**没有合适枚举值**。LEA
 ```text
 PROPOSAL: 扩 docs/m1/contracts.md §6.5.2.2 ExecutionExitReason 枚举:
   Add value: "dead_man_triggered"
-  Trigger condition: dead_man_switch fires; force_close_all_positions emits 
+  Trigger condition: dead_man_switch fires; force_close_all_positions emits
     one exit-phase ExecutionReport per open/partial position with this reason.
-  Filled price semantics: bar.close at triggered_at (if last_closed_bar 
+  Filled price semantics: bar.close at triggered_at (if last_closed_bar
     cached; else fallback to OrderIntent.entry_price; never None).
   Filled_quantity: full remaining (entry_filled_quantity - exit_filled_total).
   Status: must be "filled" (never partially_filled — dead-man is full close).
-  Triggered_by: EntityRef pointing at audit_log row id (kind="audit_log", 
+  Triggered_by: EntityRef pointing at audit_log row id (kind="audit_log",
     context="dead_man_switch").
 
-Reason: dead-man exit reason is currently being smuggled in via eod_force_close 
+Reason: dead-man exit reason is currently being smuggled in via eod_force_close
 + audit_log notes. ML / retro / dashboard analyses need explicit signal.
 
 Risks:
@@ -1130,7 +1130,7 @@ class RiskEngine:
     ) -> RiskDecision:
         """Evaluate a TradeCandidate against v1 5-piece policy.
 
-        See docs/m2/risk_layer_contract.md §1 for invariants and §3 / §4 / §5 / 
+        See docs/m2/risk_layer_contract.md §1 for invariants and §3 / §4 / §5 /
         §6 / §7 for individual gate semantics. Returns a frozen RiskDecision.
         """
         ...
@@ -1515,7 +1515,7 @@ async def test_cooldown_until_at_only_extends(...):
 
 @given(...)
 async def test_force_close_exit_qty_equals_remaining(...):
-    """Property: force_close exit phase ExecutionReport.filled_quantity == 
+    """Property: force_close exit phase ExecutionReport.filled_quantity ==
     OpenPositionView.entry_filled_quantity - exit_filled_total."""
     ...
 ```
@@ -1525,29 +1525,29 @@ async def test_force_close_exit_qty_equals_remaining(...):
 ```python
 # tests/integration/risk_engine/test_5_piece_pipeline.py
 async def test_e2e_setup_to_order_with_risk_v1():
-    """End-to-end: setup_engine → confluence_engine → entry_engine.candidates → 
-    risk_engine v1 → order_engine. Verify approved RiskDecision drives OrderIntent.quantity 
+    """End-to-end: setup_engine → confluence_engine → entry_engine.candidates →
+    risk_engine v1 → order_engine. Verify approved RiskDecision drives OrderIntent.quantity
     correctly; rejected decision blocks order.status=ready."""
     ...
 
 async def test_multi_setup_same_bar_competition():
-    """4 setups same bar → confluence sort → risk evaluate → first 3 approved, 4th rejected 
+    """4 setups same bar → confluence sort → risk evaluate → first 3 approved, 4th rejected
     'max_concurrent_risk_pct exceeded'."""
     ...
 
 async def test_3_consecutive_losses_blocks_4th_candidate():
-    """3 closed losses → cooldown active → 4th candidate rejected 'consecutive_loss_cooldown active'; 
+    """3 closed losses → cooldown active → 4th candidate rejected 'consecutive_loss_cooldown active';
     wait 60min → cooldown inactive → 5th candidate approved."""
     ...
 
 async def test_daily_loss_breach_blocks_remainder_of_session():
-    """Cumulate -3.1% PnL → state=breached → all subsequent candidates rejected; 
+    """Cumulate -3.1% PnL → state=breached → all subsequent candidates rejected;
     06:00 ET reset → candidates resume."""
     ...
 
 async def test_dead_man_force_close_chain():
-    """Inject quantity_mismatch → DeadManSwitch.evaluate fires → force_close_all_positions emits 
-    N exit ExecutionReport → apply_execution_report_to_position_state closes N PositionState → 
+    """Inject quantity_mismatch → DeadManSwitch.evaluate fires → force_close_all_positions emits
+    N exit ExecutionReport → apply_execution_report_to_position_state closes N PositionState →
     audit_log written → notification enqueued → next candidate rejected 'dead_man_state == fired'."""
     ...
 ```
@@ -1566,17 +1566,17 @@ async def test_acceptance_NQ_unicorn_replay_with_v1_risk():
     ...
 
 async def test_acceptance_synthetic_3_loss_streak_triggers_cooldown():
-    """Synthetic fixture: 3 closed losses within 30min → cooldown active for 60min → 
+    """Synthetic fixture: 3 closed losses within 30min → cooldown active for 60min →
     candidates blocked → cooldown expires → candidates resume."""
     ...
 
 async def test_acceptance_dead_man_quantity_mismatch_chain():
-    """Synthetic fixture: paper-sim accept fill with quantity != position_size → 
+    """Synthetic fixture: paper-sim accept fill with quantity != position_size →
     DeadManSwitch fires → force-close → audit + notification verified."""
     ...
 
 async def test_acceptance_06_00_ET_daily_reset():
-    """Synthetic fixture: breach -3.1% at 14:00 ET → all candidates rejected → 
+    """Synthetic fixture: breach -3.1% at 14:00 ET → all candidates rejected →
     cron tick 06:00 ET next day → state reset → candidates resume."""
     ...
 ```
@@ -2038,7 +2038,7 @@ IMPLEMENTATION_PLAN 是 *baseline*（per CLAUDE.md "不能擅自修改 docs/IMPL
 
 何时升正式 CCR：R2 EXEC 落地后立即（v1 上线就需要正确的 exit reason 标记 retro）。
 
-**Status (2026-05-06, INN-153 [drift-consol])**: **Accepted as `CCR-0005`** in `docs/m1/contract_change_requests.md` §10. `contracts.md` §6.5.2.2 已加新枚举值；R2 EXEC follow-up PR 在 `src/ict_trader/execution_engine/models.py` 切换 placeholder (`eod_force_close` + audit notes) 到正式枚举值。
+**Status (2026-05-06, INN-153 [drift-consol])**: **Accepted as `CCR-0006`** in `docs/m1/contract_change_requests.md` §10. `contracts.md` §6.5.2.2 已加新枚举值；R2 EXEC follow-up PR 在 `src/ict_trader/execution_engine/models.py` 切换 placeholder (`eod_force_close` + audit notes) 到正式枚举值。
 
 ### 17.3 CCR draft — `RiskBudget` 扩字段（v2 / multi-strategy）
 

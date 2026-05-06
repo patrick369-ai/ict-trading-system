@@ -2021,7 +2021,7 @@ dol_hierarchy: list[DOLEntry]
 
 风险：planning builder + provider + 现有 fixture 不读此字段（向后兼容）；新增字段默认 `[]`。
 
-**Status (2026-05-06, INN-153 [drift-consol])**: **Accepted as `CCR-0007`** in `docs/m1/contract_change_requests.md` §12. `contracts.md` §5.1 已加字段（`default_factory=list`）；B4 EXEC 同 PR patch `src/ict_trader/planning/models.py::MarketNarrative` 落字段 + `DOLEntry` shape per 本节锁定。
+**Status (2026-05-06, INN-153 [drift-consol])**: **Accepted as `CCR-0008`** in `docs/m1/contract_change_requests.md` §12. `contracts.md` §5.1 已加字段（`default_factory=list`）；B4 EXEC 同 PR patch `src/ict_trader/planning/models.py::MarketNarrative` 落字段 + `DOLEntry` shape per 本节锁定。
 
 ### 17.2 MarketNarrative.evidence
 
@@ -2033,7 +2033,7 @@ evidence: list[EntityRef]
 
 理由：confluence v1 / setup_engine v1 需要 narrative 提供 atom-level evidence trail。v0 暂空（aggregator 不收集 detector entity；engine 自己也不输出 EntityRef）；为 v0.1 detector evidence wiring 预留接口。
 
-**Status (2026-05-06, INN-153 [drift-consol])**: **Accepted as `CCR-0008`** in `docs/m1/contract_change_requests.md` §13. `contracts.md` §5.1 已加字段（`default_factory=list`）；B4 EXEC follow-up patch model；v0.1+ detector evidence wiring 在自己 issue 落实际写入。
+**Status (2026-05-06, INN-153 [drift-consol])**: **Accepted as `CCR-0009`** in `docs/m1/contract_change_requests.md` §13. `contracts.md` §5.1 已加字段（`default_factory=list`）；B4 EXEC follow-up patch model；v0.1+ detector evidence wiring 在自己 issue 落实际写入。
 
 ### 17.3 MarketNarrative.aggregator_warnings + engine_versions
 
@@ -2047,7 +2047,7 @@ aggregator_version: str
 
 理由：observability + backtest harness frozen cohort 接入。
 
-**Status (2026-05-06, INN-153 [drift-consol])**: **Accepted as `CCR-0009`** in `docs/m1/contract_change_requests.md` §14. `contracts.md` §5.1 已加 3 字段；B4 EXEC 同 PR patch `MarketNarrative` 落字段；既存历史 narrative 反序列化兜底 `aggregator_version="v0"`。bias backtest harness L5 baseline freeze 直接消费这 3 字段（per `bias_backtest_harness_contract.md` §10.3）。
+**Status (2026-05-06, INN-153 [drift-consol])**: **Accepted as `CCR-0010`** in `docs/m1/contract_change_requests.md` §14. `contracts.md` §5.1 已加 3 字段；B4 EXEC 同 PR patch `MarketNarrative` 落字段；既存历史 narrative 反序列化兜底 `aggregator_version="v0"`。bias backtest harness L5 baseline freeze 直接消费这 3 字段（per `bias_backtest_harness_contract.md` §10.3）。
 
 ---
 
