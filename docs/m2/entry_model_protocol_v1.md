@@ -18,11 +18,12 @@
   - `src/ict_trader/entry_engine/base.py`（现 v0 `EntryDetectorProtocol` Protocol）/ `src/ict_trader/entry_engine/models.py`（`Setup` / `SetupQualityFlags` / `SetupState` v0 shape）/ `src/ict_trader/entry_engine/unicorn.py` / `src/ict_trader/entry_engine/ote.py`（v0 实施）/ `src/ict_trader/entry_engine/candidates.py`（builder 集成点）
   - `src/ict_trader/core/setup.py`（`SetupModel` enum，v0 仅 `UNICORN` / `OTE`，本 spec 通过 CCR-0011 扩到 8）
 - Investigation baseline: `b6d7aaf M2 INN-157 [atom] HTF PDA multi-timeframe overlap detector — Confluence LocationScore core input (#109)`
-- Status: Draft v1 for `INN-166`. spec-only；INN-EXEC 实施由 Main Session Claude 在本 spec PR review/merge 后创建并指派 `ict-trading-flow`（FLOW，E1：Setup contract 扩 + 通用化 SetupQualityFlags + Unicorn/OTE 升 Protocol；E2：Setup state machine v1 wiring；6 个 future entry SOP impl issue 不在本 spec scope，由 wave-3 trading-flow 后续派单）。
+- Status: Draft v1.1 for `INN-166`. spec-only；INN-EXEC 实施由 Main Session Claude 在本 spec PR review/merge 后创建并指派 `ict-trading-flow`（FLOW，E1：Setup contract 扩 + 通用化 SetupQualityFlags + Unicorn/OTE 升 Protocol；E2：Setup state machine v1 wiring；6 个 future entry SOP impl issue 不在本 spec scope，由 wave-3 trading-flow 后续派单）。
 
 Revision history:
 
 - v1 (2026-05-07 07:06 CST)：初版 spec。锁定 `EntryModelProtocol` 9 method 签名（`detect` / `score_quality` / `arm` / `step_state` / `attach_quality_flags` / `compute_sl_tp` / `evaluate_invalidation` / `expire_check` / `explain`），物理化 W1-01 drift-consol §17.4 directive（`SetupQualityFlags` 通用 / `<Model>SpecificFlags` 模型私有），列举 8 个 `<Model>SpecificFlags` schema（Unicorn / OTE / SilverBullet / ICT2022 / OSOK / TurtleSoup / Venom / IFVG），起草 CCR-0011 (`SetupModel` enum 扩 2→8) 与 CCR-0012 (`Setup.specific_flags: SpecificFlags | None` 字段加入)，给出 Unicorn / OTE v0 → Protocol v1 migration plan（不在本 PR 改 src/）。Activity Actor: `ict-architecture-lead`；Approved By: User (wave-2 派单 + anti-laziness 守则 2026-05-07)；Dispatched by: Main Session Claude (备用账号)。
+- v1.1 (2026-05-07 07:41 CST)：响应 Main Session Claude (PM) 协调依赖 ask（issue comment 2026-05-07 07:40 CST）— 显式化 W1-01 directive 在 `EntryModelProtocol` 中的三层 enforcement 机制（typed Generic `Protocol[SpecificFlagsT]` 编译期保证 + Pydantic v2 discriminated union 序列化期保证 + `Setup` model_validator 运行期 fail-closed enforce），新增 §3.4 "Enforcement mechanism" 段全文锁定，并把 §2.1 / §2.3 / §1.1.1 / §1.3.13 全部更新为 typed Generic 形态。无 W1-01 directive 与 EntryProtocol 设计冲突（spec §3.2 / §4 已物理化 directive，§3.4 仅澄清 *如何* enforce 而非 *是否* enforce）— 不需要新 CCR；CCR-0011 / CCR-0012 内容保持 v1 锁定。Activity Actor: `ict-architecture-lead`；Dispatched by: Main Session Claude (备用账号)。
 
 ---
 
@@ -48,7 +49,7 @@ Entry Model 是 **detection + state-machine + audit** 复合 layer — 它消费
 
 ### 1.1 In-range（v1）
 
-1. **`EntryModelProtocol` 9 method 签名锁定**：`src/ict_trader/entry_engine/base.py::EntryModelProtocol`（v0 现 `EntryDetectorProtocol` 仅 1 method，本 spec 重命名 + 扩 8 method）。8 method 全是 instance method（detector 是 stateful class，构造时接 `<Model>EntryConfig` dataclass + tick_size / 风控参数；method 自身仍是 pure compute — 无 I/O，per §1.3.10）。spec §2 详。9 method：`detect()` / `score_quality()` / `arm()` / `step_state()` / `attach_quality_flags()` / `compute_sl_tp()` / `evaluate_invalidation()` / `expire_check()` / `explain()`。
+1. **`EntryModelProtocol[SpecificFlagsT]` typed Generic 9 method 签名锁定**：`src/ict_trader/entry_engine/base.py::EntryModelProtocol`（v0 现 `EntryDetectorProtocol` 仅 1 method，本 spec 重命名 + 扩 9 method + Generic 化）。Protocol 通过 `TypeVar SpecificFlagsT bound=BaseModel` 参数化，让每个 detector 在 class declaration 时绑定自己的 `<Model>SpecificFlags`（如 `class UnicornEntryDetector(EntryModelProtocol[UnicornSpecificFlags])`），从而在 mypy strict 下编译期保证 `score_quality` / `arm` 的 specific_flags 类型与 detector model 一致 — 配合 §3.4 三层 enforcement。9 method 全是 instance method（detector 是 stateful class，构造时接 `<Model>EntryConfig` dataclass + tick_size / 风控参数；method 自身仍是 pure compute — 无 I/O，per §1.3.10）。spec §2 详。9 method：`detect()` / `score_quality()` / `arm()` / `step_state()` / `attach_quality_flags()` / `compute_sl_tp()` / `evaluate_invalidation()` / `expire_check()` / `explain()`。
 2. **`Setup` schema v1 扩字段** — 既存字段全保留（`id` / `model_name` / `symbol` / `timeframe` / `direction` / `formation_ts` / `entry_price` / `sl_price` / `tp1_price` / `tp2_price` / `state` / `supporting_atom_refs` / `quality_flags` / `explain`）；新增 `specific_flags: SpecificFlags | None`（`SpecificFlags` 是 8 个 `<Model>SpecificFlags` 的 discriminated union，per §3.3）。`Setup` 仍 `model_config = ConfigDict(frozen=True, validate_assignment=True)` — state machine 步进通过 `model_copy(update={...})` 产生新实体，不 in-place mutate。本字段加入需要 CCR-0012（spec §9.2）。
 3. **`SetupQualityFlags` 通用化** — 移除 model-specific 字段（`overlap_size_ticks` / `dealing_range_clear` / `entered_at_sweet_spot`），保留通用：`bias_aligned: bool`（mandatory）/ `killzone: bool | None` / `news_blackout: bool | None` / `htf_narrative_clear: bool | None` / `near_dol: bool | None`。所有 model-specific 字段全部下沉到 `<Model>SpecificFlags`（per §4）。物理化 W1-01 drift-consol §17.4 directive（已 Accepted by `INN-153`）。
 4. **8 个 `<Model>SpecificFlags` schema 全锁**：`UnicornSpecificFlags` / `OTESpecificFlags` / `SilverBulletSpecificFlags` / `ICT2022SpecificFlags` / `OSOKSpecificFlags` / `TurtleSoupSpecificFlags` / `VenomSpecificFlags` / `IFVGSpecificFlags` — 每个 Pydantic v2 frozen + `extra="forbid"`，字段集合从对应 SOP yaml 推导（spec §4 详）。Discriminator 字段 `model_name: SetupModel` 保证 `Setup.specific_flags` 与 `Setup.model_name` 一致（model_validator enforce，per §3.3）。
@@ -91,16 +92,65 @@ Entry Model 是 **detection + state-machine + audit** 复合 layer — 它消费
 10. **No I/O in protocol methods**：9 method 全 sync + 无 I/O — 不调 LLM / DB / 网络 / 文件 / Redis；I/O 全部留给 caller（orchestrator / scheduler）。OSOK weekly trigger 由 scheduler 拉 weekly bias 后传给 detector，detector 自己不主动拉。
 11. **No write-back to snapshot / bias / plan**：detector method 全部不写任何回 input entity；输出只有 `Setup`（detect / arm / step_state / attach_quality_flags / evaluate_invalidation / expire_check 6 method） / `tuple[Decimal, Decimal | None, Decimal | None]`（compute_sl_tp） / `dict[str, Decimal | None]`（score_quality）/ `list[str]`（explain）。
 12. **No backwards-incompatible signature changes without CCR**：9 method 签名 v1 锁定；新增 keyword-only optional 参数（如 `correlation_id: str | None = None`）不需 CCR；新增 / 删除 positional 参数 / 新增 required keyword 参数 → CCR。`Setup` 字段新增 default optional → 不需 CCR（向后兼容）；新增 required → CCR。`<Model>SpecificFlags` 同规则。
-13. **`SetupQualityFlags` 与 `<Model>SpecificFlags` discriminator 一致性**：Setup `model_validator` 必须 enforce `setup.specific_flags is None or type(setup.specific_flags).model_name_discriminator == setup.model_name`（每个 `<Model>SpecificFlags` 含 `model_name: Literal[SetupModel.X]` 字段做 discriminated union，per §3.3）。违反 → ValueError + setup 不构造。
+13. **`SetupQualityFlags` 与 `<Model>SpecificFlags` discriminator 三层 enforce 一致性**（per §3.4）：Layer 1 `EntryModelProtocol[SpecificFlagsT]` typed Generic 编译期保证；Layer 2 Pydantic v2 discriminated union（`model_name: Literal[SetupModel.X]` discriminator field 在 `<Model>SpecificFlags` 上）序列化 / 反序列化期保证；Layer 3 `Setup` model_validator (`mode="after"`) 运行期 fail-closed enforce `setup.specific_flags is None or setup.specific_flags.model_name == setup.model_name`，违反 → ValueError + setup 不构造。三层叠加（不是二选一）— 不变量是 cross-model leakage 在任何路径（detector 实施 / caller 传参 / JSON 反序列化 / model_copy 单字段改）都被 reject。
 14. **State transition table 完整覆盖**：`step_state` / `evaluate_invalidation` / `expire_check` 三 method 共同覆盖 `ARMED → {TRIGGERED, EXPIRED, INVALIDATED}` / `TRIGGERED → {FILLED, INVALIDATED}` / `FILLED → CLOSED` 全 transition。任何 state 进入 后续都有出口（不能 stuck）— spec §6.2 列举每个 transition 的触发条件 + caller 协议。
 
 ---
 
 ## 2. EntryModelProtocol — 9 method spec
 
-### 2.1 设计动机
+### 2.1 设计动机 + Protocol 形态（typed Generic）
 
 v0 `EntryDetectorProtocol`（`src/ict_trader/entry_engine/base.py:82-100`）只锁 1 method `detect(snapshot, bias) -> list[Setup]`；其余 setup lifecycle（state machine 推进 / SL/TP 重算 / quality flag backfill / invalidation 评估 / expire 判定 / explain 渲染）在 v0 detector class 里**散落**或**根本没实施**（v0 仅 emit ARMED，state-machine evolution 留 v1）。8 个 entry model 各写一遍 lifecycle 会重复劳动 + 漂移；统一 9 method Protocol 是把 "detector class 必须满足的契约" 显式化，让 8 个 model 各自只填业务公式（`<Model>SpecificFlags` / overlap 几何 / 7-step detection sequence），lifecycle / explain / quality flag plumbing 全部模板化。
+
+v1 Protocol shape（typed Generic — per §3.4 enforcement layer 1）：
+
+```python
+from typing import Generic, Protocol, TypeVar, runtime_checkable
+from pydantic import BaseModel
+
+SpecificFlagsT = TypeVar("SpecificFlagsT", bound=BaseModel, covariant=True)
+
+
+@runtime_checkable
+class EntryModelProtocol(Protocol[SpecificFlagsT]):
+    """Every entry-model detector honors this contract.
+
+    Generic param ``SpecificFlagsT`` binds the detector to its model-private
+    quality flags class (e.g. ``UnicornSpecificFlags`` for the Unicorn detector).
+    Mypy strict + Pyright reject any detector that returns a wrong specific flags
+    type — see §3.4 enforcement layer 1.
+    """
+
+    MODEL: ClassVar[SetupModel]  # detector self-identify (per §5.2)
+
+    def detect(self, snapshot, bias, *, plan=None) -> list[Setup]: ...
+    def score_quality(self, setup, snapshot, bias) -> tuple[SetupQualityFlags, SpecificFlagsT]: ...
+    def arm(self, setup_draft, quality_flags, specific_flags: SpecificFlagsT) -> Setup: ...
+    def step_state(self, setup, snapshot, *, fill_event=None) -> Setup: ...
+    def attach_quality_flags(self, setup, *, flags_update=None, specific_flags_update=None) -> Setup: ...
+    def compute_sl_tp(self, *, direction, trigger_geometry, snapshot, bias) -> tuple[Decimal, Decimal, Decimal | None, Decimal | None]: ...
+    def evaluate_invalidation(self, setup, snapshot, bias) -> InvalidationVerdict: ...
+    def expire_check(self, setup, snapshot) -> Setup: ...
+    def explain(self, setup, *, verbosity="compact") -> list[str]: ...
+```
+
+每 detector 实施时绑定 Generic 参数：
+
+```python
+class UnicornEntryDetector:
+    """Implements EntryModelProtocol[UnicornSpecificFlags]."""
+
+    MODEL: ClassVar[SetupModel] = SetupModel.UNICORN
+
+    def score_quality(self, ...) -> tuple[SetupQualityFlags, UnicornSpecificFlags]: ...
+    def arm(self, ..., specific_flags: UnicornSpecificFlags) -> Setup: ...
+    # ...
+```
+
+Mypy strict 在 detector 实施时校验：若 `UnicornEntryDetector.score_quality` 不慎返回 `OTESpecificFlags`，编译错；若调用方对 `UnicornEntryDetector.arm` 传入 `OTESpecificFlags`，编译错。这是 enforcement layer 1（§3.4 详）。
+
+`@runtime_checkable` 的存在让 caller 可以 `isinstance(obj, EntryModelProtocol)` 校验任意对象是否实现 9 method 结构；Generic 参数在 runtime_checkable 下被 erase（Python 标准行为），所以 isinstance 检查只校验 method 存在性，不校验 specific_flags 类型 — 类型校验由 Pydantic discriminated union（layer 2）+ Setup model_validator（layer 3）兜底。
 
 9 method 的归类（per `bounded_contexts.md` §10 Entry Model Context 责任清单）：
 
@@ -181,8 +231,10 @@ def score_quality(
     setup: Setup,
     snapshot: AtomSnapshot,
     bias: DailyBiasOutput | WeeklyBiasOutput,
-) -> tuple[SetupQualityFlags, SpecificFlags | None]: ...
+) -> tuple[SetupQualityFlags, SpecificFlagsT]: ...
 ```
+
+`SpecificFlagsT` 是 Generic Protocol param（per §2.1 / §3.4 layer 1）— 每 detector 在 declaration 时绑定（`UnicornEntryDetector` → `SpecificFlagsT = UnicornSpecificFlags`）。返回值 mandatory 含 specific flags 实例（不允许 None — v1 8 个 model 全有 specific 字段，per §1.1.1 Generic 形态约束）。
 
 **Inputs**：
 
@@ -621,6 +673,159 @@ class Setup(BaseModel):
 **字段加入需要 CCR-0012**（spec §9.2）— `Setup` 是 contract-adjacent entity（虽然不直接进 `contracts.md` §6.x，但被 `TradeCandidate.evidence` / `SetupDecision.evidence` 间接消费 + 是 v0 → M1 legacy projection adapter 的 source；扩字段需要 CCR 形式锁）。
 
 `specific_flags: SpecificFlags | None = None` 默认 None — 向后兼容（v0 测试 fixture 不构 specific_flags 仍可用）。每个 detector 在 `detect` / `arm` 时**必须**构造对应 specific_flags（v0 的 8 个 model 全有 ≥1 specific 字段，per §4），所以 None 仅出现在 fixture / 测试场景。
+
+### 3.4 Enforcement mechanism — 三层 enforce 显式化（响应 PM 协调依赖 2026-05-07）
+
+PM (Main Session Claude) 在 issue 评论 (2026-05-07 07:40 CST) 询问：W1-01 drift-consol §17.4 isolation directive 在 `EntryModelProtocol` 中具体用 **typed Generic** 还是 **dict + validator** 来 enforce。本 spec 锁的答案是 **三层叠加 enforce**（不是二选一），每层覆盖不同失效模式，缺一不可：
+
+#### Layer 1 — typed Generic Protocol[`SpecificFlagsT`]（编译期 / 类型检查器层）
+
+`EntryModelProtocol[SpecificFlagsT]` 通过 `TypeVar SpecificFlagsT bound=BaseModel` 参数化（per §2.1）。每个 detector class 在 declaration 时绑定 Generic 参数：
+
+```python
+SpecificFlagsT = TypeVar("SpecificFlagsT", bound=BaseModel, covariant=True)
+
+
+class UnicornEntryDetector:  # Implements EntryModelProtocol[UnicornSpecificFlags]
+    MODEL: ClassVar[SetupModel] = SetupModel.UNICORN
+
+    def score_quality(self, ...) -> tuple[SetupQualityFlags, UnicornSpecificFlags]: ...
+    def arm(self, ..., specific_flags: UnicornSpecificFlags) -> Setup: ...
+    # ...
+
+
+class OTEEntryDetector:  # Implements EntryModelProtocol[OTESpecificFlags]
+    MODEL: ClassVar[SetupModel] = SetupModel.OTE
+
+    def score_quality(self, ...) -> tuple[SetupQualityFlags, OTESpecificFlags]: ...
+    # ...
+```
+
+**Layer 1 enforce 的失效模式**：
+
+- detector 实施时不慎返回错 model 的 specific_flags（如 `UnicornEntryDetector.score_quality` 写成 `return (..., OTESpecificFlags(...))`）→ mypy strict / Pyright 编译错。
+- caller 误把不匹配的 specific_flags 传给 detector arm（如 `unicorn_detector.arm(draft, q, OTESpecificFlags(...))`）→ 编译错。
+- 静态保证 detector 内**没有**机会写出 cross-model leakage（Unicorn detector 物理上构造不出 `OTESpecificFlags` 因为返回类型 mismatch）。
+
+**Layer 1 不能覆盖**：
+
+- runtime 反序列化路径（PG row → Setup 实例化时绕过 Generic 类型）。
+- 通过 `Setup(specific_flags=any_basemodel_instance)` 直接构造（Pydantic v2 不强制 instance 类型 match Annotated discriminator unless model_validator 介入）。
+- caller 已被 erased 的对象（`detectors: dict[str, EntryModelProtocol[SpecificFlags]]` 中 union 退化）。
+
+→ 故需要 Layer 2 + Layer 3。
+
+#### Layer 2 — Pydantic v2 discriminated union（序列化 / 反序列化层）
+
+`Setup.specific_flags` 字段类型是 Pydantic v2 discriminated union，discriminator 字段 `model_name: Literal[SetupModel.X]`：
+
+```python
+SpecificFlags = Annotated[
+    Union[
+        UnicornSpecificFlags,    # model_name: Literal[SetupModel.UNICORN]
+        OTESpecificFlags,        # model_name: Literal[SetupModel.OTE]
+        SilverBulletSpecificFlags,
+        ICT2022SpecificFlags,
+        OSOKSpecificFlags,
+        TurtleSoupSpecificFlags,
+        VenomSpecificFlags,
+        IFVGSpecificFlags,
+    ],
+    Field(discriminator="model_name"),
+]
+```
+
+每个 `<Model>SpecificFlags` 强制含 `model_name: Literal[SetupModel.X] = SetupModel.X` discriminator field（per §4 各 schema）。
+
+**Layer 2 enforce 的失效模式**：
+
+- JSON / dict 反序列化进 `Setup`：Pydantic 根据 `specific_flags.model_name` discriminator 路由到正确 sub-class — 错值 → ValidationError（"Input tag '<unknown>' not in known tags"）。
+- `Setup(specific_flags={"model_name": "UNICORN", "overlap_size_ticks": 8})` 自动 deserialize 到 `UnicornSpecificFlags`，无歧义。
+- `Setup.model_dump()` / `model_dump_json()` 输出 含 `model_name` 字段保证回程反序列化可识别。
+- 跨进程序列化（fixture / replay / PG audit_log）保留 discriminator → 不同进程反序列化得到同 instance type。
+
+**Layer 2 不能覆盖**：
+
+- discriminator 与 `Setup.model_name` 的**一致性**：Pydantic discriminated union 只校验 sub-class 存在性，不校验跨字段一致 — 即 `Setup(model_name=SetupModel.UNICORN, specific_flags=OTESpecificFlags(model_name=SetupModel.OTE))` 在 Layer 2 是合法的（OTESpecificFlags 是 union 成员之一），但语义错误。
+- detector 直接构造 Setup 时跳过 Layer 1 类型检查（如使用 `cast` 或 `Any`）。
+
+→ 故需要 Layer 3。
+
+#### Layer 3 — `Setup` model_validator（运行期 fail-closed 层）
+
+`Setup` Pydantic v2 model 在 `mode="after"` model_validator 中校验 cross-field discriminator 一致性：
+
+```python
+class Setup(BaseModel):
+    model_config = ConfigDict(frozen=True, validate_assignment=True)
+
+    model_name: SetupModel
+    specific_flags: SpecificFlags | None = None
+    # ... other fields ...
+
+    @model_validator(mode="after")
+    def _validate_specific_flags_discriminator(self) -> Setup:
+        if self.specific_flags is None:
+            return self
+        if self.specific_flags.model_name != self.model_name:
+            raise ValueError(
+                f"Setup.specific_flags.model_name {self.specific_flags.model_name} "
+                f"!= Setup.model_name {self.model_name} — discriminator mismatch"
+            )
+        return self
+```
+
+**Layer 3 enforce 的失效模式**：
+
+- `Setup(model_name=UNICORN, specific_flags=OTESpecificFlags(...))` → `_validate_specific_flags_discriminator` raise ValueError（fail-closed —  Setup 构造不出来）。
+- `Setup.model_copy(update={"model_name": OTE})` 保留 UnicornSpecificFlags → `validate_assignment=True` 触发 model_validator 重跑 → raise。
+- 任何运行期路径（detect / arm / step_state model_copy / 反序列化）只要尝试构造 inconsistent Setup 都被 reject。
+- `specific_flags=None` 是合法逃生口（v0 fixture 兼容路径）— v1 detector 全部不允许 emit None specific_flags（per Layer 1 Generic 强制返回类型；None 仅在 fixture / 测试场景出现）。
+
+**Layer 3 不能覆盖**：
+
+- 既存 frozen Setup 实例的字段后期被绕过 `model_copy` 直接 mutate（Python 不能完全阻止，但 `frozen=True` 在 Pydantic v2 下 raise on `__setattr__`）。
+
+#### 三层 enforce 矩阵 — 失效模式 vs 覆盖层
+
+| 失效模式 | Layer 1 (Generic) | Layer 2 (discriminated union) | Layer 3 (model_validator) |
+| --- | --- | --- | --- |
+| detector 内联 cross-model leak (`return OTESpecificFlags from Unicorn`) | ✅ 编译错 | ✅ 反序列化错 | ✅ 运行期 raise |
+| caller 误传 cross-model flags (`unicorn.arm(..., OTESpecificFlags(...))`) | ✅ 编译错 | — | ✅ 运行期 raise (Setup 构造时) |
+| JSON / dict 反序列化未知 discriminator 值 | — | ✅ ValidationError | — |
+| `Setup(model_name=UNICORN, specific_flags=OTESpecificFlags(model_name=OTE))` 直接构造 | — | — (Layer 2 union 合法) | ✅ raise discriminator mismatch |
+| `Setup.model_copy(update={"model_name": OTE})` 单字段改 | — | — | ✅ validate_assignment + model_validator raise |
+| Mypy 关闭 / `cast(Any, ...)` 绕过 layer 1 | — | ✅ 反序列化兜底 (discriminator) | ✅ 构造期兜底 |
+| 反序列化绕过 Layer 2（如手工 dict 构造）| — | — | ✅ Layer 3 兜底 |
+
+**结论**：W1-01 §17.4 directive 在 EntryModelProtocol v1 用 `typed Generic + Pydantic discriminated union + model_validator` **三层叠加** enforce。Layer 1 给开发者编译期反馈；Layer 2 给跨进程序列化保证；Layer 3 给运行期 fail-closed 兜底。任一单层失效不破 isolation；三层全失效才会让 cross-model leakage 进入 frozen Setup ledger — 概率工程上等于 0。
+
+#### 不选纯 typed Generic 的理由
+
+若仅用 Generic（不做 discriminated union + validator）：
+
+- Pydantic v2 反序列化 `Setup` from JSON 时，`specific_flags: F` 中的 `F` 是 erased TypeVar — Pydantic 不知道往哪个 sub-class deser。需要 fallback 到 `dict[str, Any]` + caller 自己 cast，与 W1-01 directive "schema 隔离" 精神冲突。
+- runtime_checkable Protocol 不校验 Generic 参数（per Python 标准）— `isinstance(obj, EntryModelProtocol)` 不 reject `EntryModelProtocol[OTESpecificFlags]` 的 detector 被传给只接 `EntryModelProtocol[UnicornSpecificFlags]` 的 caller。
+- 跨进程 audit_log / fixture 无法稳定回程反序列化（无 discriminator）。
+
+#### 不选纯 dict + validator 的理由
+
+若仅用 `specific_flags: dict[str, Any]` + 运行期 validator：
+
+- 每 detector 实施都要写 `assert "overlap_size_ticks" in d` / `if d.get("model_name") != "UNICORN": raise` 等手工校验，重复 + 易漂移。
+- mypy strict 对 dict[str, Any] 完全放行，无编译期反馈 — Generic 给的 "Unicorn detector 写不出 OTE specific_flags" 静态保证丢失。
+- 字段名 typo / 类型不一致 / extra 字段全靠运行期 catch，Decision #21 None 语义、frozen 不变量、`extra="forbid"` 都失锚。
+- IDE 对 specific_flags 字段无 autocomplete — DX 退化到 v0 之前。
+
+#### 与 W1-01 directive 的精神对齐核对
+
+W1-01 §17.4 directive 锁了三件事：
+
+1. 通用 SetupQualityFlags 不混 model-specific 字段 → ✅ spec §3.2 落实（仅保留 5 通用字段）。
+2. Model-specific 字段移入 `<Model>SpecificFlags` 子结构 → ✅ spec §4 落实（8 个 schema 从 SOP yaml traceable）。
+3. Setup / TradeCandidate.evidence 含 `quality: SetupQualityFlags + <model>_flags: <Model>SpecificFlags` → ✅ spec §3.3 / §3.4 落实（`Setup.specific_flags` 字段 + 三层 enforce）。
+
+**无 directive 与 EntryModelProtocol 设计冲突** — §3.4 仅澄清 *如何* enforce 而非 *是否* enforce；directive 已 Accepted by `INN-153`，本 spec 是该 directive 在 Protocol layer 的物理化，不需要新 CCR。CCR-0011 / CCR-0012 内容保持 v1 锁定不动。
 
 ---
 
