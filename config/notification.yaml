@@ -7,5 +7,22 @@ notification:
   urgency_routing:
     info:     [feishu]
     warning:  [feishu]
-    urgent:   [feishu]   # 含 @所有人
-    critical: [feishu]   # 含 @所有人 + 置顶
+    urgent:   [feishu]   # 文本前缀加 [URGENT]，v0 不调 Feishu @
+    critical: [feishu]   # 文本前缀加 [CRITICAL]，v0 不调 Feishu @
+
+  worker:
+    poll_interval_seconds: 1.0
+    batch_size: 32
+    claim_timeout_seconds: 300
+    parallelism: 1
+    backoff_seconds_table: [60, 300, 1800, 7200]
+
+  defaults:
+    max_retry_by_urgency:
+      info: 1
+      warning: 3
+      urgent: 4
+      critical: 6
+
+  dedup:
+    window_seconds_default: 86400
