@@ -313,14 +313,10 @@ def _lp_method_scan_closed_bars_batch(
             "price": "float64",
             "state": "string",
             "state_history_json": "string",
+            "swept_ts_ns": "Int64",
+            "swept_by_bar_close": "boolean",
         }
     )
-    df["swept_ts_ns"] = _pd.array([r["swept_ts_ns"] for r in rows], dtype="Int64")
-    df["swept_by_bar_close"] = _pd.array(
-        [r["swept_by_bar_close"] for r in rows], dtype="boolean"
-    )
-    # Re-sort after astype since column order changed.
-    df = df.sort_values("swing_idx").reset_index(drop=True)
     return df
 
 
