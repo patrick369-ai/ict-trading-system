@@ -1,0 +1,296 @@
+"""``ict-trader paper-run`` — main daemon entry point.
+
+Per ``docs/m2/cli_layer_contract.md`` §2.2 / §3.
+
+The Typer callback ``run(...)`` is the public entry point. It loads
+the runtime configuration, builds the daemon component handles via
+:func:`build_daemon_components` (which the integration tests
+monkey-patch), then drives the asyncio event loop through
+:func:`run_daemon`. ``run_daemon`` is the heart of the lifecycle: it
+composes all five lifespans inside an ``AsyncExitStack`` so reverse
+shutdown happens automatically, then awaits ``shutdown_event``.
+
+Unit tests cover :func:`run_daemon` with mock components; the Typer
+layer is exercised at the integration layer (``CliRunner`` +
+``--help``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from contextlib import AsyncExitStack
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import typer
+
+from ict_trader.cli import lifecycle as lifespan_mod
+from ict_trader.cli.config_loader import RuntimeConfig, load_runtime_config
+from ict_trader.cli.lifecycle import StartupError
+from ict_trader.cli.logging_bootstrap import bootstrap_logging
+from ict_trader.cli.signals import install_signal_handlers
+
+logger = logging.getLogger("ict_trader.cli.paper_run")
+
+
+@dataclass(frozen=True)
+class DaemonComponents:
+    """Pre-built handles passed into :func:`run_daemon`.
+
+    The CLI subcommand builds real instances; tests inject mocks.
+    Storage / scheduler / notification / bar pipeline / metrics_server /
+    health_server map 1:1 onto the lifespans in
+    :mod:`ict_trader.cli.lifecycle`.
+    """
+
+    storage: Any
+    scheduler: Any
+    notification_worker: Any | None
+    bar_pipeline_runner: Any | None
+    metrics_server: Any
+    health_server: Any
+
+
+async def run_daemon(
+    components: DaemonComponents,
+    *,
+    shutdown_event: asyncio.Event | None = None,
+    install_signals: bool = True,
+    fastapi_ready_timeout_seconds: float = 5.0,
+) -> int:
+    """Run the daemon until ``shutdown_event`` is set.
+
+    Composes the 5 component lifespans in spec order (storage →
+    scheduler → notification → bar pipeline → fastapi servers) inside
+    a single ``AsyncExitStack`` so shutdown reverses automatically. On
+    successful exit returns ``0``; startup failures bubble out as
+    :class:`StartupError` to be mapped by the Typer callback to exit
+    code ``1``.
+    """
+
+    if shutdown_event is None:
+        shutdown_event = asyncio.Event()
+    if install_signals:
+        install_signal_handlers(shutdown_event)
+
+    async with AsyncExitStack() as stack:
+        await stack.enter_async_context(
+            lifespan_mod.storage_lifespan(components.storage)
+        )
+        await stack.enter_async_context(
+            lifespan_mod.scheduler_lifespan(components.scheduler)
+        )
+        await stack.enter_async_context(
+            lifespan_mod.notification_lifespan(
+                components.notification_worker, optional=True
+            )
+        )
+        await stack.enter_async_context(
+            lifespan_mod.bar_pipeline_lifespan(components.bar_pipeline_runner)
+        )
+        await stack.enter_async_context(
+            lifespan_mod.fastapi_servers_lifespan(
+                components.metrics_server,
+                components.health_server,
+                ready_timeout_seconds=fastapi_ready_timeout_seconds,
+            )
+        )
+        logger.info("paper_run_daemon_ready")
+        await shutdown_event.wait()
+        logger.info("paper_run_shutdown_initiated")
+    logger.info("paper_run_shutdown_complete")
+    return 0
+
+
+def build_daemon_components(config: RuntimeConfig) -> DaemonComponents:
+    """Build real daemon component handles from the runtime config.
+
+    Kept module-level so the Typer callback can call it once and tests
+    can monkey-patch in mock builders. v0 wiring is intentionally
+    minimal — scheduler service and bar pipeline runner are placeholders
+    until INN-EXEC-S2 / INN-bar-pipeline-consumer land.
+    """
+
+    from ict_trader.storage.db import StorageEngine
+
+    storage = StorageEngine.from_config(config.storage)
+
+    scheduler = _build_scheduler_placeholder(config)
+    notification_worker = _try_build_notification_worker(config, storage)
+    bar_pipeline_runner = None  # placeholder per spec §1.2.11
+
+    metrics_server = _build_uvicorn_placeholder(
+        port=config.metrics_port, name="metrics"
+    )
+    health_server = _build_uvicorn_placeholder(
+        port=config.health_port, name="health"
+    )
+
+    return DaemonComponents(
+        storage=storage,
+        scheduler=scheduler,
+        notification_worker=notification_worker,
+        bar_pipeline_runner=bar_pipeline_runner,
+        metrics_server=metrics_server,
+        health_server=health_server,
+    )
+
+
+def _build_scheduler_placeholder(config: RuntimeConfig) -> Any:
+    """Best-effort scheduler placeholder until INN-EXEC-S2 lands ``AsyncIOSchedulerService``.
+
+    The CLI does not own scheduler service implementation — it only
+    requires a ``start()`` / ``shutdown(wait=...)`` async surface. Until
+    the real service is wired we return a no-op that satisfies the
+    lifespan contract; ``build_registry(deps)`` is still resolvable from
+    ``ict_trader.scheduler`` and will be used by the real service when it
+    lands.
+    """
+
+    class _NoopSchedulerService:
+        async def start(self) -> None:
+            logger.info("scheduler_placeholder_started — awaiting INN-EXEC-S2")
+
+        async def shutdown(self, *, wait: bool = True) -> None:
+            logger.info(
+                "scheduler_placeholder_shutdown wait=%s — awaiting INN-EXEC-S2", wait
+            )
+
+    return _NoopSchedulerService()
+
+
+def _try_build_notification_worker(
+    _config: RuntimeConfig, _storage: Any
+) -> Any | None:
+    """Try-import the notification worker; return None when missing.
+
+    Per spec §1.2.10 the worker import lives behind a try-except so the
+    daemon still boots while INN-LEAD-Notification is in flight.
+    """
+
+    try:
+        import importlib
+
+        worker_mod = importlib.import_module("ict_trader.notification.worker")
+    except ImportError as exc:
+        logger.warning(
+            "notification_worker_module_missing exc=%s", exc.__class__.__name__
+        )
+        return None
+
+    pg_queue_worker = getattr(worker_mod, "PgQueueWorker", None)
+    if pg_queue_worker is None:
+        logger.warning(
+            "notification_worker_class_missing — daemon continuing without queue drain"
+        )
+        return None
+
+    from_config = getattr(pg_queue_worker, "from_config", None)
+    if not callable(from_config):
+        logger.warning("notification_worker_factory_missing")
+        return None
+    try:
+        return from_config(_config, storage=_storage)
+    except Exception:
+        logger.exception("notification_worker_factory_failed")
+        return None
+
+
+def _build_uvicorn_placeholder(*, port: int, name: str) -> Any:
+    """Build a uvicorn server bound to ``port`` with a placeholder app.
+
+    The real FastAPI apps land in INN-EXEC-CLI2; this placeholder
+    returns a uvicorn ``Server`` instance with ``should_exit`` writable
+    and a 404-only ASGI app so ports are reserved at daemon startup. A
+    follow-up small PR will swap the apps for ``build_metrics_app`` /
+    ``build_health_app`` once CLI2 lands.
+    """
+
+    import uvicorn
+
+    async def _placeholder_app(scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            return
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 503,
+                "headers": [(b"content-type", b"text/plain")],
+            }
+        )
+        await send(
+            {
+                "type": "http.response.body",
+                "body": f"{name} app pending CLI2 wiring\n".encode(),
+            }
+        )
+
+    config = uvicorn.Config(
+        app=_placeholder_app,
+        host="0.0.0.0",
+        port=port,
+        log_config=None,
+        access_log=False,
+        loop="asyncio",
+        lifespan="off",
+        timeout_graceful_shutdown=2,
+    )
+    return uvicorn.Server(config)
+
+
+def run(
+    instrument: str = typer.Option(
+        "NQ", "--instrument", help="Instrument symbol (default NQ)."
+    ),
+    mode: str = typer.Option(
+        "paper-sim",
+        "--mode",
+        help="Execution mode (v0: paper-sim only).",
+    ),
+    config_dir: Path = typer.Option(
+        Path("config"),
+        "--config-dir",
+        help="Config directory containing system.yaml + schedule.yaml.",
+    ),
+) -> None:
+    """Run the production paper-trading daemon (single-process asyncio app).
+
+    Loads ``config/system.yaml`` + ``config/schedule.yaml``, builds the
+    daemon components, then drives the asyncio loop through the 5
+    component lifespans. SIGTERM / SIGINT triggers reverse shutdown
+    (FastAPI → bar pipeline → notification → scheduler → storage) per
+    spec §3.3.
+    """
+
+    if mode != "paper-sim":
+        raise typer.BadParameter(
+            f"--mode {mode!r} not supported in v0; only 'paper-sim' is wired",
+        )
+
+    config = load_runtime_config(config_dir)
+    bootstrap_logging(log_format=config.log_format)
+    logger.info(
+        "paper_run_starting instrument=%s mode=%s config_dir=%s",
+        instrument,
+        mode,
+        config.config_dir,
+    )
+
+    try:
+        components = build_daemon_components(config)
+    except Exception as exc:
+        logger.exception("paper_run_component_build_failed")
+        raise typer.Exit(code=1) from exc
+
+    try:
+        exit_code = asyncio.run(run_daemon(components))
+    except StartupError as exc:
+        logger.error("paper_run_startup_failed reason=%s", exc)
+        raise typer.Exit(code=1) from exc
+
+    raise typer.Exit(code=exit_code)
+
+
+__all__ = ["DaemonComponents", "build_daemon_components", "run", "run_daemon"]
