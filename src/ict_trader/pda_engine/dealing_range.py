@@ -46,6 +46,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from ..data_pipeline.models import Candle
+from ..market_structure.models import PriceZone
 from ._swings import SwingPoint, detect_swings
 from .base import PDAInputError
 from .models import (
@@ -194,18 +195,15 @@ class DealingRangeDetector:
 
         premium_zone = PremiumDiscountZone(
             quadrant=DealingRangeQuadrant.PREMIUM,
-            top=range_high,
-            bottom=equilibrium,
+            price_zone=PriceZone(top=range_high, bottom=equilibrium, ce=None),
         )
         discount_zone = PremiumDiscountZone(
             quadrant=DealingRangeQuadrant.DISCOUNT,
-            top=equilibrium,
-            bottom=range_low,
+            price_zone=PriceZone(top=equilibrium, bottom=range_low, ce=None),
         )
         equilibrium_zone = PremiumDiscountZone(
             quadrant=DealingRangeQuadrant.EQUILIBRIUM,
-            top=eq_top,
-            bottom=eq_bottom,
+            price_zone=PriceZone(top=eq_top, bottom=eq_bottom, ce=equilibrium),
         )
 
         formed_bar = bars[formed_idx]
@@ -215,11 +213,9 @@ class DealingRangeDetector:
             direction=direction,
             range_high_swing_idx=range_high_idx,
             range_high_swing_ts=bars[range_high_idx].ts_utc,
-            range_high=range_high,
             range_low_swing_idx=range_low_idx,
             range_low_swing_ts=bars[range_low_idx].ts_utc,
-            range_low=range_low,
-            equilibrium=equilibrium,
+            price_zone=PriceZone(top=range_high, bottom=range_low, ce=equilibrium),
             equilibrium_band_pct=self._config.equilibrium_band_pct,
             premium_zone=premium_zone,
             discount_zone=discount_zone,

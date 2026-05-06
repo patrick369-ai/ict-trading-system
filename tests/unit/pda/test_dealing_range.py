@@ -24,6 +24,7 @@ import pytest
 from pydantic import ValidationError
 
 from ict_trader.data_pipeline.models import Candle, Timeframe
+from ict_trader.market_structure.models import PriceZone
 from ict_trader.pda_engine import (
     DealingRange,
     DealingRangeConfig,
@@ -228,15 +229,24 @@ def test_t10_broken_on_close_below_range_low() -> None:
 
 
 def _premium(top: Decimal, bottom: Decimal) -> PremiumDiscountZone:
-    return PremiumDiscountZone(quadrant=DealingRangeQuadrant.PREMIUM, top=top, bottom=bottom)
+    return PremiumDiscountZone(
+        quadrant=DealingRangeQuadrant.PREMIUM,
+        price_zone=PriceZone(top=top, bottom=bottom, ce=None),
+    )
 
 
 def _discount(top: Decimal, bottom: Decimal) -> PremiumDiscountZone:
-    return PremiumDiscountZone(quadrant=DealingRangeQuadrant.DISCOUNT, top=top, bottom=bottom)
+    return PremiumDiscountZone(
+        quadrant=DealingRangeQuadrant.DISCOUNT,
+        price_zone=PriceZone(top=top, bottom=bottom, ce=None),
+    )
 
 
-def _eq(top: Decimal, bottom: Decimal) -> PremiumDiscountZone:
-    return PremiumDiscountZone(quadrant=DealingRangeQuadrant.EQUILIBRIUM, top=top, bottom=bottom)
+def _eq(top: Decimal, bottom: Decimal, mid: Decimal) -> PremiumDiscountZone:
+    return PremiumDiscountZone(
+        quadrant=DealingRangeQuadrant.EQUILIBRIUM,
+        price_zone=PriceZone(top=top, bottom=bottom, ce=mid),
+    )
 
 
 def _well_formed_dr(**overrides: object) -> DealingRange:
@@ -252,15 +262,15 @@ def _well_formed_dr(**overrides: object) -> DealingRange:
         "direction": FVGDirection.BULLISH,
         "range_high_swing_idx": 10,
         "range_high_swing_ts": _T0 + timedelta(minutes=50),
-        "range_high": range_high,
         "range_low_swing_idx": 5,
         "range_low_swing_ts": _T0 + timedelta(minutes=25),
-        "range_low": range_low,
-        "equilibrium": eq_mid,
+        "price_zone": PriceZone(top=range_high, bottom=range_low, ce=eq_mid),
         "equilibrium_band_pct": band_pct,
         "premium_zone": _premium(top=range_high, bottom=eq_mid),
         "discount_zone": _discount(top=eq_mid, bottom=range_low),
-        "equilibrium_zone": _eq(top=eq_mid + band_half, bottom=eq_mid - band_half),
+        "equilibrium_zone": _eq(
+            top=eq_mid + band_half, bottom=eq_mid - band_half, mid=eq_mid
+        ),
         "formed_ts": _T0 + timedelta(minutes=50),
     }
     base.update(overrides)
@@ -268,18 +278,19 @@ def _well_formed_dr(**overrides: object) -> DealingRange:
 
 
 def test_t11_validator_rejects_high_le_low() -> None:
-    """range_high must be strictly greater than range_low."""
-    with pytest.raises(ValidationError, match=r"range_high.*must be > range_low"):
-        _well_formed_dr(
-            range_high=Decimal("100"),
-            range_low=Decimal("100"),
-        )
+    """range_high must be strictly greater than range_low — enforced by PriceZone."""
+    with pytest.raises(ValidationError, match=r"PriceZone top.*must be > bottom"):
+        _well_formed_dr(price_zone=PriceZone(top=Decimal("100"), bottom=Decimal("100"), ce=None))
 
 
 def test_t12_validator_rejects_bad_equilibrium() -> None:
-    """equilibrium must equal (range_high + range_low) / 2."""
-    with pytest.raises(ValidationError, match=r"equilibrium.*must equal"):
-        _well_formed_dr(equilibrium=Decimal("105"))  # midpoint should be 110
+    """price_zone.ce must equal (range_high + range_low) / 2."""
+    with pytest.raises(ValidationError, match=r"price_zone.ce.*must equal"):
+        _well_formed_dr(
+            price_zone=PriceZone(
+                top=Decimal("120"), bottom=Decimal("100"), ce=Decimal("105")
+            )
+        )
 
 
 def test_t13_validator_rejects_band_pct_out_of_range() -> None:
@@ -313,19 +324,17 @@ def test_t16_validator_rejects_premium_zone_quadrant_mismatch() -> None:
         _well_formed_dr(
             premium_zone=PremiumDiscountZone(
                 quadrant=DealingRangeQuadrant.DISCOUNT,
-                top=Decimal("120"),
-                bottom=Decimal("110"),
+                price_zone=PriceZone(top=Decimal("120"), bottom=Decimal("110"), ce=None),
             )
         )
 
 
 def test_t17_validator_rejects_premium_discount_zone_top_le_bottom() -> None:
-    """PremiumDiscountZone enforces top > bottom (degenerate zone illegal)."""
-    with pytest.raises(ValidationError, match=r"top.*must be > bottom"):
+    """PriceZone enforces top > bottom — propagates via PremiumDiscountZone."""
+    with pytest.raises(ValidationError, match=r"PriceZone top.*must be > bottom"):
         PremiumDiscountZone(
             quadrant=DealingRangeQuadrant.PREMIUM,
-            top=Decimal("100"),
-            bottom=Decimal("100"),
+            price_zone=PriceZone(top=Decimal("100"), bottom=Decimal("100"), ce=None),
         )
 
 
@@ -438,7 +447,9 @@ def test_t29_backfill_quadrant_uses_dr_band_pct() -> None:
     # band_pct=0.25 → eq band = ±25% of 20 = 5 → EQ band [105, 115]
     dr = _well_formed_dr(
         equilibrium_band_pct=Decimal("0.25"),
-        equilibrium_zone=_eq(top=Decimal("115"), bottom=Decimal("105")),
+        equilibrium_zone=_eq(
+            top=Decimal("115"), bottom=Decimal("105"), mid=Decimal("110")
+        ),
     )
     # 113 is within [105, 115] now (was PREMIUM under 0.05 band)
     assert backfill_pdz_quadrant(Decimal("113"), dr) == DealingRangeQuadrant.EQUILIBRIUM
@@ -450,3 +461,37 @@ def test_t30_atom_minimalism_two_states_only() -> None:
     """Per atom_minimalism: state machine has exactly ACTIVE and BROKEN."""
     states = {s.value for s in DealingRangeState}
     assert states == {"active", "broken"}
+
+
+def test_t31_uses_shared_price_zone_pydantic() -> None:
+    """DealingRange + PremiumDiscountZone embed the shared market_structure.PriceZone.
+
+    Per PM coordination 2026-05-07 (alignment with W1-05 HTFPDAOverlap PR #109):
+    detector-layer atoms feeding ConfluenceEngine v0.2 LocationScore must
+    share one zone abstraction. This test asserts the embedded geometry
+    types are EXACTLY ``ict_trader.market_structure.models.PriceZone`` —
+    not a private copy.
+    """
+    dr = _well_formed_dr()
+    assert isinstance(dr.price_zone, PriceZone)
+    assert isinstance(dr.premium_zone.price_zone, PriceZone)
+    assert isinstance(dr.discount_zone.price_zone, PriceZone)
+    assert isinstance(dr.equilibrium_zone.price_zone, PriceZone)
+    # Range-level PriceZone records ce = equilibrium midpoint.
+    assert dr.price_zone.ce == dr.equilibrium
+    # Convenience accessors project the shared PriceZone faithfully.
+    assert dr.range_high == dr.price_zone.top
+    assert dr.range_low == dr.price_zone.bottom
+
+
+def test_t32_detector_emits_shared_price_zone() -> None:
+    """Detector-emitted DealingRange embeds market_structure.PriceZone instances."""
+    ranges = _det().scan_closed_bars(_bullish_leg())
+    assert ranges
+    r = ranges[0]
+    assert isinstance(r.price_zone, PriceZone)
+    assert isinstance(r.premium_zone.price_zone, PriceZone)
+    assert isinstance(r.discount_zone.price_zone, PriceZone)
+    assert isinstance(r.equilibrium_zone.price_zone, PriceZone)
+    # ce on the range-level PriceZone tracks the equilibrium midpoint.
+    assert r.price_zone.ce == (r.price_zone.top + r.price_zone.bottom) / Decimal(2)

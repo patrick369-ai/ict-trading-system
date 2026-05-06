@@ -2248,41 +2248,39 @@ class PremiumDiscountZone(BaseModel):
     """One quadrant of a DealingRange — value object (no own state machine).
 
     Embedded inside :class:`DealingRange` (premium_zone / discount_zone /
-    equilibrium_zone). Geometry is derived from the parent range and the
-    ``equilibrium_band_pct`` tolerance; this model exists so downstream
-    consumers (Confluence LocationScore, Entry Models) can carry a typed
-    "zone" without unpacking the parent range.
+    equilibrium_zone). Geometry is carried by the shared market_structure
+    :class:`PriceZone` (top / bottom / optional ce) — same Pydantic type
+    that W1-05 :class:`HTFPDAOverlap` uses, keeping detector-layer atoms
+    on a single zone abstraction.
 
     Per premium_discount.yaml zones field — three sibling quadrants share
     this shape; the ``quadrant`` discriminator distinguishes them.
 
-    Geometry constraint:
-        top > bottom (strict; equilibrium band has non-zero width when
-        band_pct > 0; premium/discount halves have positive size whenever
-        the parent range is non-degenerate).
+    Convenience accessors (``top`` / ``bottom`` / ``mid`` / ``size``) are
+    properties over ``price_zone``; downstream consumers can read either
+    the typed PriceZone or the bare Decimals without unpacking.
     """
 
-    model_config = ConfigDict(validate_assignment=True, frozen=True)
+    model_config = ConfigDict(frozen=True)
 
     quadrant: DealingRangeQuadrant
-    top: Decimal
-    bottom: Decimal
+    price_zone: PriceZone
 
-    @model_validator(mode="after")
-    def _validate_geometry(self) -> PremiumDiscountZone:
-        if self.top <= self.bottom:
-            raise ValueError(
-                f"PremiumDiscountZone top ({self.top}) must be > bottom ({self.bottom})"
-            )
-        return self
+    @property
+    def top(self) -> Decimal:
+        return self.price_zone.top
+
+    @property
+    def bottom(self) -> Decimal:
+        return self.price_zone.bottom
 
     @property
     def mid(self) -> Decimal:
-        return (self.top + self.bottom) / Decimal(2)
+        return (self.price_zone.top + self.price_zone.bottom) / Decimal(2)
 
     @property
     def size(self) -> Decimal:
-        return self.top - self.bottom
+        return self.price_zone.top - self.price_zone.bottom
 
 
 class DealingRange(BaseModel):
@@ -2307,7 +2305,14 @@ class DealingRange(BaseModel):
         - This atom does NOT re-detect swings — it composes over
           ``_swings.detect_swings`` (shared with OB / Structure / OTE).
 
-    Geometry (always range_high > range_low):
+    Geometry — shared :class:`PriceZone` (market_structure/models.py) carries
+    the full range as ``price_zone`` (top=range_high, bottom=range_low,
+    ce=equilibrium). The three quadrant sub-zones each wrap their own
+    PriceZone inside :class:`PremiumDiscountZone`. This matches W1-05
+    :class:`HTFPDAOverlap`'s ``price_zone`` field convention so detector-
+    layer atoms feeding ConfluenceEngine v0.2 LocationScore share one zone
+    abstraction (per PM coordination 2026-05-07).
+
         equilibrium       = (range_high + range_low) / 2
         band_half_height  = equilibrium_band_pct * (range_high - range_low)
         premium_zone      = [equilibrium,                       range_high]
@@ -2321,7 +2326,7 @@ class DealingRange(BaseModel):
         same swing pairs but never collide.
 
     Quality flags (Decision #21 — never reject formation):
-        equilibrium_band_pct: Decimal | None
+        equilibrium_band_pct: Decimal
             Half-width of the EQ neutral band as a fraction of range size
             (default 0.05 ⇒ ±5% around the 50% midpoint). yaml's
             ``eq_neutral_zone_ticks`` (default 5) is the tick-based
@@ -2331,6 +2336,10 @@ class DealingRange(BaseModel):
             On BROKEN: BULLISH = closed above range_high (premium expansion),
             BEARISH = closed below range_low (discount expansion).
         htf_aligned / in_killzone / at_htf_pda: Phase 5/7 backfill.
+
+    Convenience accessors (``range_high`` / ``range_low`` / ``equilibrium`` /
+    ``size`` / ``ce``) project the underlying PriceZone — kept as
+    properties so the canonical geometry lives in a single field.
     """
 
     model_config = ConfigDict(validate_assignment=True)
@@ -2343,19 +2352,18 @@ class DealingRange(BaseModel):
     # Source swing anchors (delegated to upstream _swings.detect_swings).
     range_high_swing_idx: int
     range_high_swing_ts: datetime
-    range_high: Decimal
-
     range_low_swing_idx: int
     range_low_swing_ts: datetime
-    range_low: Decimal
 
-    # Derived 50% midpoint (validated against (high+low)/2 below).
-    equilibrium: Decimal
+    # Shared market_structure PriceZone view of the full range
+    # (top=range_high, bottom=range_low, ce=equilibrium). Mirrors
+    # HTFPDAOverlap.price_zone naming for cross-atom consistency.
+    price_zone: PriceZone
 
     # Equilibrium neutral band width (fraction of range size).
     equilibrium_band_pct: Decimal
 
-    # Three embedded quadrant zones.
+    # Three embedded quadrant zones (each carries its own PriceZone).
     premium_zone: PremiumDiscountZone
     discount_zone: PremiumDiscountZone
     equilibrium_zone: PremiumDiscountZone
@@ -2377,16 +2385,17 @@ class DealingRange(BaseModel):
 
     @model_validator(mode="after")
     def _validate_geometry(self) -> DealingRange:
-        if self.range_high <= self.range_low:
+        # PriceZone validator already enforces top > bottom and ce in bounds;
+        # here we additionally lock ce = midpoint (DealingRange invariant).
+        if self.price_zone.ce is None:
             raise ValueError(
-                f"DealingRange range_high ({self.range_high}) must be > "
-                f"range_low ({self.range_low})"
+                "DealingRange.price_zone must set ce to the equilibrium midpoint"
             )
-        expected_eq = (self.range_high + self.range_low) / Decimal(2)
-        if self.equilibrium != expected_eq:
+        expected_eq = (self.price_zone.top + self.price_zone.bottom) / Decimal(2)
+        if self.price_zone.ce != expected_eq:
             raise ValueError(
-                f"equilibrium ({self.equilibrium}) must equal (range_high + range_low) / 2 "
-                f"({expected_eq})"
+                f"price_zone.ce ({self.price_zone.ce}) must equal "
+                f"(range_high + range_low) / 2 ({expected_eq})"
             )
         if self.equilibrium_band_pct <= Decimal("0") or self.equilibrium_band_pct >= Decimal(
             "0.5"
@@ -2395,7 +2404,10 @@ class DealingRange(BaseModel):
                 f"equilibrium_band_pct ({self.equilibrium_band_pct}) must be in (0, 0.5)"
             )
 
-        size = self.range_high - self.range_low
+        range_high = self.price_zone.top
+        range_low = self.price_zone.bottom
+        equilibrium = self.price_zone.ce
+        size = range_high - range_low
         band_half = self.equilibrium_band_pct * size
 
         # Premium quadrant = upper half [equilibrium, range_high].
@@ -2403,10 +2415,10 @@ class DealingRange(BaseModel):
             raise ValueError(
                 f"premium_zone.quadrant must be PREMIUM, got {self.premium_zone.quadrant.value}"
             )
-        if self.premium_zone.top != self.range_high or self.premium_zone.bottom != self.equilibrium:
+        if self.premium_zone.top != range_high or self.premium_zone.bottom != equilibrium:
             raise ValueError(
                 f"premium_zone bounds must equal [equilibrium, range_high] = "
-                f"[{self.equilibrium}, {self.range_high}], got "
+                f"[{equilibrium}, {range_high}], got "
                 f"[{self.premium_zone.bottom}, {self.premium_zone.top}]"
             )
 
@@ -2415,10 +2427,10 @@ class DealingRange(BaseModel):
             raise ValueError(
                 f"discount_zone.quadrant must be DISCOUNT, got {self.discount_zone.quadrant.value}"
             )
-        if self.discount_zone.top != self.equilibrium or self.discount_zone.bottom != self.range_low:
+        if self.discount_zone.top != equilibrium or self.discount_zone.bottom != range_low:
             raise ValueError(
                 f"discount_zone bounds must equal [range_low, equilibrium] = "
-                f"[{self.range_low}, {self.equilibrium}], got "
+                f"[{range_low}, {equilibrium}], got "
                 f"[{self.discount_zone.bottom}, {self.discount_zone.top}]"
             )
 
@@ -2428,8 +2440,8 @@ class DealingRange(BaseModel):
                 f"equilibrium_zone.quadrant must be EQUILIBRIUM, got "
                 f"{self.equilibrium_zone.quadrant.value}"
             )
-        expected_eq_top = self.equilibrium + band_half
-        expected_eq_bottom = self.equilibrium - band_half
+        expected_eq_top = equilibrium + band_half
+        expected_eq_bottom = equilibrium - band_half
         if (
             self.equilibrium_zone.top != expected_eq_top
             or self.equilibrium_zone.bottom != expected_eq_bottom
@@ -2482,8 +2494,26 @@ class DealingRange(BaseModel):
         return self
 
     @property
+    def range_high(self) -> Decimal:
+        """Upper anchor — alias for ``price_zone.top``."""
+        return self.price_zone.top
+
+    @property
+    def range_low(self) -> Decimal:
+        """Lower anchor — alias for ``price_zone.bottom``."""
+        return self.price_zone.bottom
+
+    @property
+    def equilibrium(self) -> Decimal:
+        """50% midpoint — alias for ``price_zone.ce`` (validator guarantees set)."""
+        ce = self.price_zone.ce
+        if ce is None:
+            return (self.price_zone.top + self.price_zone.bottom) / Decimal(2)
+        return ce
+
+    @property
     def size(self) -> Decimal:
-        return self.range_high - self.range_low
+        return self.price_zone.top - self.price_zone.bottom
 
     @property
     def ce(self) -> Decimal:
