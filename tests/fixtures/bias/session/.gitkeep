@@ -1,0 +1,3 @@
+# Session bias fixture set — wired when B2 (SessionBiasEngine) lands.
+# Critical fields locked: bias_direction, session.
+# Production target: ≥ 50 fixtures (same stratification as weekly).
