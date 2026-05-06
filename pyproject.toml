@@ -30,6 +30,7 @@ dependencies = [
     "asyncpg>=0.29",
     "alembic>=1.13",
     "pgvector>=0.2",
+    "prometheus-client>=0.20",
 ]
 
 [project.optional-dependencies]

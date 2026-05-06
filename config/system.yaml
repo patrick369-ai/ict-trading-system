@@ -13,8 +13,20 @@ system:
     key_prefix: "ict_trader:"
 
   storage:
-    type: sqlite
-    path: !env SQLITE_PATH
+    type: postgresql
+    host: localhost
+    port: 5432
+    database: ict_trader
+    user: ict_trader
+    password: !env POSTGRES_PASSWORD
+    database_url: !env DATABASE_URL    # optional override; takes precedence when set
+    pool:
+      pool_size: 5
+      max_overflow: 10
+      pool_timeout: 30                 # seconds
+      pool_recycle: 1800               # seconds; recycle idle connections after 30 min
+    alembic:
+      head_revision_required: true     # daemon startup verifies DB head matches code head
 
   health:
     heartbeat_interval_seconds: 60
