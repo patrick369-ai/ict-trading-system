@@ -62,9 +62,24 @@ class PositionSide(StrEnum):
 class BrokerCapabilities(BaseModel):
     """Declares which optional BrokerAdapter methods the concrete impl supports.
 
-    Phase 1 TV paper broker sets all three to False — modify_order, partial_close,
-    trailing_sl are not implementable via simple DOM automation and are deferred
-    to Phase 6 / Phase 13 (Tradovate). Callers MUST gate usage on these flags.
+    Phase 1 TV paper broker sets the original three to False — modify_order,
+    partial_close, trailing_sl are not implementable via simple DOM automation
+    and are deferred to Phase 6 / Phase 13 (Tradovate). Callers MUST gate usage
+    on these flags.
+
+    Phase 3+ adds three multi-instrument / concurrency descriptors so a Risk
+    Engine can size routing decisions before a place_order roundtrip:
+
+        ``supports_multi_instrument``  —  adapter can hold positions in more
+            than one symbol concurrently. Phase 3 paper-sim is True; Phase 1
+            TV-paper defaults to False because the live page is one symbol at
+            a time.
+        ``supports_concurrent_orders``  —  ``place_order`` is reentrant; two
+            concurrent calls do not race on the same UI dialog. Phase 3 paper-
+            sim is True; Phase 1 TV-paper defaults to False (callers serialize).
+        ``max_concurrent_positions``  —  hard cap on simultaneously open
+            positions (across all symbols). ``None`` means unlimited, which is
+            the paper-sim default; production adapters override.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -72,6 +87,9 @@ class BrokerCapabilities(BaseModel):
     supports_modify_order: bool = False
     supports_partial_close: bool = False
     supports_trailing_sl: bool = False
+    supports_multi_instrument: bool = False
+    supports_concurrent_orders: bool = False
+    max_concurrent_positions: int | None = None
 
 
 class Order(BaseModel):
@@ -173,3 +191,47 @@ class HealthStatus(BaseModel):
     adapter: str
     details: dict[str, Any] = Field(default_factory=dict)
     checked_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class PerSymbolPortfolio(BaseModel):
+    """Per-symbol breakdown row inside a ``PortfolioSummary``.
+
+    ``unrealized_pnl`` is in account currency (USD) when the adapter has a
+    last-mark price for the symbol, else ``Decimal(0)`` for a flat row.
+    ``risk_dollars`` is the sum of (``|entry - sl|`` * remaining_qty * point_value)
+    across the symbol's open legs — the dollar amount at risk if every active
+    SL fires simultaneously.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    symbol: str
+    side: PositionSide
+    qty: Decimal
+    avg_price: Decimal | None = None
+    last_price: Decimal | None = None
+    unrealized_pnl: Decimal = Decimal(0)
+    realized_pnl: Decimal = Decimal(0)
+    open_leg_count: int = 0
+    risk_dollars: Decimal = Decimal(0)
+
+
+class PortfolioSummary(BaseModel):
+    """Aggregate snapshot of all symbols held by a broker adapter.
+
+    M2 Phase-3 stub contract: the architecture-lead's W1-02 broker_layer_contract
+    will pin the canonical field set; until then, callers should treat
+    ``total_concurrent_risk_pct`` as ``None`` whenever ``account_equity`` is not
+    supplied to ``get_portfolio_summary``. Field names here are intentionally
+    minimal so a Risk Engine can pre-check before placing the next order.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    total_unrealized_pnl: Decimal = Decimal(0)
+    total_realized_pnl: Decimal = Decimal(0)
+    total_risk_dollars: Decimal = Decimal(0)
+    total_concurrent_risk_pct: Decimal | None = None
+    open_position_count: int = 0
+    per_symbol: dict[str, PerSymbolPortfolio] = Field(default_factory=dict)
+    snapshot_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
