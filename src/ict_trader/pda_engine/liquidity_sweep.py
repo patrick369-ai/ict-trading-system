@@ -369,17 +369,11 @@ def _ls_method_scan_closed_bars_batch(
             "swept_bar_low": "float64",
             "state": "string",
             "state_history_json": "string",
+            "had_reversal": "boolean",
+            "reversal_close_through_level": "boolean",
+            "reversal_bar_ts_ns": "Int64",
+            "swept_by_bar_close": "boolean",
         }
-    )
-    df["had_reversal"] = _pd.array([r["had_reversal"] for r in rows], dtype="boolean")
-    df["reversal_close_through_level"] = _pd.array(
-        [r["reversal_close_through_level"] for r in rows], dtype="boolean"
-    )
-    df["reversal_bar_ts_ns"] = _pd.array(
-        [r["reversal_bar_ts_ns"] for r in rows], dtype="Int64"
-    )
-    df["swept_by_bar_close"] = _pd.array(
-        [r["swept_by_bar_close"] for r in rows], dtype="boolean"
     )
     return df
 
