@@ -19,6 +19,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..data_pipeline.models import Timeframe
+from ..market_structure.models import EntityRef, PriceZone
 
 
 class FVGDirection(StrEnum):
@@ -2009,3 +2010,184 @@ class Inducement(BaseModel):
             data["swept_by_bar_close"] = swept_by_bar_close
             data["swept_within_n_bars"] = swept_within_n_bars
         return Inducement(**data)
+
+
+# ---------------------------------------------------------------------------
+# HTF PDA Multi-Timeframe Overlap (M2 INN-157 — Confluence v0.2 LocationScore input)
+# Per Decision #21 (geometry=identification, strength=quality flag),
+# Decision #27 Taxonomy v2.1 (派生 atom — htf_key_levels-class reference),
+# atom_minimalism (1 maximal cluster → 1 entity, no aggregation).
+# ---------------------------------------------------------------------------
+
+
+class HTFPDAOverlapState(StrEnum):
+    """HTF PDA multi-TF overlap lifecycle (atom_minimalism: 2 states only).
+
+    ACTIVE    — overlap formed; every member atom is still in its own active
+                set (FVG ACTIVE/TESTED, IFVG FORMED/ACTIVE/TESTED, OB ACTIVE/
+                TESTED, Breaker FORMED/TESTED).
+    CONSUMED  — at least one member atom has transitioned out of its active
+                set (mitigated / broken / inverted / validated terminal),
+                degrading the overlap (terminal).
+    """
+
+    ACTIVE = "active"
+    CONSUMED = "consumed"
+
+
+_HTF_PDA_OVERLAP_TRANSITIONS: dict[HTFPDAOverlapState, frozenset[HTFPDAOverlapState]] = {
+    HTFPDAOverlapState.ACTIVE: frozenset({HTFPDAOverlapState.CONSUMED}),
+    HTFPDAOverlapState.CONSUMED: frozenset(),
+}
+
+
+class IllegalHTFPDAOverlapTransitionError(ValueError):
+    """Tried to advance HTFPDAOverlap past terminal CONSUMED or skip."""
+
+
+class HTFPDAOverlap(BaseModel):
+    """HTF PDA multi-timeframe overlap — derived atom over PDA pool.
+
+    Composes over already-emitted PDA atoms (FVG / IFVG / OrderBlock /
+    BreakerBlock) across the M5 / M15 / H1 / H4 timeframe stack. Identifies
+    price regions where ≥2 distinct timeframes simultaneously hold an active
+    PDA — the canonical "HTF PDA stacking" condition that Confluence v0.2
+    LocationScore (max weight 0.30) consumes.
+
+    Atom minimalism (Patrick lock):
+        - Derived: this detector NEVER re-detects geometry — it consumes
+          upstream atom outputs and runs pure interval-intersection arithmetic
+        - 1 maximal common-intersection cluster → 1 HTFPDAOverlap entity
+          (subset clusters are subsumed; atom_minimalism §1)
+        - 2-state machine ACTIVE → CONSUMED only
+        - direction-agnostic (overlap is a price region, not a directional
+          setup); member atoms may carry their own directions independently
+
+    Formation:
+        Overlap zone is the COMMON intersection of all member atoms:
+            top    = min(member.top)
+            bottom = max(member.bottom)
+        Valid only when top > bottom (positive intersection) AND the cluster
+        spans ≥2 distinct timeframes from {M5, M15, H1, H4}. Same-timeframe
+        atom pairs do NOT contribute to the timeframe count (≥2 distinct TFs
+        is the only emit gate per issue spec).
+
+    Quality flags (Decision #21 — never reject formation):
+        overlap_strength: Decimal
+            Number of distinct timeframes participating (2 / 3 / 4). Drives
+            Confluence v0.2 LocationScore weight (M15+H1=2x; M15+H1+H4=3x).
+            Stored as Decimal so downstream Engine multipliers stay exact.
+        member_count: int
+            Total participating atoms (≥2). Reported separately because two
+            timeframes can stack multiple atoms each (e.g. M15 has FVG+OB
+            both intersecting the H1 OB).
+
+    State machine:
+        ACTIVE    — every member still active (verified by upstream pool)
+        CONSUMED  — ≥1 member exited active set; ``consumed_member_id`` records
+                    which member triggered the degradation (deterministic).
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    symbol: str
+
+    timeframes_overlapping: list[Timeframe]
+    price_zone: PriceZone
+
+    member_atom_refs: list[EntityRef]
+    member_count: int
+
+    formed_ts: datetime  # max(member.formation_ts) — the moment overlap completed.
+    overlap_strength: Decimal  # = Decimal(len(timeframes_overlapping))
+
+    state: HTFPDAOverlapState = HTFPDAOverlapState.ACTIVE
+    state_history: list[tuple[HTFPDAOverlapState, datetime]] = Field(default_factory=list)
+
+    consumed_ts: datetime | None = None
+    consumed_member_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _validate_membership(self) -> HTFPDAOverlap:
+        if len(self.timeframes_overlapping) < 2:
+            raise ValueError(
+                f"HTFPDAOverlap requires ≥2 distinct timeframes, "
+                f"got {len(self.timeframes_overlapping)}"
+            )
+        if len(set(self.timeframes_overlapping)) != len(self.timeframes_overlapping):
+            raise ValueError(
+                f"timeframes_overlapping must be deduplicated, got {self.timeframes_overlapping}"
+            )
+        if self.member_count < 2:
+            raise ValueError(f"HTFPDAOverlap requires ≥2 members, got {self.member_count}")
+        if len(self.member_atom_refs) != self.member_count:
+            raise ValueError(
+                f"member_atom_refs length ({len(self.member_atom_refs)}) "
+                f"!= member_count ({self.member_count})"
+            )
+        # Strength is the deterministic # of distinct TFs (issue spec lock).
+        expected_strength = Decimal(len(self.timeframes_overlapping))
+        if self.overlap_strength != expected_strength:
+            raise ValueError(
+                f"overlap_strength ({self.overlap_strength}) must equal "
+                f"# distinct timeframes ({expected_strength})"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_consumed_consistency(self) -> HTFPDAOverlap:
+        if self.state == HTFPDAOverlapState.CONSUMED:
+            if self.consumed_ts is None:
+                raise ValueError("state=CONSUMED requires consumed_ts to be set")
+            if self.consumed_member_id is None:
+                raise ValueError("state=CONSUMED requires consumed_member_id to be set")
+        else:
+            if self.consumed_ts is not None:
+                raise ValueError("state=ACTIVE forbids consumed_ts")
+            if self.consumed_member_id is not None:
+                raise ValueError("state=ACTIVE forbids consumed_member_id")
+        return self
+
+    @property
+    def top(self) -> Decimal:
+        return self.price_zone.top
+
+    @property
+    def bottom(self) -> Decimal:
+        return self.price_zone.bottom
+
+    @property
+    def size(self) -> Decimal:
+        return self.price_zone.top - self.price_zone.bottom
+
+    @staticmethod
+    def check_transition(old: HTFPDAOverlapState, new: HTFPDAOverlapState) -> None:
+        if old == new:
+            return
+        allowed = _HTF_PDA_OVERLAP_TRANSITIONS[old]
+        if new not in allowed:
+            raise IllegalHTFPDAOverlapTransitionError(
+                f"illegal HTFPDAOverlap transition {old.value} -> {new.value}; "
+                f"allowed from {old.value}: {sorted(s.value for s in allowed)}"
+            )
+
+    def transition(
+        self,
+        new: HTFPDAOverlapState,
+        ts: datetime,
+        *,
+        consumed_member_id: UUID | None = None,
+    ) -> HTFPDAOverlap:
+        self.check_transition(self.state, new)
+        if new == self.state:
+            return self
+        data = self.model_dump()
+        data["state"] = new
+        data["state_history"] = [*self.state_history, (new, ts)]
+        if new == HTFPDAOverlapState.CONSUMED:
+            if consumed_member_id is None:
+                raise ValueError("CONSUMED transition requires consumed_member_id")
+            data["consumed_ts"] = ts
+            data["consumed_member_id"] = consumed_member_id
+        return HTFPDAOverlap(**data)
