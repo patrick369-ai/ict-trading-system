@@ -2191,3 +2191,332 @@ class HTFPDAOverlap(BaseModel):
             data["consumed_ts"] = ts
             data["consumed_member_id"] = consumed_member_id
         return HTFPDAOverlap(**data)
+
+
+# ---------------------------------------------------------------------------
+# Dealing Range + Premium/Discount Zone (Sprint 2.x — INN-165)
+# Per knowledge/concepts/key_level/dealing_range.yaml + premium_discount.yaml.
+#     1 directional swing-leg (low↔high pair) → 1 DealingRange
+#     2-state machine ACTIVE → BROKEN (atom_minimalism)
+#     PremiumDiscountZone = one quadrant of the range (premium / equilibrium /
+#     discount), embedded as value objects on the DealingRange entity.
+# ---------------------------------------------------------------------------
+
+
+class DealingRangeQuadrant(StrEnum):
+    """Premium/Equilibrium/Discount classification of a price within a DealingRange.
+
+    Per premium_discount.yaml position_check + dealing_range.yaml key_levels:
+      ratio = (price - range_low) / (range_high - range_low)
+      |ratio - 0.5| <= equilibrium_band_pct  → EQUILIBRIUM (neutral / no edge)
+      ratio > 0.5 + band                     → PREMIUM (upper half; short bias)
+      ratio < 0.5 - band                     → DISCOUNT (lower half; long bias)
+    """
+
+    PREMIUM = "premium"
+    EQUILIBRIUM = "equilibrium"
+    DISCOUNT = "discount"
+
+
+class DealingRangeState(StrEnum):
+    """Dealing-range lifecycle (atom_minimalism: 2 states).
+
+    ACTIVE  — both anchor swings still bound the range; price within or
+              retesting equilibrium / quadrants.
+    BROKEN  — a closed bar has closed past ``range_high`` (premium_expansion)
+              or ``range_low`` (discount_expansion); range invalidated.
+              ``broken_side`` records which direction broke (BULLISH = above,
+              BEARISH = below); yaml's ``rebalance`` substate is deferred to
+              SOP-level Confluence flags.
+    """
+
+    ACTIVE = "active"
+    BROKEN = "broken"
+
+
+_DEALING_RANGE_TRANSITIONS: dict[DealingRangeState, frozenset[DealingRangeState]] = {
+    DealingRangeState.ACTIVE: frozenset({DealingRangeState.BROKEN}),
+    DealingRangeState.BROKEN: frozenset(),
+}
+
+
+class IllegalDealingRangeTransitionError(ValueError):
+    """Tried to advance DealingRange past terminal BROKEN or skip a state."""
+
+
+class PremiumDiscountZone(BaseModel):
+    """One quadrant of a DealingRange — value object (no own state machine).
+
+    Embedded inside :class:`DealingRange` (premium_zone / discount_zone /
+    equilibrium_zone). Geometry is derived from the parent range and the
+    ``equilibrium_band_pct`` tolerance; this model exists so downstream
+    consumers (Confluence LocationScore, Entry Models) can carry a typed
+    "zone" without unpacking the parent range.
+
+    Per premium_discount.yaml zones field — three sibling quadrants share
+    this shape; the ``quadrant`` discriminator distinguishes them.
+
+    Geometry constraint:
+        top > bottom (strict; equilibrium band has non-zero width when
+        band_pct > 0; premium/discount halves have positive size whenever
+        the parent range is non-degenerate).
+    """
+
+    model_config = ConfigDict(validate_assignment=True, frozen=True)
+
+    quadrant: DealingRangeQuadrant
+    top: Decimal
+    bottom: Decimal
+
+    @model_validator(mode="after")
+    def _validate_geometry(self) -> PremiumDiscountZone:
+        if self.top <= self.bottom:
+            raise ValueError(
+                f"PremiumDiscountZone top ({self.top}) must be > bottom ({self.bottom})"
+            )
+        return self
+
+    @property
+    def mid(self) -> Decimal:
+        return (self.top + self.bottom) / Decimal(2)
+
+    @property
+    def size(self) -> Decimal:
+        return self.top - self.bottom
+
+
+class DealingRange(BaseModel):
+    """Dealing Range — swing-anchored interval that defines the PD basis.
+
+    Per knowledge/concepts/key_level/dealing_range.yaml + premium_discount.yaml:
+        - Anchored by a most-recent opposite-direction swing pair (swing high
+          and swing low) detected upstream by ``_swings.detect_swings``.
+        - Defines the equilibrium (50% midpoint), premium half (50%-100%),
+          discount half (0%-50%), and a narrow equilibrium band around the
+          midpoint (`equilibrium_band_pct`, default 0.05).
+        - Direction (`FVGDirection`) records the leg that built the range:
+          BULLISH = low→high pair (range_low swing precedes range_high swing);
+          BEARISH = high→low pair (range_high swing precedes range_low swing).
+
+    Atom minimalism (Patrick lock):
+        - 1:1 (leg_start_swing, leg_end_swing) opposite pair → 1 DealingRange
+        - 2-state machine ACTIVE → BROKEN only
+        - yaml's ``premium_expansion`` / ``discount_expansion`` / ``rebalance``
+          subdivisions collapse into a single BROKEN terminal with a
+          ``broken_side`` flag (Decision #21 quality-flag pattern).
+        - This atom does NOT re-detect swings — it composes over
+          ``_swings.detect_swings`` (shared with OB / Structure / OTE).
+
+    Geometry (always range_high > range_low):
+        equilibrium       = (range_high + range_low) / 2
+        band_half_height  = equilibrium_band_pct * (range_high - range_low)
+        premium_zone      = [equilibrium,                       range_high]
+        discount_zone     = [range_low,                         equilibrium]
+        equilibrium_zone  = [equilibrium - band_half_height,    equilibrium + band_half_height]
+
+    Distinct from :class:`OTEZone`:
+        OTEZone covers a 62%-79% Fib retracement window (entry zone, narrow);
+        DealingRange covers the full interval and partitions it into halves
+        (overall PD bias / LocationScore quadrant input). Both consume the
+        same swing pairs but never collide.
+
+    Quality flags (Decision #21 — never reject formation):
+        equilibrium_band_pct: Decimal | None
+            Half-width of the EQ neutral band as a fraction of range size
+            (default 0.05 ⇒ ±5% around the 50% midpoint). yaml's
+            ``eq_neutral_zone_ticks`` (default 5) is the tick-based
+            counterpart; this model standardises on the fractional form to
+            stay symbol/instrument-agnostic.
+        broken_side: FVGDirection | None
+            On BROKEN: BULLISH = closed above range_high (premium expansion),
+            BEARISH = closed below range_low (discount expansion).
+        htf_aligned / in_killzone / at_htf_pda: Phase 5/7 backfill.
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    symbol: str
+    timeframe: Timeframe
+    direction: FVGDirection  # BULLISH = built bottom-up; BEARISH = built top-down
+
+    # Source swing anchors (delegated to upstream _swings.detect_swings).
+    range_high_swing_idx: int
+    range_high_swing_ts: datetime
+    range_high: Decimal
+
+    range_low_swing_idx: int
+    range_low_swing_ts: datetime
+    range_low: Decimal
+
+    # Derived 50% midpoint (validated against (high+low)/2 below).
+    equilibrium: Decimal
+
+    # Equilibrium neutral band width (fraction of range size).
+    equilibrium_band_pct: Decimal
+
+    # Three embedded quadrant zones.
+    premium_zone: PremiumDiscountZone
+    discount_zone: PremiumDiscountZone
+    equilibrium_zone: PremiumDiscountZone
+
+    # Range "formed" timestamp = the later swing's bar ts (cluster confirmed).
+    formed_ts: datetime
+
+    state: DealingRangeState = DealingRangeState.ACTIVE
+    state_history: list[tuple[DealingRangeState, datetime]] = Field(default_factory=list)
+
+    # Break evidence (None until BROKEN).
+    broken_ts: datetime | None = None
+    broken_side: FVGDirection | None = None
+
+    # Phase backfill flags.
+    htf_aligned: bool | None = None
+    in_killzone: bool | None = None
+    at_htf_pda: bool | None = None
+
+    @model_validator(mode="after")
+    def _validate_geometry(self) -> DealingRange:
+        if self.range_high <= self.range_low:
+            raise ValueError(
+                f"DealingRange range_high ({self.range_high}) must be > "
+                f"range_low ({self.range_low})"
+            )
+        expected_eq = (self.range_high + self.range_low) / Decimal(2)
+        if self.equilibrium != expected_eq:
+            raise ValueError(
+                f"equilibrium ({self.equilibrium}) must equal (range_high + range_low) / 2 "
+                f"({expected_eq})"
+            )
+        if self.equilibrium_band_pct <= Decimal("0") or self.equilibrium_band_pct >= Decimal(
+            "0.5"
+        ):
+            raise ValueError(
+                f"equilibrium_band_pct ({self.equilibrium_band_pct}) must be in (0, 0.5)"
+            )
+
+        size = self.range_high - self.range_low
+        band_half = self.equilibrium_band_pct * size
+
+        # Premium quadrant = upper half [equilibrium, range_high].
+        if self.premium_zone.quadrant != DealingRangeQuadrant.PREMIUM:
+            raise ValueError(
+                f"premium_zone.quadrant must be PREMIUM, got {self.premium_zone.quadrant.value}"
+            )
+        if self.premium_zone.top != self.range_high or self.premium_zone.bottom != self.equilibrium:
+            raise ValueError(
+                f"premium_zone bounds must equal [equilibrium, range_high] = "
+                f"[{self.equilibrium}, {self.range_high}], got "
+                f"[{self.premium_zone.bottom}, {self.premium_zone.top}]"
+            )
+
+        # Discount quadrant = lower half [range_low, equilibrium].
+        if self.discount_zone.quadrant != DealingRangeQuadrant.DISCOUNT:
+            raise ValueError(
+                f"discount_zone.quadrant must be DISCOUNT, got {self.discount_zone.quadrant.value}"
+            )
+        if self.discount_zone.top != self.equilibrium or self.discount_zone.bottom != self.range_low:
+            raise ValueError(
+                f"discount_zone bounds must equal [range_low, equilibrium] = "
+                f"[{self.range_low}, {self.equilibrium}], got "
+                f"[{self.discount_zone.bottom}, {self.discount_zone.top}]"
+            )
+
+        # Equilibrium band = [eq - band_half, eq + band_half].
+        if self.equilibrium_zone.quadrant != DealingRangeQuadrant.EQUILIBRIUM:
+            raise ValueError(
+                f"equilibrium_zone.quadrant must be EQUILIBRIUM, got "
+                f"{self.equilibrium_zone.quadrant.value}"
+            )
+        expected_eq_top = self.equilibrium + band_half
+        expected_eq_bottom = self.equilibrium - band_half
+        if (
+            self.equilibrium_zone.top != expected_eq_top
+            or self.equilibrium_zone.bottom != expected_eq_bottom
+        ):
+            raise ValueError(
+                f"equilibrium_zone bounds must equal [eq - {band_half}, eq + {band_half}] = "
+                f"[{expected_eq_bottom}, {expected_eq_top}], got "
+                f"[{self.equilibrium_zone.bottom}, {self.equilibrium_zone.top}]"
+            )
+
+        # Direction-leg consistency: BULLISH = low swing precedes high swing.
+        if self.direction == FVGDirection.BULLISH:
+            if self.range_low_swing_idx >= self.range_high_swing_idx:
+                raise ValueError(
+                    f"BULLISH DealingRange requires range_low_swing_idx "
+                    f"({self.range_low_swing_idx}) < range_high_swing_idx "
+                    f"({self.range_high_swing_idx})"
+                )
+            if self.formed_ts != self.range_high_swing_ts:
+                raise ValueError(
+                    f"BULLISH DealingRange formed_ts ({self.formed_ts}) must equal "
+                    f"range_high_swing_ts ({self.range_high_swing_ts})"
+                )
+        else:
+            if self.range_high_swing_idx >= self.range_low_swing_idx:
+                raise ValueError(
+                    f"BEARISH DealingRange requires range_high_swing_idx "
+                    f"({self.range_high_swing_idx}) < range_low_swing_idx "
+                    f"({self.range_low_swing_idx})"
+                )
+            if self.formed_ts != self.range_low_swing_ts:
+                raise ValueError(
+                    f"BEARISH DealingRange formed_ts ({self.formed_ts}) must equal "
+                    f"range_low_swing_ts ({self.range_low_swing_ts})"
+                )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_broken_consistency(self) -> DealingRange:
+        if self.state == DealingRangeState.BROKEN:
+            if self.broken_ts is None:
+                raise ValueError("state=BROKEN requires broken_ts to be set")
+            if self.broken_side is None:
+                raise ValueError("state=BROKEN requires broken_side to be set")
+        else:
+            if self.broken_ts is not None:
+                raise ValueError("state=ACTIVE forbids broken_ts")
+            if self.broken_side is not None:
+                raise ValueError("state=ACTIVE forbids broken_side")
+        return self
+
+    @property
+    def size(self) -> Decimal:
+        return self.range_high - self.range_low
+
+    @property
+    def ce(self) -> Decimal:
+        """Consequent Encroachment alias — equilibrium midpoint of the range."""
+        return self.equilibrium
+
+    @staticmethod
+    def check_transition(old: DealingRangeState, new: DealingRangeState) -> None:
+        if old == new:
+            return
+        allowed = _DEALING_RANGE_TRANSITIONS[old]
+        if new not in allowed:
+            raise IllegalDealingRangeTransitionError(
+                f"illegal DealingRange transition {old.value} -> {new.value}; "
+                f"allowed from {old.value}: {sorted(s.value for s in allowed)}"
+            )
+
+    def transition(
+        self,
+        new: DealingRangeState,
+        ts: datetime,
+        *,
+        broken_side: FVGDirection | None = None,
+    ) -> DealingRange:
+        self.check_transition(self.state, new)
+        if new == self.state:
+            return self
+        data = self.model_dump()
+        data["state"] = new
+        data["state_history"] = [*self.state_history, (new, ts)]
+        if new == DealingRangeState.BROKEN:
+            if broken_side is None:
+                raise ValueError("BROKEN transition requires broken_side")
+            data["broken_ts"] = ts
+            data["broken_side"] = broken_side
+        return DealingRange(**data)
