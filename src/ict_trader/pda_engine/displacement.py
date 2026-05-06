@@ -347,3 +347,136 @@ def _assert_single_series(bars: list[Candle]) -> None:
             raise PDAInputError(
                 f"bars[{i}] timeframe={b.timeframe.value} != expected {timeframe.value}"
             )
+
+
+# ---------------------------------------------------------------------------
+# Batch backend (M2 Stream B / INN-EXEC-B1b — append-only per spec §4.10)
+# ---------------------------------------------------------------------------
+
+import json as _json  # noqa: E402
+from typing import Any as _Any  # noqa: E402
+
+import numpy as _np  # noqa: E402
+import pandas as _pd  # type: ignore[import-untyped]  # noqa: E402
+
+
+def _disp_empty_df() -> _pd.DataFrame:
+    return _pd.DataFrame(
+        {
+            "symbol": _pd.Series(dtype="string"),
+            "timeframe": _pd.Series(dtype="string"),
+            "direction": _pd.Series(dtype="string"),
+            "anchor_ts_ns": _pd.Series(dtype="int64"),
+            "anchor_open": _pd.Series(dtype="float64"),
+            "displacement_bar_ts_ns": _pd.Series(dtype="int64"),
+            "displacement_bar_close": _pd.Series(dtype="float64"),
+            "state": _pd.Series(dtype="string"),
+            "state_history_json": _pd.Series(dtype="string"),
+        }
+    )
+
+
+def _disp_method_scan_closed_bars_batch(
+    self: DisplacementDetector,
+    arrays: dict[str, _Any],
+    **config_overrides: _Any,
+) -> _pd.DataFrame:
+    """Batch backend per ``docs/m2/pda_vectorization_contract.md`` §4.10.
+
+    Default-anchor mode (anchor = previous bar's open) mirroring streaming
+    ``find_validated`` / ``scan``. State propagation
+    (DETECTED → VALIDATED / FADED) computed via the same
+    ``validation_lookahead`` / ``validation_min_continuation_pct`` knobs.
+    """
+    cfg = self._config
+    lookahead = int(config_overrides.get("validation_lookahead", cfg.validation_lookahead))
+    min_cont_pct = float(
+        config_overrides.get("validation_min_continuation_pct", cfg.validation_min_continuation_pct)
+    )
+
+    open_a = _np.asarray(arrays["open"], dtype=_np.float64)
+    close_a = _np.asarray(arrays["close"], dtype=_np.float64)
+    ts_ns_a = _np.asarray(arrays["ts_utc_ns"], dtype=_np.int64)
+    n = int(close_a.shape[0])
+    if n < 2:
+        return _disp_empty_df()
+    symbol = str(arrays["symbol"])
+    timeframe_s = str(arrays["timeframe"])
+
+    rows: list[dict[str, _Any]] = []
+    for i in range(1, n):
+        prev_open = float(open_a[i - 1])
+        cur_close = float(close_a[i])
+
+        if cur_close > prev_open:
+            direction = "bullish"
+        elif cur_close < prev_open:
+            direction = "bearish"
+        else:
+            continue
+
+        anchor_open = prev_open
+        initial_distance = abs(cur_close - anchor_open)
+        target_distance = initial_distance * (1.0 + min_cont_pct)
+
+        state = "detected"
+        history: list[tuple[str, int]] = [(state, int(ts_ns_a[i]))]
+
+        end_idx = min(i + 1 + lookahead, n)
+        for j in range(i + 1, end_idx):
+            future_close = float(close_a[j])
+            # FADED: close crosses back past anchor in reverse direction.
+            if direction == "bullish":
+                reversed_cross = future_close < anchor_open
+            else:
+                reversed_cross = future_close > anchor_open
+            if reversed_cross:
+                state = "faded"
+                history.append((state, int(ts_ns_a[j])))
+                break
+            travelled = abs(future_close - anchor_open)
+            same_side = (
+                future_close > anchor_open
+                if direction == "bullish"
+                else future_close < anchor_open
+            )
+            if same_side and travelled >= target_distance:
+                state = "validated"
+                history.append((state, int(ts_ns_a[j])))
+                break
+
+        rows.append(
+            {
+                "symbol": symbol,
+                "timeframe": timeframe_s,
+                "direction": direction,
+                "anchor_ts_ns": int(ts_ns_a[i - 1]),
+                "anchor_open": anchor_open,
+                "displacement_bar_ts_ns": int(ts_ns_a[i]),
+                "displacement_bar_close": cur_close,
+                "state": state,
+                "state_history_json": _json.dumps(history),
+            }
+        )
+
+    if not rows:
+        return _disp_empty_df()
+
+    df = _pd.DataFrame(rows)
+    df = df.astype(
+        {
+            "symbol": "string",
+            "timeframe": "string",
+            "direction": "string",
+            "anchor_ts_ns": "int64",
+            "anchor_open": "float64",
+            "displacement_bar_ts_ns": "int64",
+            "displacement_bar_close": "float64",
+            "state": "string",
+            "state_history_json": "string",
+        }
+    )
+    return df
+
+
+DisplacementDetector.scan_closed_bars_batch = _disp_method_scan_closed_bars_batch  # type: ignore[attr-defined]

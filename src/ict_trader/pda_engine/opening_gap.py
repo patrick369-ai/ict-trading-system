@@ -168,3 +168,141 @@ def _assert_single_series(bars: list[Candle]) -> None:
             raise PDAInputError(
                 f"bars[{i}] timeframe={b.timeframe.value} != expected {timeframe.value}"
             )
+
+
+# ---------------------------------------------------------------------------
+# Batch backend (M2 Stream B / INN-EXEC-B1b — append-only per spec §4.13)
+# ---------------------------------------------------------------------------
+
+import json as _json  # noqa: E402
+from typing import Any as _Any  # noqa: E402
+
+import numpy as _np  # noqa: E402
+import pandas as _pd  # type: ignore[import-untyped]  # noqa: E402
+
+_NS_PER_SECOND = 1_000_000_000
+
+
+def _og_empty_df() -> _pd.DataFrame:
+    return _pd.DataFrame(
+        {
+            "symbol": _pd.Series(dtype="string"),
+            "timeframe": _pd.Series(dtype="string"),
+            "gap_type": _pd.Series(dtype="string"),
+            "direction": _pd.Series(dtype="string"),
+            "prev_close_ts_ns": _pd.Series(dtype="int64"),
+            "prev_close_price": _pd.Series(dtype="float64"),
+            "next_open_ts_ns": _pd.Series(dtype="int64"),
+            "next_open_price": _pd.Series(dtype="float64"),
+            "top": _pd.Series(dtype="float64"),
+            "bottom": _pd.Series(dtype="float64"),
+            "state": _pd.Series(dtype="string"),
+            "state_history_json": _pd.Series(dtype="string"),
+            "filled_ts_ns": _pd.array([], dtype="Int64"),
+            "filled_by_bar_close": _pd.array([], dtype="boolean"),
+        }
+    )
+
+
+def _og_method_scan_closed_bars_batch(
+    self: OpeningGapDetector,
+    arrays: dict[str, _Any],
+    **config_overrides: _Any,
+) -> _pd.DataFrame:
+    """Batch backend per ``docs/m2/pda_vectorization_contract.md`` §4.13.
+
+    Detects NWOG / NDOG via ``np.diff(ts_utc_ns)`` thresholds; emits when
+    ``prev_close != next_open``; advances ACTIVE → FILLED on first wick
+    overlap from ``i + 2`` onward (skip the gap-creating bar itself).
+    """
+    cfg = self._config
+    min_gap_seconds = int(config_overrides.get("min_gap_seconds", cfg.min_gap_seconds))
+    nwog_threshold_seconds = int(
+        config_overrides.get("nwog_threshold_seconds", cfg.nwog_threshold_seconds)
+    )
+
+    open_a = _np.asarray(arrays["open"], dtype=_np.float64)
+    high_a = _np.asarray(arrays["high"], dtype=_np.float64)
+    low_a = _np.asarray(arrays["low"], dtype=_np.float64)
+    close_a = _np.asarray(arrays["close"], dtype=_np.float64)
+    ts_ns_a = _np.asarray(arrays["ts_utc_ns"], dtype=_np.int64)
+    n = int(close_a.shape[0])
+    if n < 2:
+        return _og_empty_df()
+    symbol = str(arrays["symbol"])
+    timeframe_s = str(arrays["timeframe"])
+
+    rows: list[dict[str, _Any]] = []
+    for i in range(n - 1):
+        delta_seconds = int(ts_ns_a[i + 1] - ts_ns_a[i]) // _NS_PER_SECOND
+        if delta_seconds <= min_gap_seconds:
+            continue
+        prev_close = float(close_a[i])
+        next_open = float(open_a[i + 1])
+        if prev_close == next_open:
+            continue
+        gap_type = "nwog" if delta_seconds >= nwog_threshold_seconds else "ndog"
+        direction = "bullish" if next_open > prev_close else "bearish"
+        top = max(prev_close, next_open)
+        bottom = min(prev_close, next_open)
+
+        next_open_ts = int(ts_ns_a[i + 1])
+        state = "active"
+        history: list[tuple[str, int]] = [(state, next_open_ts)]
+        filled_ts: int | None = None
+        body_inside: bool | None = None
+        for j in range(i + 2, n):
+            if float(low_a[j]) <= top and float(high_a[j]) >= bottom:
+                filled_ts = int(ts_ns_a[j])
+                body_inside = bool(bottom <= float(close_a[j]) <= top)
+                state = "filled"
+                history.append((state, filled_ts))
+                break
+
+        rows.append(
+            {
+                "symbol": symbol,
+                "timeframe": timeframe_s,
+                "gap_type": gap_type,
+                "direction": direction,
+                "prev_close_ts_ns": int(ts_ns_a[i]),
+                "prev_close_price": prev_close,
+                "next_open_ts_ns": next_open_ts,
+                "next_open_price": next_open,
+                "top": top,
+                "bottom": bottom,
+                "state": state,
+                "state_history_json": _json.dumps(history),
+                "filled_ts_ns": filled_ts,
+                "filled_by_bar_close": body_inside,
+            }
+        )
+
+    if not rows:
+        return _og_empty_df()
+
+    df = _pd.DataFrame(rows)
+    df = df.astype(
+        {
+            "symbol": "string",
+            "timeframe": "string",
+            "gap_type": "string",
+            "direction": "string",
+            "prev_close_ts_ns": "int64",
+            "prev_close_price": "float64",
+            "next_open_ts_ns": "int64",
+            "next_open_price": "float64",
+            "top": "float64",
+            "bottom": "float64",
+            "state": "string",
+            "state_history_json": "string",
+        }
+    )
+    df["filled_ts_ns"] = _pd.array([r["filled_ts_ns"] for r in rows], dtype="Int64")
+    df["filled_by_bar_close"] = _pd.array(
+        [r["filled_by_bar_close"] for r in rows], dtype="boolean"
+    )
+    return df
+
+
+OpeningGapDetector.scan_closed_bars_batch = _og_method_scan_closed_bars_batch  # type: ignore[attr-defined]

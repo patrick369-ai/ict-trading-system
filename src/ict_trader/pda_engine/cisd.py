@@ -133,3 +133,82 @@ def _assert_single_series(ifvgs: list[IFVG]) -> None:
             raise PDAInputError(
                 f"ifvgs[{i}] timeframe={x.timeframe.value} != expected {timeframe.value}"
             )
+
+
+# ---------------------------------------------------------------------------
+# Batch backend (M2 Stream B / INN-EXEC-B1b — append-only per spec §4.9)
+# ---------------------------------------------------------------------------
+
+import json as _json  # noqa: E402
+from typing import Any as _Any  # noqa: E402
+
+import pandas as _pd  # type: ignore[import-untyped]  # noqa: E402
+
+
+def _cisd_empty_df() -> _pd.DataFrame:
+    return _pd.DataFrame(
+        {
+            "symbol": _pd.Series(dtype="string"),
+            "timeframe": _pd.Series(dtype="string"),
+            "direction": _pd.Series(dtype="string"),
+            "trigger_bar_ts_ns": _pd.Series(dtype="int64"),
+            "sensitive_price": _pd.Series(dtype="float64"),
+            "parent_ifvg_formed_ts_ns": _pd.Series(dtype="int64"),
+            "state": _pd.Series(dtype="string"),
+            "state_history_json": _pd.Series(dtype="string"),
+        }
+    )
+
+
+def _cisd_method_scan_closed_bars_batch(
+    self: CISDDetector,
+    ifvgs_batch: _pd.DataFrame,
+    **config_overrides: _Any,
+) -> _pd.DataFrame:
+    """Batch backend per ``docs/m2/pda_vectorization_contract.md`` §4.9.
+
+    1:1 IFVG → CISD row transform; sensitive_price = bottom for bullish CISD,
+    top for bearish CISD. State stays ``active`` (downstream Confluence
+    backfills CONFIRMED).
+    """
+    _ = self
+    _ = config_overrides
+    if ifvgs_batch.empty:
+        return _cisd_empty_df()
+
+    rows: list[dict[str, _Any]] = []
+    for _, ifvg in ifvgs_batch.iterrows():
+        direction = str(ifvg["direction"])
+        sensitive = float(ifvg["bottom"]) if direction == "bullish" else float(ifvg["top"])
+        formed_ts = int(ifvg["formed_ts_ns"])
+        rows.append(
+            {
+                "symbol": str(ifvg["symbol"]),
+                "timeframe": str(ifvg["timeframe"]),
+                "direction": direction,
+                "trigger_bar_ts_ns": formed_ts,
+                "sensitive_price": sensitive,
+                "parent_ifvg_formed_ts_ns": formed_ts,
+                "state": "active",
+                "state_history_json": _json.dumps([("active", formed_ts)]),
+            }
+        )
+
+    df = _pd.DataFrame(rows)
+    df = df.sort_values("trigger_bar_ts_ns").reset_index(drop=True)
+    df = df.astype(
+        {
+            "symbol": "string",
+            "timeframe": "string",
+            "direction": "string",
+            "trigger_bar_ts_ns": "int64",
+            "sensitive_price": "float64",
+            "parent_ifvg_formed_ts_ns": "int64",
+            "state": "string",
+            "state_history_json": "string",
+        }
+    )
+    return df
+
+
+CISDDetector.scan_closed_bars_batch = _cisd_method_scan_closed_bars_batch  # type: ignore[attr-defined]
