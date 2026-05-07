@@ -69,9 +69,10 @@ _ANTHROPIC_MODEL_MAP: dict[str, str] = {
 # ``deepseek-chat`` because DeepSeek's per-token price is already well
 # below Anthropic Haiku — splitting tier here yields no real savings.
 _DEEPSEEK_MODEL_MAP: dict[str, str] = {
-    "opus": "deepseek-reasoner",
-    "sonnet": "deepseek-chat",
-    "haiku": "deepseek-chat",
+    # Patrick 2026-05-07: 全 tier 切到 DeepSeek v4 pro (latest production model).
+    "opus": "deepseek-v4-pro",
+    "sonnet": "deepseek-v4-pro",
+    "haiku": "deepseek-v4-pro",
 }
 
 # Gemini fallback model — single tier for v0 (not per-routing).
