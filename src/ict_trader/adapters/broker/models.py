@@ -28,6 +28,7 @@ class OrderSide(StrEnum):
 class OrderType(StrEnum):
     LIMIT = "limit"
     MARKET = "market"
+    STOP_LIMIT = "stop_limit"
 
 
 class OrderStatus(StrEnum):

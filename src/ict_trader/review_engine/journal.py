@@ -37,7 +37,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ..bias_engine.daily import BiasDirection, ExpectedDayType
+from ..bias_engine.daily import BiasDirection
+from ..planning.models import DailyProfile
 from ..storage.models._compat import GUID, JSONB_VARIANT
 from ..storage.models.base import Base
 from .exceptions import ReviewPersistError
@@ -457,7 +458,7 @@ def _weekly_delta_to_jsonable(delta: WeeklyTrackingDelta) -> dict[str, Any]:
 
 def _weekly_delta_from_jsonable(payload: Mapping[str, Any]) -> WeeklyTrackingDelta:
     raw_profile = payload.get("matched_daily_profile")
-    profile = ExpectedDayType(raw_profile) if raw_profile is not None else None
+    profile = DailyProfile(raw_profile) if raw_profile is not None else None
     return WeeklyTrackingDelta(
         date=date_type.fromisoformat(str(payload["date"])),
         weekday=int(payload["weekday"]),
@@ -537,7 +538,7 @@ def _daily_row_to_report(row: DailyReviewORM) -> DailyReviewReport:
         primary_dol_hit=row.primary_dol_hit,
         dol_targets_achievement=dict(row.dol_targets_achievement or {}),
         matched_daily_profile=(
-            ExpectedDayType(matched_profile_raw)
+            DailyProfile(matched_profile_raw)
             if matched_profile_raw is not None
             else None
         ),

@@ -79,7 +79,7 @@ from ..planning.models import (
     SessionState,
     WeeklyProfile,
 )
-from .daily import BiasDirection, DailyBiasOutput, ExpectedDayType
+from .daily import BiasDirection, DailyBiasOutput
 from .intraday import (
     IntradayBiasOutput,
     MatchedDailyProfile,
@@ -193,26 +193,6 @@ _BIAS_TO_DIRECTION: dict[BiasDirection, Direction] = {
     BiasDirection.BEARISH: Direction.BEARISH,
     BiasDirection.NEUTRAL: Direction.NEUTRAL,
 }
-
-# Spec §3.3 — daily engine ``ExpectedDayType`` ↔ ``DailyProfile`` (T1..T8
-# + UNKNOWN). Daily uses ``T1_TREND_BULLISH`` / ``T7_RANGE_OR_INSIDE``
-# / ``T8_MIDDAY_REVERSAL`` whereas planning uses
-# ``T1_TREND_BULLISH_OLHC`` / ``T7_RANGE_OR_INSIDE_DAY`` /
-# ``T8_REVERSAL_DAY_MIDDAY_PIVOT``. Explicit mapping avoids the
-# reflection-based coercion (``DailyProfile(daily.expected_day_type.value)``)
-# from spec §7.4.6 quietly raising on the rename mismatch.
-_DAILY_EXPECTED_TO_PROFILE: dict[ExpectedDayType, DailyProfile] = {
-    ExpectedDayType.T1_TREND_BULLISH: DailyProfile.T1_TREND_BULLISH_OLHC,
-    ExpectedDayType.T2_TREND_BEARISH: DailyProfile.T2_TREND_BEARISH_OHLC,
-    ExpectedDayType.T3_NY_REVERSAL_BULLISH: DailyProfile.T3_NY_REVERSAL_BULLISH,
-    ExpectedDayType.T4_NY_REVERSAL_BEARISH: DailyProfile.T4_NY_REVERSAL_BEARISH,
-    ExpectedDayType.T5_NY_MANIPULATION_BULLISH: DailyProfile.T5_NY_MANIPULATION_BULLISH,
-    ExpectedDayType.T6_NY_MANIPULATION_BEARISH: DailyProfile.T6_NY_MANIPULATION_BEARISH,
-    ExpectedDayType.T7_RANGE_OR_INSIDE: DailyProfile.T7_RANGE_OR_INSIDE_DAY,
-    ExpectedDayType.T8_MIDDAY_REVERSAL: DailyProfile.T8_REVERSAL_DAY_MIDDAY_PIVOT,
-    ExpectedDayType.UNKNOWN: DailyProfile.UNKNOWN,
-}
-
 
 # Spec §6.5 — intraday ``MatchedDailyProfile`` x ``Direction`` →
 # ``DailyProfile``. ``NO_MATCH`` and ``NEUTRAL`` directions both map to
@@ -510,7 +490,7 @@ def _resolve_daily_profile(
     """
     if (
         daily is not None
-        and daily.expected_day_type == ExpectedDayType.T8_MIDDAY_REVERSAL
+        and daily.expected_day_type == DailyProfile.T8_REVERSAL_DAY_MIDDAY_PIVOT
     ):
         return DailyProfile.T8_REVERSAL_DAY_MIDDAY_PIVOT
 
@@ -519,8 +499,8 @@ def _resolve_daily_profile(
             intraday.matched_daily_profile, chosen_direction
         )
 
-    if daily is not None and daily.expected_day_type != ExpectedDayType.UNKNOWN:
-        return _DAILY_EXPECTED_TO_PROFILE.get(daily.expected_day_type, DailyProfile.UNKNOWN)
+    if daily is not None and daily.expected_day_type != DailyProfile.UNKNOWN:
+        return daily.expected_day_type
 
     if intraday is None and daily is None:
         return None
@@ -588,8 +568,8 @@ def _resolve_market_regime(
         return MarketRegime.NEWS_DRIVEN
 
     if daily is not None and daily.expected_day_type in {
-        ExpectedDayType.T1_TREND_BULLISH,
-        ExpectedDayType.T2_TREND_BEARISH,
+        DailyProfile.T1_TREND_BULLISH_OLHC,
+        DailyProfile.T2_TREND_BEARISH_OHLC,
     }:
         if weekly is not None:
             if weekly.current_price_position == WeeklyPricePosition.PREMIUM:
@@ -602,7 +582,7 @@ def _resolve_market_regime(
                 return MarketRegime.TRENDING
         return MarketRegime.TRENDING
 
-    if daily is not None and daily.expected_day_type == ExpectedDayType.T7_RANGE_OR_INSIDE:
+    if daily is not None and daily.expected_day_type == DailyProfile.T7_RANGE_OR_INSIDE_DAY:
         return MarketRegime.RANGING
 
     return MarketRegime.UNKNOWN
@@ -1044,7 +1024,6 @@ class _Internals:
     gather_invalidation_notes = staticmethod(_gather_invalidation_notes)
     gather_engine_warnings = staticmethod(_gather_engine_warnings)
     engine_versions = staticmethod(_engine_versions)
-    daily_expected_to_profile = _DAILY_EXPECTED_TO_PROFILE
     bias_direction_map = _BIAS_TO_DIRECTION
     default_priority_order = _DEFAULT_PRIORITY_ORDER
     default_min_directional_confidence = _DEFAULT_MIN_DIRECTIONAL_CONFIDENCE

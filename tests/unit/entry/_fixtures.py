@@ -14,7 +14,6 @@ from uuid import UUID, uuid4
 from ict_trader.bias_engine.daily import (
     BiasDirection,
     DailyBiasOutput,
-    ExpectedDayType,
 )
 from ict_trader.data_pipeline.models import Timeframe
 from ict_trader.entry_engine.base import AtomSnapshot
@@ -50,6 +49,7 @@ from ict_trader.pda_engine.models import (
     StructureEventState,
     StructureEventType,
 )
+from ict_trader.planning.models import DailyProfile
 from ict_trader.time_engine.models import (
     InstrumentClass,
     KillzoneTier,
@@ -542,5 +542,5 @@ def daily_bias(
         draw_on_liquidity_target=dol,
         pdh_level=pdh,
         pdl_level=pdl,
-        expected_day_type=ExpectedDayType.T1_TREND_BULLISH,
+        expected_day_type=DailyProfile.T1_TREND_BULLISH_OLHC,
     )

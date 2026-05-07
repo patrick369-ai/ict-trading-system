@@ -5,11 +5,11 @@
   "daily_bias": {
     "bias_direction": "BULLISH",
     "confidence": 0.65,
-    "narrative_reason": "Synthetic seed — daily BULLISH T1_TREND_BULLISH; PDL 19115.25 swept Friday NY AM, draw shifts to BSL 19250.00; weekly bullish (+0.20), no high-impact news (+0.05). Capped 0.65 due to no DXY confirmation yet.",
+    "narrative_reason": "Synthetic seed — daily BULLISH T1_TREND_BULLISH_OLHC; PDL 19115.25 swept Friday NY AM, draw shifts to BSL 19250.00; weekly bullish (+0.20), no high-impact news (+0.05). Capped 0.65 due to no DXY confirmation yet.",
     "draw_on_liquidity_target": "19250.00",
     "pdh_level": "19245.50",
     "pdl_level": "19115.25",
-    "expected_day_type": "T1_TREND_BULLISH",
+    "expected_day_type": "T1_TREND_BULLISH_OLHC",
     "warnings": []
   },
   "weekly_bias": null,

@@ -8,7 +8,7 @@
   "model_at_record": "deepseek-chat",
   "recorded_at": "2026-05-07T00:00:00+00:00",
   "recorded_by": "ict-qa-replay",
-  "raw_text": "{\n  \"bias_direction\": \"BULLISH\",\n  \"confidence\": 0.65,\n  \"narrative_reason\": \"TRIGGER: PDL 19115.25 swept yesterday in NY AM, draw shifts to BSL at 19250.00; nearest active D1 pool. QUALITY: weekly bias bullish (+0.20), no high-impact news (+0.05). Capped at 0.65 due to no DXY confirmation yet.\",\n  \"draw_on_liquidity_target\": \"19250.00\",\n  \"pdh_level\": \"19245.50\",\n  \"pdl_level\": \"19115.25\",\n  \"expected_day_type\": \"T1_TREND_BULLISH\",\n  \"warnings\": []\n}",
+  "raw_text": "{\n  \"bias_direction\": \"BULLISH\",\n  \"confidence\": 0.65,\n  \"narrative_reason\": \"TRIGGER: PDL 19115.25 swept yesterday in NY AM, draw shifts to BSL at 19250.00; nearest active D1 pool. QUALITY: weekly bias bullish (+0.20), no high-impact news (+0.05). Capped at 0.65 due to no DXY confirmation yet.\",\n  \"draw_on_liquidity_target\": \"19250.00\",\n  \"pdh_level\": \"19245.50\",\n  \"pdl_level\": \"19115.25\",\n  \"expected_day_type\": \"T1_TREND_BULLISH_OLHC\",\n  \"warnings\": []\n}",
   "input_tokens_at_record": 1820,
   "output_tokens_at_record": 410,
   "sanitization_notes": [
