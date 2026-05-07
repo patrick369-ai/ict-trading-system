@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import typer
 
+from ict_trader.cli import import_tool as import_tool_cmd
 from ict_trader.cli.commands import (
     bias as bias_cmd,
 )
@@ -44,6 +45,7 @@ app.command("replay")(replay_cmd.run)
 app.command("status")(status_cmd.run)
 app.command("bias")(bias_cmd.run)
 app.command("db-init")(db_init_cmd.run)
+app.command("replay-import")(import_tool_cmd.run)
 
 
 def main() -> None:

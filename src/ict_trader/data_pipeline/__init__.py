@@ -2,6 +2,21 @@
 
 from .aggregator import AggregationError, aggregate_batch, bucket_start, update_realtime
 from .models import Candle, CandleSeries, OHLCVQuery, Timeframe
+from .recorded_live_source import (
+    AcceleratedPacing,
+    AsFastAsPossiblePacing,
+    CandleRangeFetcher,
+    ClosedBarSource,
+    PacingClock,
+    RealPacingClock,
+    RealTimePacing,
+    RecordedLiveCandleSource,
+    RecordedLiveDataError,
+    RecordedLivePacing,
+    RecordedLiveReplayConfig,
+    ReplayControl,
+    build_recorded_live_source,
+)
 from .source.base import (
     DataSource,
     DataSourceConnectionError,
@@ -42,10 +57,14 @@ from .source.tv_mcp import RealtimePollConfig, TVMCPDataSource
 from .storage.parquet import ParquetStore
 
 __all__ = [
+    "AcceleratedPacing",
     "AggregationError",
+    "AsFastAsPossiblePacing",
     "Candle",
+    "CandleRangeFetcher",
     "CandleSeries",
     "ClosedBarFailurePolicy",
+    "ClosedBarSource",
     "ClosedBarSourceError",
     "ClosedBarSourceStep",
     "ClosedBarSourceStream",
@@ -62,13 +81,21 @@ __all__ = [
     "LocalHistoricalReplayBar",
     "LocalReplayCandleFixtureSource",
     "OHLCVQuery",
+    "PacingClock",
     "ParquetStore",
+    "RealPacingClock",
+    "RealTimePacing",
     "RealtimePollConfig",
     "RecordedExternalCandleDataset",
     "RecordedExternalCandleSource",
     "RecordedExternalDataError",
     "RecordedExternalDatasetNotFoundError",
+    "RecordedLiveCandleSource",
+    "RecordedLiveDataError",
+    "RecordedLivePacing",
+    "RecordedLiveReplayConfig",
     "ReplayCandleFixture",
+    "ReplayControl",
     "ReplayFixtureScenarioNotFoundError",
     "ReplayFixtureSourceError",
     "TVMCPDataSource",
@@ -76,6 +103,7 @@ __all__ = [
     "aggregate_batch",
     "async_iter_closed_bar_source_steps_from_candles",
     "bucket_start",
+    "build_recorded_live_source",
     "closed_bar_as_of",
     "iter_closed_bar_source_steps_from_candles",
     "update_realtime",
