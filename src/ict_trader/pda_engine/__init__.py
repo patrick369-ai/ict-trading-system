@@ -13,6 +13,7 @@ Displacement detector pulled forward from Phase 4 (Decision #23).
     详见 docs/PINE_TO_PYTHON_METHODOLOGY.md + docs/PINE_INDICATOR_INVENTORY.md。
 """
 
+from .amd_phase import AMDCycleAnchor, AMDPhaseConfig, AMDPhaseDetector
 from .base import PDADetector, PDAError, PDAInputError
 from .bpr import BPRConfig, BPRDetector
 from .breaker import BreakerConfig, BreakerDetector
@@ -48,6 +49,8 @@ from .models import (
     CISD,
     FVG,
     IFVG,
+    AMDPhase,
+    AMDPhaseState,
     BPRState,
     BreakerBlock,
     BreakerState,
@@ -64,6 +67,7 @@ from .models import (
     HTFPDAOverlap,
     HTFPDAOverlapState,
     IFVGState,
+    IllegalAMDPhaseTransitionError,
     IllegalBPRTransitionError,
     IllegalBreakerTransitionError,
     IllegalCISDTransitionError,
@@ -118,6 +122,11 @@ __all__ = [
     "CISD",
     "FVG",
     "IFVG",
+    "AMDCycleAnchor",
+    "AMDPhase",
+    "AMDPhaseConfig",
+    "AMDPhaseDetector",
+    "AMDPhaseState",
     "BPRConfig",
     "BPRDetector",
     "BPRState",
@@ -156,6 +165,7 @@ __all__ = [
     "IFVGConfig",
     "IFVGDetector",
     "IFVGState",
+    "IllegalAMDPhaseTransitionError",
     "IllegalBPRTransitionError",
     "IllegalBreakerTransitionError",
     "IllegalCISDTransitionError",
@@ -215,7 +225,7 @@ __all__ = [
     "StructureEventType",
     "backfill_breaker_mss_confirmed",
     "backfill_htf_aligned",
-    "backfill_pdz_quadrant",
     "backfill_ob_formation_type",
+    "backfill_pdz_quadrant",
     "filter_active_pool",
 ]

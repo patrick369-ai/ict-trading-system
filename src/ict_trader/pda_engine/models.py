@@ -2837,3 +2837,349 @@ class DealingRange(BaseModel):
             data["broken_ts"] = ts
             data["broken_side"] = broken_side
         return DealingRange(**data)
+
+
+# ---------------------------------------------------------------------------
+# Power of 3 — AMD Phase Tracking (M2 INN-188)
+# Per knowledge/concepts/narrative/power_of_3_amd.yaml v1.0:
+#     1 cycle anchor → 1 AMDPhase entity
+#     3-state machine ACCUMULATION → MANIPULATION → DISTRIBUTION (linear,
+#     no rollback) — extends atom_minimalism's 2-state default to honour
+#     ICT's canonical three-phase definition.
+# ---------------------------------------------------------------------------
+
+
+class AMDPhaseState(StrEnum):
+    """Power of 3 AMD-cycle lifecycle (3 states, linear).
+
+    ACCUMULATION  — anchor + ``accumulation_lookback_bars`` of bars已收;
+                    acc_high / acc_low 已确立;Judas Swing 尚未观察到。
+    MANIPULATION  — Judas Swing 已观察 (BULLISH cycle: bar.low < acc_low and
+                    bar.close >= acc_low;BEARISH cycle: bar.high > acc_high
+                    and bar.close <= acc_high)。distribution 尚未触发。
+    DISTRIBUTION  — 真实方向已展开 (BULLISH: bar.close > acc_high;BEARISH:
+                    bar.close < acc_low) — terminal。
+    """
+
+    ACCUMULATION = "accumulation"
+    MANIPULATION = "manipulation"
+    DISTRIBUTION = "distribution"
+
+
+_AMD_PHASE_TRANSITIONS: dict[AMDPhaseState, frozenset[AMDPhaseState]] = {
+    AMDPhaseState.ACCUMULATION: frozenset({AMDPhaseState.MANIPULATION}),
+    AMDPhaseState.MANIPULATION: frozenset({AMDPhaseState.DISTRIBUTION}),
+    AMDPhaseState.DISTRIBUTION: frozenset(),
+}
+
+
+class IllegalAMDPhaseTransitionError(ValueError):
+    """Tried to advance an AMDPhase along an illegal A→M→D edge."""
+
+
+class AMDPhase(BaseModel):
+    """ICT canonical Power of 3 (Accumulation → Manipulation → Distribution) cycle.
+
+    Per knowledge/concepts/narrative/power_of_3_amd.yaml v1.0 — detector-spec
+    投影 of POWER_OF_3 narrative concept (CLASSIC_AMD variant only;intraday
+    Morning-Lunch-PM 版交给 narrative engine 直接消费 power_of_3.yaml)。
+
+    Direction convention:
+        ``direction`` = cycle 真实分发方向 = HTF bias (上游 anchor 提供):
+            BULLISH → 真实方向上行;Manipulation 是 downside Judas (扫 acc_low)
+                      Distribution = 后续 bar.close > acc_high
+            BEARISH → 真实方向下行;Manipulation 是 upside Judas (扫 acc_high)
+                      Distribution = 后续 bar.close < acc_low
+
+    Geometry (hard rule — Decision #21 identification layer):
+        - acc_high > acc_low (区间不退化)
+        - cycle_anchor_idx <= accumulation_end_idx;且 accumulation_end_idx -
+          cycle_anchor_idx >= 1 (至少一根 closed bar 进 accumulation 窗)
+        - 当 state >= MANIPULATION:
+            BULLISH: manipulation_extreme_price < acc_low
+            BEARISH: manipulation_extreme_price > acc_high
+            manipulation_idx > accumulation_end_idx
+        - 当 state == DISTRIBUTION:
+            BULLISH: distribution_trigger_close > acc_high
+            BEARISH: distribution_trigger_close < acc_low
+            distribution_idx > manipulation_idx
+
+    State machine (A → M → D linear; 无回退;DISTRIBUTION = terminal):
+        ACCUMULATION — acc 区间确立,Judas 未发生
+        MANIPULATION — Judas Swing 已观察,distribution 未发生
+        DISTRIBUTION — 真实方向 close-through 已观察,terminal
+
+    Quality flags (Decision #21 — never reject formation):
+        accumulation_range_size: Decimal | None
+            acc_high - acc_low,detector inline 填充。
+        manipulation_depth: Decimal | None
+            仅 MANIPULATION+ 后填充。BULLISH = acc_low - manipulation_extreme;
+            BEARISH = manipulation_extreme - acc_high (> 0)。
+        manipulation_to_distribution_bars: int | None
+            仅 DISTRIBUTION 后填充。manipulation idx → distribution idx 间距 (> 0)。
+        distribution_within_n_bars: int | None
+            仅 DISTRIBUTION 后填充。accumulation_end_idx → distribution idx 间距 (> 0)。
+        htf_aligned / in_killzone: Phase 5/7 backfill。
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    symbol: str
+    timeframe: Timeframe
+    direction: FVGDirection  # HTF bias direction = real distribution direction
+
+    # Cycle anchor (上游 time engine 决定 anchor 语义)
+    cycle_anchor_idx: int
+    cycle_anchor_ts: datetime
+
+    # Accumulation range (已在 acc 窗结束时确立)
+    acc_high: Decimal
+    acc_high_idx: int
+    acc_high_ts: datetime
+    acc_low: Decimal
+    acc_low_idx: int
+    acc_low_ts: datetime
+    accumulation_end_idx: int  # last bar of acc lookback window
+    accumulation_end_ts: datetime
+
+    state: AMDPhaseState = AMDPhaseState.ACCUMULATION
+    state_history: list[tuple[AMDPhaseState, datetime]] = Field(default_factory=list)
+
+    # Manipulation evidence (None until MANIPULATION+).
+    manipulation_idx: int | None = None
+    manipulation_ts: datetime | None = None
+    manipulation_extreme_price: Decimal | None = None
+    manipulation_close: Decimal | None = None
+
+    # Distribution evidence (None until DISTRIBUTION).
+    distribution_idx: int | None = None
+    distribution_ts: datetime | None = None
+    distribution_trigger_close: Decimal | None = None
+
+    # Quality flags (Decision #21).
+    accumulation_range_size: Decimal | None = None  # detector-inline
+    manipulation_depth: Decimal | None = None  # detector-inline (MANIPULATION+)
+    manipulation_to_distribution_bars: int | None = None  # detector-inline (DISTRIBUTION)
+    distribution_within_n_bars: int | None = None  # detector-inline (DISTRIBUTION)
+    htf_aligned: bool | None = None  # Phase 7 Bias backfill
+    in_killzone: bool | None = None  # Phase 5 time engine backfill
+
+    @model_validator(mode="after")
+    def _validate_accumulation_geometry(self) -> AMDPhase:
+        if self.acc_high <= self.acc_low:
+            raise ValueError(
+                f"acc_high ({self.acc_high}) must be > acc_low ({self.acc_low}); "
+                f"degenerate accumulation range"
+            )
+        if self.accumulation_end_idx < self.cycle_anchor_idx:
+            raise ValueError(
+                f"accumulation_end_idx ({self.accumulation_end_idx}) must be >= "
+                f"cycle_anchor_idx ({self.cycle_anchor_idx})"
+            )
+        if self.accumulation_end_idx - self.cycle_anchor_idx < 1:
+            raise ValueError(
+                f"accumulation_end_idx - cycle_anchor_idx ({self.accumulation_end_idx - self.cycle_anchor_idx}) "
+                f"must be >= 1 (at least one closed bar in the accumulation window)"
+            )
+        if self.acc_high_idx < self.cycle_anchor_idx or self.acc_high_idx > self.accumulation_end_idx:
+            raise ValueError(
+                f"acc_high_idx ({self.acc_high_idx}) must lie within "
+                f"[cycle_anchor_idx ({self.cycle_anchor_idx}), accumulation_end_idx "
+                f"({self.accumulation_end_idx})]"
+            )
+        if self.acc_low_idx < self.cycle_anchor_idx or self.acc_low_idx > self.accumulation_end_idx:
+            raise ValueError(
+                f"acc_low_idx ({self.acc_low_idx}) must lie within "
+                f"[cycle_anchor_idx ({self.cycle_anchor_idx}), accumulation_end_idx "
+                f"({self.accumulation_end_idx})]"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_manipulation_consistency(self) -> AMDPhase:
+        manipulation_fields = (
+            self.manipulation_idx,
+            self.manipulation_ts,
+            self.manipulation_extreme_price,
+            self.manipulation_close,
+        )
+        if self.state in (AMDPhaseState.MANIPULATION, AMDPhaseState.DISTRIBUTION):
+            if any(f is None for f in manipulation_fields):
+                raise ValueError(
+                    f"state={self.state.value} requires manipulation_idx / "
+                    f"manipulation_ts / manipulation_extreme_price / "
+                    f"manipulation_close all set"
+                )
+            assert self.manipulation_idx is not None
+            assert self.manipulation_extreme_price is not None
+            assert self.manipulation_close is not None
+            if self.manipulation_idx <= self.accumulation_end_idx:
+                raise ValueError(
+                    f"manipulation_idx ({self.manipulation_idx}) must be > "
+                    f"accumulation_end_idx ({self.accumulation_end_idx})"
+                )
+            if self.direction == FVGDirection.BULLISH:
+                if self.manipulation_extreme_price >= self.acc_low:
+                    raise ValueError(
+                        f"BULLISH AMD requires manipulation_extreme_price "
+                        f"({self.manipulation_extreme_price}) < acc_low "
+                        f"({self.acc_low}) — Judas must wick below acc_low"
+                    )
+                if self.manipulation_close < self.acc_low:
+                    raise ValueError(
+                        f"BULLISH AMD requires manipulation_close "
+                        f"({self.manipulation_close}) >= acc_low ({self.acc_low}) — "
+                        f"Judas close must recover into the acc range"
+                    )
+            else:  # BEARISH
+                if self.manipulation_extreme_price <= self.acc_high:
+                    raise ValueError(
+                        f"BEARISH AMD requires manipulation_extreme_price "
+                        f"({self.manipulation_extreme_price}) > acc_high "
+                        f"({self.acc_high}) — Judas must wick above acc_high"
+                    )
+                if self.manipulation_close > self.acc_high:
+                    raise ValueError(
+                        f"BEARISH AMD requires manipulation_close "
+                        f"({self.manipulation_close}) <= acc_high ({self.acc_high}) — "
+                        f"Judas close must recover into the acc range"
+                    )
+        else:
+            if any(f is not None for f in manipulation_fields):
+                raise ValueError(
+                    f"state={self.state.value} forbids any manipulation_* field; "
+                    f"got idx={self.manipulation_idx}, ts={self.manipulation_ts}, "
+                    f"extreme={self.manipulation_extreme_price}, "
+                    f"close={self.manipulation_close}"
+                )
+            if self.manipulation_depth is not None:
+                raise ValueError(
+                    f"state=ACCUMULATION forbids manipulation_depth "
+                    f"(got {self.manipulation_depth})"
+                )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_distribution_consistency(self) -> AMDPhase:
+        distribution_fields = (
+            self.distribution_idx,
+            self.distribution_ts,
+            self.distribution_trigger_close,
+        )
+        if self.state == AMDPhaseState.DISTRIBUTION:
+            if any(f is None for f in distribution_fields):
+                raise ValueError(
+                    "state=DISTRIBUTION requires distribution_idx / "
+                    "distribution_ts / distribution_trigger_close all set"
+                )
+            assert self.distribution_idx is not None
+            assert self.distribution_trigger_close is not None
+            assert self.manipulation_idx is not None  # implied by manipulation validator
+            if self.distribution_idx <= self.manipulation_idx:
+                raise ValueError(
+                    f"distribution_idx ({self.distribution_idx}) must be > "
+                    f"manipulation_idx ({self.manipulation_idx})"
+                )
+            if self.direction == FVGDirection.BULLISH:
+                if self.distribution_trigger_close <= self.acc_high:
+                    raise ValueError(
+                        f"BULLISH AMD requires distribution_trigger_close "
+                        f"({self.distribution_trigger_close}) > acc_high "
+                        f"({self.acc_high}) — distribution body break"
+                    )
+            else:  # BEARISH
+                if self.distribution_trigger_close >= self.acc_low:
+                    raise ValueError(
+                        f"BEARISH AMD requires distribution_trigger_close "
+                        f"({self.distribution_trigger_close}) < acc_low "
+                        f"({self.acc_low}) — distribution body break"
+                    )
+            if (
+                self.manipulation_to_distribution_bars is not None
+                and self.manipulation_to_distribution_bars <= 0
+            ):
+                raise ValueError(
+                    f"manipulation_to_distribution_bars "
+                    f"({self.manipulation_to_distribution_bars}) must be > 0"
+                )
+            if (
+                self.distribution_within_n_bars is not None
+                and self.distribution_within_n_bars <= 0
+            ):
+                raise ValueError(
+                    f"distribution_within_n_bars ({self.distribution_within_n_bars}) "
+                    f"must be > 0"
+                )
+        else:
+            if any(f is not None for f in distribution_fields):
+                raise ValueError(
+                    f"state={self.state.value} forbids any distribution_* field; "
+                    f"got idx={self.distribution_idx}, ts={self.distribution_ts}, "
+                    f"close={self.distribution_trigger_close}"
+                )
+            if self.manipulation_to_distribution_bars is not None:
+                raise ValueError(
+                    f"state={self.state.value} forbids manipulation_to_distribution_bars "
+                    f"(got {self.manipulation_to_distribution_bars})"
+                )
+            if self.distribution_within_n_bars is not None:
+                raise ValueError(
+                    f"state={self.state.value} forbids distribution_within_n_bars "
+                    f"(got {self.distribution_within_n_bars})"
+                )
+        return self
+
+    @property
+    def accumulation_size(self) -> Decimal:
+        """Convenience: acc_high - acc_low (always > 0 by validator)."""
+        return self.acc_high - self.acc_low
+
+    @staticmethod
+    def check_transition(old: AMDPhaseState, new: AMDPhaseState) -> None:
+        if old == new:
+            return
+        allowed = _AMD_PHASE_TRANSITIONS[old]
+        if new not in allowed:
+            raise IllegalAMDPhaseTransitionError(
+                f"illegal AMDPhase transition {old.value} -> {new.value}; "
+                f"allowed from {old.value}: {sorted(s.value for s in allowed)}"
+            )
+
+    def transition(
+        self,
+        new: AMDPhaseState,
+        ts: datetime,
+        *,
+        manipulation_idx: int | None = None,
+        manipulation_ts: datetime | None = None,
+        manipulation_extreme_price: Decimal | None = None,
+        manipulation_close: Decimal | None = None,
+        manipulation_depth: Decimal | None = None,
+        distribution_idx: int | None = None,
+        distribution_ts: datetime | None = None,
+        distribution_trigger_close: Decimal | None = None,
+        manipulation_to_distribution_bars: int | None = None,
+        distribution_within_n_bars: int | None = None,
+    ) -> AMDPhase:
+        """Advance the cycle along A→M→D, populating evidence on the
+        crossed edge."""
+        self.check_transition(self.state, new)
+        if new == self.state:
+            return self
+        data = self.model_dump()
+        data["state"] = new
+        data["state_history"] = [*self.state_history, (new, ts)]
+        if new == AMDPhaseState.MANIPULATION:
+            data["manipulation_idx"] = manipulation_idx
+            data["manipulation_ts"] = manipulation_ts if manipulation_ts is not None else ts
+            data["manipulation_extreme_price"] = manipulation_extreme_price
+            data["manipulation_close"] = manipulation_close
+            data["manipulation_depth"] = manipulation_depth
+        elif new == AMDPhaseState.DISTRIBUTION:
+            data["distribution_idx"] = distribution_idx
+            data["distribution_ts"] = distribution_ts if distribution_ts is not None else ts
+            data["distribution_trigger_close"] = distribution_trigger_close
+            data["manipulation_to_distribution_bars"] = manipulation_to_distribution_bars
+            data["distribution_within_n_bars"] = distribution_within_n_bars
+        return AMDPhase(**data)

@@ -1,0 +1,236 @@
+id: POWER_OF_3_AMD
+name_cn: 三力法则 — AMD 阶段追踪 (detector spec)
+name_en: Power of 3 — AMD Phase Tracking
+aliases: [AMD_PHASE, PO3_AMD, AMD_PHASE_TRACKING]
+category: narrative
+subcategory: delivery_cycle_detector
+complexity: composite
+parent_concept: POWER_OF_3
+source_refs:
+  - file: knowledge/concepts/narrative/power_of_3.yaml
+    section: "variants.CLASSIC_AMD + correct_operation_order"
+  - file: docs/reading-reports/advanced-ict-concepts-explained.md
+    section: "Ch 7 PO3 Framework — Manipulation = wick 几何 / Distribution = body 几何"
+  - file: docs/reading-reports/mentorship-2022-notes.md
+    section: "Ep 9 Power of 3 — Engineered stop run + Judas Swing"
+
+# ========== 定义层 ==========
+definition:
+  short: >
+    AMD Phase Tracking = Power of 3 经典版 (Accumulation → Manipulation →
+    Distribution) 的客观 detector 投影:基于一组 cycle anchor + HTF bias 提示,
+    分阶段标定每个 cycle 当前所处的相位。
+  detailed: >
+    本 detector 是 ``POWER_OF_3`` (narrative concept) 的 detector-spec 投影,
+    只覆盖经典 AMD 版 (CLASSIC_AMD variant)。日内 Morning-Lunch-PM 版仍由
+    narrative yaml 描述、不属于本 detector scope (Phase 7 LLM 集成时再处理)。
+
+    与 Inducement / SMT / DealingRange 等 detector 同 pattern:
+      - 输入 = closed bars + 一组上游 cycle anchors (含 HTF bias 提示);
+      - 输出 = 每个 cycle 一个 ``AMDPhase`` 实体,state 为 cycle 当前已确认
+        到达的最高相位 (ACCUMULATION / MANIPULATION / DISTRIBUTION);
+      - 几何 (identification) 走 hard rule;quality flags 走 Decision #21
+        post-emit 通道,不参与 emit 判定。
+
+    几何锚 (Advanced Ch 7):
+      - Accumulation = 区间 (acc_high / acc_low),由 anchor 之后的
+        ``accumulation_lookback_bars`` 根 closed bars 的 high/low 极值定义。
+      - Manipulation = wick 几何:某根 bar 在 acc 区间 BREAK 之外短暂触及反向
+        极值 (BULLISH 直方向 → 下方 acc_low 被 wick;BEARISH → 上方 acc_high
+        被 wick) 但 ``close`` 收回区间内,形成 Judas Swing。
+      - Distribution = body 几何:后续某根 bar 的 ``close`` 越过 OPPOSITE
+        bound (BULLISH: close > acc_high;BEARISH: close < acc_low),真实方向
+        展开。
+
+# ========== 方向约定 ==========
+direction_convention:
+  field: direction
+  semantics: >
+    ``direction`` = cycle 的真实分发方向 = HTF bias 提示方向。
+    BULLISH → 真实方向上行;Manipulation 是 downside Judas (扫 acc_low);
+              Distribution 触发 = 后续 close > acc_high。
+    BEARISH → 真实方向下行;Manipulation 是 upside Judas (扫 acc_high);
+              Distribution 触发 = 后续 close < acc_low。
+  source_of_truth: >
+    direction 由 cycle anchor 的 ``direction_hint`` 字段携带,代表 HTF bias /
+    forecast。本 detector 不自行决定方向 (per power_of_3.yaml
+    correct_operation_order 步骤 1 要求 HTF Bias 先确立)。
+
+# ========== 关键 levels ==========
+key_levels:
+  - name: cycle_anchor
+    cn: 周期锚
+    description: >
+      A/M/D cycle 的时间锚 (e.g. Midnight Open / Weekly Open / Asia 收盘 /
+      4H candle open)。本 detector 只消费 ``anchor_idx``,锚的语义由上游
+      time engine 决定。
+  - name: accumulation_high
+    cn: 积累区间上沿
+    description: "anchor 之后 accumulation_lookback_bars 根 bars 内的最高价"
+  - name: accumulation_low
+    cn: 积累区间下沿
+    description: "anchor 之后 accumulation_lookback_bars 根 bars 内的最低价"
+  - name: manipulation_extreme
+    cn: 操纵极值
+    description: "Judas Swing 在反向极值的 wick 价 (BULLISH: bar.low;BEARISH: bar.high)"
+  - name: distribution_trigger_close
+    cn: 分发触发 close
+    description: "Distribution 阶段触发那根 bar 的 close (越过 opposite acc bound)"
+
+# ========== 识别条件 (hard rule) ==========
+formation_conditions:
+  required:
+    - "存在 cycle anchor (anchor_idx) 且 anchor 之后至少 accumulation_lookback_bars 根 closed bars"
+    - "Accumulation 区间由 anchor+1 .. anchor+accumulation_lookback_bars 根 bars 的 (max_high, min_low) 构成"
+    - "Accumulation 区间不退化 (acc_high > acc_low)"
+    - "direction_hint 必须由 anchor 提供 (BULLISH / BEARISH)"
+  manipulation_required:
+    - "Judas Swing 出现在 acc 窗结束之后 manipulation_max_bars 根 bars 之内"
+    - "BULLISH: 某根 bar.low < acc_low 且 bar.close >= acc_low (wick 扫 acc_low,close 收回)"
+    - "BEARISH: 某根 bar.high > acc_high 且 bar.close <= acc_high (wick 扫 acc_high,close 收回)"
+  distribution_required:
+    - "Distribution 必须在 manipulation 之后 distribution_max_bars 根 bars 之内"
+    - "BULLISH: bar.close > acc_high"
+    - "BEARISH: bar.close < acc_low"
+  preferred:
+    - "manipulation 与 distribution 之间间距较短 (≤ distribution_max_bars / 2)"
+    - "manipulation_extreme 距离 acc_low / acc_high 的深度 ≥ 0.5 ATR (典型 Judas 深度)"
+    - "anchor 落在 Killzone / Macro 时间窗"
+
+# ========== 状态机 ==========
+states:
+  - id: accumulation
+    cn: 积累
+    description: "acc 区间已确立,manipulation Judas 尚未出现"
+  - id: manipulation
+    cn: 操纵
+    description: "Judas Swing 已观测 (wick 扫反向极值 + close 收回区间内),分发尚未确认"
+  - id: distribution
+    cn: 分发
+    description: "后续 bar.close 越过 OPPOSITE acc bound,真实方向展开 (终态)"
+
+state_transitions:
+  - from: accumulation
+    to: manipulation
+    condition: >
+      direction=BULLISH: 后续 bar.low < acc_low 且 bar.close >= acc_low (downside Judas);
+      direction=BEARISH: 后续 bar.high > acc_high 且 bar.close <= acc_high (upside Judas)。
+      manipulation 触发的 bar 距 acc 窗结束 ≤ manipulation_max_bars。
+  - from: manipulation
+    to: distribution
+    condition: >
+      direction=BULLISH: 后续 bar.close > acc_high;
+      direction=BEARISH: 后续 bar.close < acc_low。
+      distribution 触发的 bar 距 manipulation bar ≤ distribution_max_bars。
+
+# ========== 质量 flags (Decision #21) ==========
+quality_flags:
+  - name: accumulation_range_size
+    type: "Decimal | None"
+    description: "acc_high - acc_low,detector inline 填充。"
+  - name: manipulation_depth
+    type: "Decimal | None"
+    description: >
+      仅 MANIPULATION+ 后填充。BULLISH = acc_low - manipulation_extreme;
+      BEARISH = manipulation_extreme - acc_high。Judas 深度,>0。
+  - name: manipulation_to_distribution_bars
+    type: "int | None"
+    description: >
+      仅 DISTRIBUTION 后填充。manipulation bar 至 distribution bar 的间距,>0。
+  - name: distribution_within_n_bars
+    type: "int | None"
+    description: >
+      仅 DISTRIBUTION 后填充。acc 窗结束至 distribution bar 的间距,>0。
+  - name: htf_aligned
+    type: "bool | None"
+    description: "Phase 7 Bias backfill (direction 是否与 HTF chain 一致)"
+  - name: in_killzone
+    type: "bool | None"
+    description: "Phase 5 time engine backfill (anchor 是否落在 Killzone)"
+
+# ========== 参数化 ==========
+parameters:
+  - name: accumulation_lookback_bars
+    type: int
+    default: 20
+    description: >
+      Accumulation 区间识别窗 (anchor+1 .. anchor+lookback 根 bars 的 high/low
+      取极值)。引用自 power_of_3.yaml parameters.accumulation_lookback_bars。
+  - name: manipulation_max_bars
+    type: int
+    default: 12
+    description: >
+      acc 窗结束之后允许 Judas Swing 出现的最大 bar 间距;超过则 cycle 不进入
+      MANIPULATION (停留在 ACCUMULATION 终态)。
+  - name: distribution_max_bars
+    type: int
+    default: 24
+    description: >
+      manipulation 之后允许 Distribution 触发的最大 bar 间距;超过则 cycle
+      停留在 MANIPULATION 终态。
+  - name: min_manipulation_depth
+    type: Decimal
+    default: "0"
+    description: >
+      manipulation 极值距 acc bound 的最小深度。0 = 任意 wick 越界即认;
+      调高可过滤擦边 marginal Judas。
+
+# ========== 使用规则 ==========
+usage:
+  as_narrative_input:
+    description: >
+      Phase 7 LLM Daily Bias 的 narrative 输入 (显式 detector 提质 LLM 输入,
+      替代当前 LLM bias prompt 隐式消费 narrative yaml 的方式)。
+  as_phase_classifier:
+    description: >
+      Phase 5 ConfluenceEngine / Phase 6 SetupStateMachine 的相位 gate:
+      ACCUMULATION 期 setup 通常 invalid;MANIPULATION 期适合 Inducement /
+      Sweep 关注;DISTRIBUTION 期 trend-following entry 优先。
+
+# ========== 关系 ==========
+related:
+  parent:
+    - POWER_OF_3            # narrative concept (经典 + 日内 variants)
+  depends_on:
+    - HTF_KEY_LEVELS        # cycle anchor (Midnight / Weekly / 4H Open)
+    - DRAW_ON_LIQUIDITY     # HTF bias 提示来源 (direction_hint)
+  composes:
+    - JUDAS_SWING           # Manipulation 阶段 = Judas Swing 等价
+    - LIQUIDITY_SWEEP       # Manipulation 通常伴随 acc bound 流动性 sweep
+    - DISPLACEMENT          # Distribution 通常以 displacement bar 启动
+  used_by:
+    - DAILY_BIAS_SOP
+    - SESSION_BIAS_SOP
+    - WEEKLY_BIAS_SOP
+    - MMXM_PHASE_TRACKING_SOP
+
+# ========== 实现策略 ==========
+implementation_strategy:
+  policy: ict_canonical_from_scratch
+  status: implemented_m2
+  notes: >
+    Pine 社区无 PO3/AMD 阶段追踪成熟翻译候选;本 detector 走 ICT canonical
+    from-scratch 路径,几何完全在 closed bar 上做 (acc 极值 / wick / close)
+    无需 _swings 介入。schema 遵循 atom_minimalism v2 思路,但状态机扩展到
+    3 态 (A → M → D linear) 以贴合 ICT 三阶段标准定义。
+  module: src/ict_trader/pda_engine/amd_phase.py
+
+# ========== 备注 ==========
+notes: |
+  - 经典 AMD = PO3 的核心定义 (power_of_3.yaml 冲突 #015 裁决)
+  - 日内 MLP 版本本 detector 不实现;Phase 7 LLM 集成时由 narrative engine
+    根据 session time 与 anchor 一同消费 power_of_3.yaml 直接处理
+  - state machine A → M → D 是单向 linear,无回退 (terminal at DISTRIBUTION;
+    cycle 无法 "退回 ACCUMULATION")
+  - direction 必须由 cycle anchor 的 ``direction_hint`` 提供 (HTF Bias 上游
+    锁;detector 不在内部反推方向,避免与 Inducement / SMT 信号源耦合)
+  - Decision #21 严格落实:几何识别走 hard rule;manipulation_depth /
+    manipulation_to_distribution_bars / accumulation_range_size 是 quality
+    flag,不参与 emit / 阶段转换判定
+  - 与 Inducement / Liquidity Sweep 平行存在:Inducement 关注主结构内的
+    minor swing 诱饵;AMD 关注 cycle 锚下的三阶段;两个 atom 视图正交,Phase
+    5+ Confluence 决定如何 fuse
+
+version: "1.0"
+version_history:
+  - "1.0 (2026-05-07): 初版,M2 INN-188 detector 实施同步起草 (Activity Actor: ict-market-structure)"
