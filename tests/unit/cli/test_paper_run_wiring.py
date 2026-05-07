@@ -63,7 +63,7 @@ def test_build_bar_pipeline_runner_replay_wires_recorded_live_source(
     replay_fixture: Path,
 ) -> None:
     runner = paper_run._build_bar_pipeline_runner(
-        _config=None,  # type: ignore[arg-type]
+        config=None,
         replay_path=replay_fixture,
     )
 
@@ -76,7 +76,7 @@ def test_build_bar_pipeline_runner_live_mode_unwired() -> None:
     """Same factory, no replay path → unwired runner (live broker WS placeholder)."""
 
     runner = paper_run._build_bar_pipeline_runner(
-        _config=None,  # type: ignore[arg-type]
+        config=None,
         replay_path=None,
     )
     assert isinstance(runner, BarPipelineRunner)
@@ -88,7 +88,7 @@ async def test_replay_runner_advances_watermark(replay_fixture: Path) -> None:
     """End-to-end: starting the replay runner drains the fixture in AFAP mode."""
 
     runner = paper_run._build_bar_pipeline_runner(
-        _config=None,  # type: ignore[arg-type]
+        config=None,
         replay_path=replay_fixture,
     )
     await runner.start()
@@ -174,7 +174,7 @@ async def test_run_daemon_replay_advances_health_watermark(
                 await asyncio.sleep(0.01)
 
     runner = paper_run._build_bar_pipeline_runner(
-        _config=None,  # type: ignore[arg-type]
+        config=None,
         replay_path=replay_fixture,
     )
     shutdown_event = asyncio.Event()
