@@ -1,0 +1,653 @@
+"""Unit tests for :mod:`ict_trader.data_pipeline.bar_pipeline_step_handler`.
+
+Per INN-195 / wave-5 trade-flow EXEC: the bar-pipeline step handler is the
+real consumer that drives detector → setup → confluence → bias →
+state-machine → risk → order → fill and writes one ``audit_log`` row per
+stage. These tests exercise the handler with fakes for every external
+dependency (LLM, broker, storage) so the chain wiring + audit lineage
+contract are pinned independently of upstream component bugs.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+
+from ict_trader.adapters.broker.instruments import BrokerInstrumentRegistry
+from ict_trader.adapters.broker.paper_sim import PaperSimBrokerAdapter
+from ict_trader.bias_engine.daily import (
+    BiasDirection,
+    DailyBiasInput,
+    DailyBiasOutput,
+)
+from ict_trader.core import SetupModel
+from ict_trader.data_pipeline.bar_pipeline_step_handler import (
+    BarPipelineStepHandler,
+    BarPipelineStepHandlerConfig,
+    MarketStructureDetectorPool,
+    _dynamic_size_to_risk_decision,
+    _setup_to_trade_candidate,
+    make_static_account_state_provider,
+)
+from ict_trader.data_pipeline.models import Candle, Timeframe
+from ict_trader.data_pipeline.source.closed_bar import ClosedBarSourceStep
+from ict_trader.entry_engine.models import (
+    Setup,
+    SetupQualityFlags,
+)
+from ict_trader.market_structure.models import Direction
+from ict_trader.planning.models import DailyProfile
+from ict_trader.risk_engine.r1_config import RiskV1Config
+from ict_trader.risk_engine.r1_sizing import (
+    DynamicSize,
+    DynamicSizeStatus,
+    SizingEngine,
+)
+from ict_trader.setup_engine.engine import SetupStateEngine
+from ict_trader.storage.types import AuditLogEntry
+
+# ---------------------------------------------------------------------------
+# Fixtures + helpers
+# ---------------------------------------------------------------------------
+
+
+SYMBOL = "MNQ"
+
+
+def _candle(
+    *,
+    minute: int,
+    high: Decimal | None = None,
+    low: Decimal | None = None,
+    close: Decimal | None = None,
+    open_: Decimal | None = None,
+) -> Candle:
+    base = Decimal("18000")
+    return Candle(
+        symbol=SYMBOL,
+        timeframe=Timeframe.M1,
+        ts_utc=datetime(2026, 5, 7, 14, 0, tzinfo=UTC) + timedelta(minutes=minute),
+        open=open_ or base,
+        high=high or (base + Decimal("0.5")),
+        low=low or (base - Decimal("0.5")),
+        close=close or base,
+        volume=Decimal("100"),
+        is_closed=True,
+    )
+
+
+def _step(candle: Candle, *, sequence: int = 0) -> ClosedBarSourceStep:
+    return ClosedBarSourceStep(
+        sequence=sequence,
+        candle=candle,
+        source_id="recorded:test",
+        source_path=Path("/tmp/test.jsonl"),
+        dataset_id="test",
+        series_id=uuid4(),
+        series_source_id="recorded:test:m1",
+        data_watermark=candle.ts_utc,
+        as_of=candle.ts_utc + timedelta(seconds=60),
+    )
+
+
+def _setup(
+    *,
+    direction: Direction = Direction.BULLISH,
+    entry: Decimal = Decimal("18000"),
+    sl: Decimal = Decimal("17990"),
+    tp1: Decimal = Decimal("18010"),
+    tp2: Decimal = Decimal("18030"),
+    formation_minute: int = 0,
+) -> Setup:
+    return Setup(
+        model_name=SetupModel.UNICORN,
+        symbol=SYMBOL,
+        timeframe=Timeframe.M1,
+        direction=direction,
+        formation_ts=datetime(2026, 5, 7, 14, 0, tzinfo=UTC)
+        + timedelta(minutes=formation_minute),
+        entry_price=entry,
+        sl_price=sl,
+        tp1_price=tp1,
+        tp2_price=tp2,
+        supporting_atom_refs={"breaker": uuid4(), "fvg": uuid4()},
+        quality_flags=SetupQualityFlags(bias_aligned=True),
+        explain=["unicorn breaker∩fvg overlap @18000"],
+    )
+
+
+def _bias_output(
+    direction: BiasDirection = BiasDirection.BULLISH,
+    *,
+    confidence: float = 0.75,
+) -> DailyBiasOutput:
+    return DailyBiasOutput(
+        bias_direction=direction,
+        confidence=confidence,
+        narrative_reason="trigger: HTF aligned. quality: killzone clear.",
+        draw_on_liquidity_target=Decimal("18100"),
+        pdh_level=Decimal("18050"),
+        pdl_level=Decimal("17950"),
+        expected_day_type=DailyProfile.T1_TREND_BULLISH_OLHC,
+    )
+
+
+@dataclass
+class _FakeAuditWriter:
+    rows: list[AuditLogEntry]
+
+    async def __call__(self, entry: AuditLogEntry) -> None:
+        self.rows.append(entry)
+
+
+class _FakeBiasEngine:
+    """Deterministic stand-in for :class:`DailyBiasEngine`.
+
+    Records each ``run()`` call so tests can assert the cache fires once per
+    NY trading date.
+    """
+
+    def __init__(
+        self, *, output_factory: Callable[[], DailyBiasOutput] | None = None
+    ) -> None:
+        self.calls = 0
+        self._output_factory = output_factory or (lambda: _bias_output())
+
+    async def run(self, _input: DailyBiasInput) -> DailyBiasOutput:
+        self.calls += 1
+        return self._output_factory()
+
+
+class _FakeRaisingBiasEngine:
+    """Bias engine that raises so we can assert audit row records the failure."""
+
+    async def run(self, _input: DailyBiasInput) -> DailyBiasOutput:
+        raise RuntimeError("llm_chain_exhausted")
+
+
+class _FakeDetectorPool:
+    """Returns a pre-built ``DetectorPoolOutput`` regardless of input.
+
+    Used by tests that want to control which setups + snapshots feed the
+    chain without running the full PDA detector tree.
+    """
+
+    def __init__(self, output: Any) -> None:
+        self._output = output
+
+    def scan(self, bars: list[Candle]) -> Any:
+        return self._output
+
+
+class _FakeUnicornDetector:
+    def __init__(self, setups: list[Setup]) -> None:
+        self._setups = setups
+
+    def detect(self, _snapshot: Any, _bias: DailyBiasOutput) -> list[Setup]:
+        return list(self._setups)
+
+
+class _FakeOTEDetector:
+    def detect(self, _snapshot: Any, _bias: DailyBiasOutput) -> list[Setup]:
+        return []
+
+
+class _FakeConfluenceEngine:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def evaluate(
+        self,
+        *,
+        setup: Setup,
+        snapshot: Any,
+        narrative: Any,
+        timing: Any,
+        daily_bias: Any,
+        computed_at: Any,
+    ) -> Any:
+        self.calls += 1
+        from ict_trader.confluence_engine.config import ConfluenceEngineConfig
+        from ict_trader.confluence_engine.models import (
+            ConfluenceDimension,
+            ConfluenceScore,
+            ConfluenceScoreOutcome,
+            SetupQualityTier,
+        )
+
+        cfg = ConfluenceEngineConfig()
+        return ConfluenceScore(
+            snapshot_id=uuid4(),
+            engine_version=cfg.engine_version,
+            total_score=Decimal("0.85"),
+            subscores={dim: Decimal("0.85") for dim in ConfluenceDimension},
+            weights_used=dict(cfg.weights),
+            tier=SetupQualityTier.S,
+            tier_size_multiplier=Decimal("1.0"),
+            outcome=ConfluenceScoreOutcome.SUCCESS,
+            computed_at=datetime.now(UTC),
+        )
+
+
+def _make_handler(
+    *,
+    audit_rows: list[AuditLogEntry] | None = None,
+    setups: list[Setup] | None = None,
+    bias_engine: Any | None = None,
+    confluence_engine: Any | None = None,
+    detector_pool: Any | None = None,
+    setup_state_engine: SetupStateEngine | None = None,
+    sizing_engine: SizingEngine | None = None,
+    broker: PaperSimBrokerAdapter | None = None,
+    config: BarPipelineStepHandlerConfig | None = None,
+) -> tuple[BarPipelineStepHandler, list[AuditLogEntry]]:
+    rows: list[AuditLogEntry] = audit_rows if audit_rows is not None else []
+    audit_writer = _FakeAuditWriter(rows=rows)
+
+    pool = detector_pool if detector_pool is not None else _FakeDetectorPool(
+        output=_minimal_detector_output(),
+    )
+    setups_list = setups or []
+    real_broker = broker or PaperSimBrokerAdapter(
+        BrokerInstrumentRegistry.default_micro_futures(),
+    )
+
+    risk_config = RiskV1Config()
+    sizing = sizing_engine or SizingEngine(risk_config)
+    state_engine = setup_state_engine or SetupStateEngine()
+
+    handler = BarPipelineStepHandler(
+        symbol=SYMBOL,
+        detector_pool=pool,
+        unicorn_detector=_FakeUnicornDetector(setups_list),
+        ote_detector=_FakeOTEDetector(),
+        confluence_engine=confluence_engine or _FakeConfluenceEngine(),
+        bias_engine=bias_engine or _FakeBiasEngine(),
+        setup_state_engine=state_engine,
+        sizing_engine=sizing,
+        broker=real_broker,
+        time_engine=None,
+        audit_writer=audit_writer,
+        account_state_provider=make_static_account_state_provider(broker=real_broker),
+        risk_config=risk_config,
+        config=config or BarPipelineStepHandlerConfig(min_bars_for_detection=2),
+    )
+    return handler, rows
+
+
+def _minimal_detector_output() -> Any:
+    """Return a ``DetectorPoolOutput`` that satisfies the chain.
+
+    Crafted so the fake confluence engine ignores the contents — tests that
+    drive the chain do not depend on real detector runs.
+    """
+
+    from ict_trader.data_pipeline.bar_pipeline_step_handler import DetectorPoolOutput
+    from ict_trader.entry_engine.base import AtomSnapshot
+    from ict_trader.market_state.models import (
+        LiquidityMap,
+        MarketStateSnapshot,
+        StructureMap,
+        TimeframeState,
+    )
+
+    snap_ts = datetime(2026, 5, 7, 14, 0, tzinfo=UTC)
+    return DetectorPoolOutput(
+        atom_snapshot=AtomSnapshot(
+            snapshot_ts=snap_ts,
+            symbol=SYMBOL,
+            timeframe=Timeframe.M1,
+        ),
+        market_state_snapshot=MarketStateSnapshot(
+            symbol=SYMBOL,
+            as_of=snap_ts,
+            base_timeframe=Timeframe.M1,
+            data_watermark=snap_ts,
+            structure_map=StructureMap(primary_timeframe=Timeframe.M1),
+            liquidity_map=LiquidityMap(),
+            timeframe_states={
+                Timeframe.M1: TimeframeState(
+                    timeframe=Timeframe.M1,
+                    last_closed_candle_at=snap_ts,
+                ),
+            },
+        ),
+    )
+
+
+def _stage_counts(rows: list[AuditLogEntry]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for row in rows:
+        counts[row.stage] = counts.get(row.stage, 0) + 1
+    return counts
+
+
+# ---------------------------------------------------------------------------
+# Tests — start of ≥ 8 unit cases
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_warmup_skips_detection_and_emits_warmup_audit() -> None:
+    """Below the warmup threshold the handler emits exactly one detector row."""
+
+    handler, rows = _make_handler(
+        config=BarPipelineStepHandlerConfig(min_bars_for_detection=5),
+    )
+    await handler(_step(_candle(minute=0)))
+
+    assert len(rows) == 1
+    assert rows[0].stage == "detector"
+    assert rows[0].outcome == "warming_up"
+    assert rows[0].context["bars_buffered"] == 1
+
+
+@pytest.mark.asyncio
+async def test_chain_emits_setup_confluence_bias_when_setup_found() -> None:
+    """Single-bar dry-run with one fake setup hits all three required stages."""
+
+    setup = _setup()
+    handler, rows = _make_handler(setups=[setup])
+
+    # Two bars to clear the warmup default in `_make_handler`.
+    await handler(_step(_candle(minute=0)))
+    await handler(_step(_candle(minute=1)))
+
+    counts = _stage_counts(rows)
+    assert counts.get("setup", 0) >= 1
+    assert counts.get("confluence", 0) >= 1
+    assert counts.get("bias", 0) >= 1
+
+
+@pytest.mark.asyncio
+async def test_no_setup_still_emits_setup_and_confluence_skipped_rows() -> None:
+    """Quiet bars must still emit the lineage so PG never has zero rows."""
+
+    handler, rows = _make_handler(setups=[])
+    await handler(_step(_candle(minute=0)))
+    await handler(_step(_candle(minute=1)))
+
+    setup_rows = [r for r in rows if r.stage == "setup"]
+    confluence_rows = [r for r in rows if r.stage == "confluence"]
+    assert all(row.outcome == "no_match" for row in setup_rows)
+    assert all(row.outcome == "skipped_no_setup" for row in confluence_rows)
+    assert setup_rows
+    assert confluence_rows
+
+
+@pytest.mark.asyncio
+async def test_bias_cache_calls_llm_once_per_ny_date() -> None:
+    """Bias engine must run once per NY date even across many bars."""
+
+    bias_engine = _FakeBiasEngine()
+    handler, rows = _make_handler(bias_engine=bias_engine)
+
+    for minute in range(5):
+        await handler(_step(_candle(minute=minute), sequence=minute))
+
+    assert bias_engine.calls == 1
+    bias_rows = [row for row in rows if row.stage == "bias"]
+    assert any(row.outcome in {"success", "warning"} for row in bias_rows)
+    assert any(row.outcome == "cache_hit" for row in bias_rows)
+
+
+@pytest.mark.asyncio
+async def test_bias_failure_emits_failed_audit_and_short_circuits() -> None:
+    """A bias-engine crash must emit a ``failed`` audit and stop the chain."""
+
+    handler, rows = _make_handler(
+        bias_engine=_FakeRaisingBiasEngine(),
+        setups=[_setup()],
+    )
+
+    await handler(_step(_candle(minute=0)))
+    await handler(_step(_candle(minute=1)))
+
+    bias_failures = [
+        r for r in rows if r.stage == "bias" and r.outcome == "failed"
+    ]
+    setup_rows = [r for r in rows if r.stage == "setup"]
+    assert bias_failures, "bias failure must be audited"
+    # When bias fails we never reach setup detection — ensures the chain
+    # gates on bias as designed.
+    assert setup_rows == []
+
+
+@pytest.mark.asyncio
+async def test_correlation_id_is_per_bar_and_threads_through_stages() -> None:
+    """Every audit row from one bar must share one correlation_id."""
+
+    setup = _setup()
+    handler, rows = _make_handler(setups=[setup])
+    await handler(_step(_candle(minute=0)))
+    await handler(_step(_candle(minute=1)))
+
+    by_bar: dict[datetime, set[UUID | None]] = {}
+    for row in rows:
+        by_bar.setdefault(row.recorded_at, set()).add(row.correlation_id)
+    for bar_ts, ids in by_bar.items():
+        assert len(ids) == 1, f"correlation drift at {bar_ts}: {ids}"
+
+
+@pytest.mark.asyncio
+async def test_handler_skips_bars_for_other_symbols() -> None:
+    """Bars belonging to a different instrument must be ignored cleanly."""
+
+    handler, rows = _make_handler()
+    other_candle = Candle(
+        symbol="ES",
+        timeframe=Timeframe.M1,
+        ts_utc=datetime(2026, 5, 7, 14, 0, tzinfo=UTC),
+        open=Decimal("4500"),
+        high=Decimal("4501"),
+        low=Decimal("4499"),
+        close=Decimal("4500.5"),
+        volume=Decimal("100"),
+        is_closed=True,
+    )
+    await handler(_step(other_candle))
+    assert rows == []
+
+
+@pytest.mark.asyncio
+async def test_state_machine_transitions_emit_entry_fill_audit() -> None:
+    """When a setup taps + fills inside the bar, entry + fill rows fire."""
+
+    state_engine = SetupStateEngine()
+    setup = _setup(entry=Decimal("18000"), sl=Decimal("17990"), tp2=Decimal("18030"))
+    bias_engine = _FakeBiasEngine(output_factory=lambda: _bias_output())
+    handler, rows = _make_handler(
+        setups=[setup],
+        setup_state_engine=state_engine,
+        bias_engine=bias_engine,
+    )
+
+    # Bar 0: warmup primer (also registers setup with state engine).
+    await handler(_step(_candle(minute=0)))
+    # Bar 1: candle range overlaps entry → TAP_TRIGGERED + INSTANT_FILL.
+    tap_candle = _candle(
+        minute=1,
+        high=Decimal("18001"),
+        low=Decimal("17999"),
+        close=Decimal("18000"),
+    )
+    await handler(_step(tap_candle, sequence=1))
+
+    assert any(row.stage == "entry" and row.outcome == "triggered" for row in rows)
+    assert any(row.stage == "fill" and row.outcome == "filled" for row in rows)
+    assert any(row.stage == "risk" for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_detector_pool_failure_emits_failed_audit_and_does_not_crash() -> None:
+    """A detector exception must surface as a ``detector`` failure row only."""
+
+    class _RaisingPool:
+        def scan(self, _bars: list[Candle]) -> Any:
+            raise RuntimeError("boom")
+
+    handler, rows = _make_handler(detector_pool=_RaisingPool())
+    await handler(_step(_candle(minute=0)))
+    await handler(_step(_candle(minute=1)))
+
+    failed = [r for r in rows if r.stage == "detector" and r.outcome == "failed"]
+    assert failed
+    assert failed[-1].failure_reason is not None
+    # No downstream stages must have run after the detector blew up.
+    assert not any(
+        r.stage in {"bias", "setup", "confluence"} for r in rows
+    )
+
+
+# ---------------------------------------------------------------------------
+# Helpers below — direct unit tests of the small pure helpers
+# ---------------------------------------------------------------------------
+
+
+def test_setup_to_trade_candidate_falls_back_when_tp_missing() -> None:
+    setup = _setup(tp1=None, tp2=None)
+    candidate = _setup_to_trade_candidate(
+        setup=setup,
+        candidate_id=uuid4(),
+        created_at=datetime.now(UTC),
+    )
+    # 3R fallback: target = entry + 3 * (entry - sl) = 18000 + 3 * 10 = 18030
+    assert candidate.target_prices == [Decimal("18030")]
+
+
+def test_dynamic_size_to_risk_decision_approves_when_size_positive() -> None:
+    sized = DynamicSize(
+        candidate_id=uuid4(),
+        status=DynamicSizeStatus.OK,
+        base_risk_pct=Decimal("1.5"),
+        confluence_score_factor=Decimal("0.85"),
+        tier_multiplier=Decimal("1.0"),
+        governor_scale=Decimal("1.0"),
+        cooldown_scale=Decimal("1.0"),
+        multi_setup_scale=Decimal("1.0"),
+        pre_cap_effective_risk_pct=Decimal("1.275"),
+        effective_risk_pct=Decimal("1.275"),
+        hard_cap_clipped=False,
+        max_loss_amount=Decimal("1275"),
+        sl_dollar_per_contract=Decimal("100"),
+        raw_size=Decimal("12.75"),
+        position_size=Decimal("12"),
+        point_value=Decimal("2"),
+        governor_decision=_dummy_governor_decision(),
+        cooldown_decision=_dummy_cooldown_decision(),
+        multi_setup_decision=_dummy_multi_decision(),
+        config_version="r1.v1",
+        computed_at=datetime.now(UTC),
+        notes=(),
+    )
+    decision = _dynamic_size_to_risk_decision(
+        sized=sized,
+        candidate_id=sized.candidate_id,
+        symbol=SYMBOL,
+        decided_at=datetime.now(UTC),
+    )
+    assert decision.position_size == Decimal("12")
+    assert decision.account_risk_pct == Decimal("1.275")
+
+
+def _dummy_governor_decision() -> Any:
+    from ict_trader.risk_engine.daily_loss_governor import (
+        GovernorScaleDecision,
+        GovernorState,
+    )
+
+    return GovernorScaleDecision(
+        state=GovernorState.OK,
+        scale=Decimal("1.0"),
+        threshold_pct=Decimal("3.0"),
+        loss_pct_abs=Decimal("0"),
+    )
+
+
+def _dummy_cooldown_decision() -> Any:
+    from ict_trader.risk_engine.cooldown import (
+        CooldownScaleDecision,
+        CooldownState,
+    )
+
+    return CooldownScaleDecision(
+        state=CooldownState.OK,
+        scale=Decimal("1.0"),
+        streak=0,
+        streak_threshold=3,
+    )
+
+
+def _dummy_multi_decision() -> Any:
+    from ict_trader.risk_engine.multi_setup_budget import (
+        MultiSetupBudgetDecision,
+        MultiSetupBudgetState,
+    )
+
+    return MultiSetupBudgetDecision(
+        state=MultiSetupBudgetState.OK,
+        scale=Decimal("1.0"),
+        projected_concurrent_risk_pct=Decimal("1.275"),
+        max_concurrent_risk_pct=Decimal("3.0"),
+    )
+
+
+def test_static_account_state_provider_pulls_concurrent_risk_from_broker() -> None:
+    broker = PaperSimBrokerAdapter(BrokerInstrumentRegistry.default_micro_futures())
+    provider = make_static_account_state_provider(broker=broker)
+    state = asyncio.run(provider())
+    assert state.account_equity == Decimal("100000")
+    # Empty broker → zero current concurrent risk.
+    assert state.current_concurrent_risk_amount == Decimal("0")
+
+
+# ---------------------------------------------------------------------------
+# MarketStructureDetectorPool integration test — exercises the real PDA
+# detector tree on a hand-crafted candle window so we don't drift away from
+# the contract M1DetectorStack honors.
+# ---------------------------------------------------------------------------
+
+
+def test_detector_pool_returns_atom_snapshot_and_market_state_snapshot() -> None:
+    pool = MarketStructureDetectorPool()
+    bars = _ascending_bar_series(60)
+    output = pool.scan(bars)
+    assert output.atom_snapshot.symbol == SYMBOL
+    assert output.atom_snapshot.timeframe == Timeframe.M1
+    assert output.market_state_snapshot.symbol == SYMBOL
+    assert output.market_state_snapshot.base_timeframe == Timeframe.M1
+
+
+def _ascending_bar_series(count: int) -> list[Candle]:
+    base = Decimal("18000")
+    bars: list[Candle] = []
+    start = datetime(2026, 5, 7, 14, 0, tzinfo=UTC)
+    for idx in _series_iter(count):
+        delta = Decimal(idx) * Decimal("0.25")
+        ts = start + timedelta(minutes=idx)
+        bars.append(
+            Candle(
+                symbol=SYMBOL,
+                timeframe=Timeframe.M1,
+                ts_utc=ts,
+                open=base + delta,
+                high=base + delta + Decimal("0.5"),
+                low=base + delta - Decimal("0.25"),
+                close=base + delta + Decimal("0.25"),
+                volume=Decimal("100"),
+                is_closed=True,
+            )
+        )
+    return bars
+
+
+def _series_iter(count: int) -> Iterator[int]:
+    yield from range(count)

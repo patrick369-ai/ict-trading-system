@@ -29,6 +29,7 @@ import typer
 
 from ict_trader.adapters.broker.instruments import BrokerInstrumentRegistry
 from ict_trader.adapters.broker.paper_sim import PaperSimBrokerAdapter
+from ict_trader.adapters.llm import LLMClient, LLMClientError
 from ict_trader.api import (
     BarPipelineHealth,
     DeadManHealth,
@@ -40,31 +41,49 @@ from ict_trader.api import (
     build_version_app,
     make_uvicorn_server,
 )
+from ict_trader.bias_engine.daily import DailyBiasEngine
 from ict_trader.cli import lifecycle as lifespan_mod
 from ict_trader.cli.config_loader import RuntimeConfig, load_runtime_config
 from ict_trader.cli.lifecycle import StartupError
 from ict_trader.cli.logging_bootstrap import bootstrap_logging
 from ict_trader.cli.signals import install_signal_handlers
+from ict_trader.confluence_engine import ConfluenceEngine
 from ict_trader.data_pipeline.bar_pipeline_runner import BarPipelineRunner
+from ict_trader.data_pipeline.bar_pipeline_step_handler import (
+    BarPipelineStepHandler,
+    BarPipelineStepHandlerConfig,
+    MarketStructureDetectorPool,
+    make_static_account_state_provider,
+)
 from ict_trader.data_pipeline.jsonl_candle_fetcher import JsonlCandleRangeFetcher
 from ict_trader.data_pipeline.recorded_live_source import (
     AsFastAsPossiblePacing,
     RecordedLiveCandleSource,
     RecordedLiveReplayConfig,
 )
+from ict_trader.entry_engine.ote import OTEEntryDetector
+from ict_trader.entry_engine.unicorn import UnicornEntryDetector
+from ict_trader.market_structure.detector_stack import M1DetectorStackConfig
 from ict_trader.risk_engine.dead_man_switch import (
     DeadManHeartbeatLoop,
     DeadManSwitch,
     DeadManSwitchConfig,
 )
+from ict_trader.risk_engine.r1_config import RiskV1Config, RiskV1ConfigError
+from ict_trader.risk_engine.r1_sizing import SizingEngine
 from ict_trader.scheduler.deps import SchedulerDeps
 from ict_trader.scheduler.service import AsyncIOSchedulerService
+from ict_trader.setup_engine.engine import SetupStateEngine
+from ict_trader.storage.db import transactional_session
 from ict_trader.storage.health import (
     DEFAULT_EXPECTED_EXTENSIONS,
     StorageHealthSnapshot,
     check_db_health,
     get_expected_alembic_head,
 )
+from ict_trader.storage.repositories.audit_log import AuditLogRepo
+from ict_trader.storage.types import AuditLogEntry
+from ict_trader.time_engine import CalendarConfig, TimeEngine
 
 logger = logging.getLogger("ict_trader.cli.paper_run")
 
@@ -194,10 +213,17 @@ def build_daemon_components(
 
     scheduler = _build_scheduler_service(config, storage)
     notification_worker = _try_build_notification_worker(config, storage)
-    bar_pipeline_runner = _build_bar_pipeline_runner(config, replay_path=replay_path)
+    broker = PaperSimBrokerAdapter(BrokerInstrumentRegistry.default_micro_futures())
+    bar_pipeline_runner = _build_bar_pipeline_runner(
+        config,
+        replay_path=replay_path,
+        storage=storage,
+        broker=broker,
+    )
     dead_man_loop = _build_dead_man_loop(
         shutdown_event=shutdown_event,
         started_at_utc=started_at_utc,
+        broker=broker,
     )
 
     health_deps = build_health_deps(
@@ -391,11 +417,13 @@ def _build_scheduler_service(
 
 
 def _build_bar_pipeline_runner(
-    _config: RuntimeConfig,
+    config: RuntimeConfig | None = None,
     *,
     replay_path: Path | None,
+    storage: Any = None,
+    broker: PaperSimBrokerAdapter | None = None,
 ) -> BarPipelineRunner:
-    """Build the daemon's :class:`BarPipelineRunner` instance.
+    """Build the daemon's :class:`BarPipelineRunner` with full chain handler.
 
     ``replay_path`` selects the JSONL recorded-live capture the runner
     consumes via :class:`RecordedLiveCandleSource` (§1.2.11 双数据源同
@@ -403,6 +431,14 @@ def _build_bar_pipeline_runner(
     once that adapter lands). Falling back to ``source=None`` keeps
     the daemon healthy in environments where no replay capture is
     pinned, while still exercising the runner lifecycle.
+
+    Per INN-195: the runner's ``step_handler`` slot used to be ``None``,
+    leaving SD2 e2e with 0 audit_log trade rows. We now wire a real
+    :class:`BarPipelineStepHandler` whenever ``config`` + ``storage`` +
+    ``broker`` are provided (production path). Tests that exercise only
+    the runner lifecycle pass ``config=None`` and get the legacy
+    ``step_handler=None`` shape — the chain is opt-in so we don't
+    change runner-only test contracts.
     """
 
     if replay_path is None:
@@ -431,30 +467,160 @@ def _build_bar_pipeline_runner(
         summary.longest_contiguous_start.isoformat(),
         summary.longest_contiguous_end.isoformat(),
     )
-    return BarPipelineRunner(source=source)
+
+    if config is None or storage is None or broker is None:
+        return BarPipelineRunner(source=source)
+    step_handler = _build_bar_pipeline_step_handler(
+        config=config,
+        symbol=summary.symbol,
+        storage=storage,
+        broker=broker,
+    )
+    return BarPipelineRunner(source=source, step_handler=step_handler)
+
+
+def _build_bar_pipeline_step_handler(
+    *,
+    config: RuntimeConfig,
+    symbol: str,
+    storage: Any,
+    broker: PaperSimBrokerAdapter,
+) -> BarPipelineStepHandler:
+    """Assemble the trade-flow chain handler bound to a single instrument.
+
+    All component handles are constructed from yaml config; failures fall
+    back to defaults so the daemon still boots. The audit writer opens a
+    short transactional session per row — fine for replay throughput,
+    rewrite to a bulk channel once we measure pressure on the PG pool.
+    """
+
+    detector_pool = MarketStructureDetectorPool(
+        detector_config=M1DetectorStackConfig(
+            require_contiguous_timestamps=False,
+        ),
+    )
+    unicorn_detector = UnicornEntryDetector()
+    ote_detector = OTEEntryDetector()
+
+    confluence_path = config.config_dir / "confluence_weights.yaml"
+    if confluence_path.exists():
+        confluence_engine = ConfluenceEngine.from_yaml(confluence_path)
+    else:
+        confluence_engine = ConfluenceEngine()
+
+    try:
+        llm_client = LLMClient.from_default_config(
+            config.config_dir / "llm.yaml",
+            pricing_path=config.config_dir / "llm_pricing.yaml",
+        )
+    except (LLMClientError, FileNotFoundError) as exc:
+        raise StartupError(
+            f"daily-bias LLM client not available: {exc!s}",
+        ) from exc
+    bias_engine = DailyBiasEngine(llm_client=llm_client)
+
+    risk_v1_path = config.config_dir / "risk_v1.yaml"
+    try:
+        risk_config = RiskV1Config.from_yaml(risk_v1_path)
+    except (RiskV1ConfigError, FileNotFoundError) as exc:
+        logger.warning(
+            "risk_v1_config_unavailable path=%s reason=%s; falling back to defaults",
+            risk_v1_path,
+            exc.__class__.__name__,
+        )
+        risk_config = RiskV1Config()
+    sizing_engine = SizingEngine(risk_config)
+
+    setup_state_engine = SetupStateEngine()
+
+    calendar_path = config.config_dir / "calendar.yaml"
+    time_engine: TimeEngine | None
+    if calendar_path.exists():
+        try:
+            time_engine = TimeEngine(CalendarConfig.from_yaml(calendar_path))
+        except Exception:
+            logger.exception("time_engine_unavailable; bar_pipeline running without timing context")
+            time_engine = None
+    else:
+        time_engine = None
+
+    audit_writer = _build_audit_writer(storage)
+    account_state_provider = make_static_account_state_provider(broker=broker)
+
+    handler = BarPipelineStepHandler(
+        symbol=symbol,
+        detector_pool=detector_pool,
+        unicorn_detector=unicorn_detector,
+        ote_detector=ote_detector,
+        confluence_engine=confluence_engine,
+        bias_engine=bias_engine,
+        setup_state_engine=setup_state_engine,
+        sizing_engine=sizing_engine,
+        broker=broker,
+        time_engine=time_engine,
+        audit_writer=audit_writer,
+        account_state_provider=account_state_provider,
+        risk_config=risk_config,
+        config=BarPipelineStepHandlerConfig(),
+    )
+    logger.info(
+        "bar_pipeline_step_handler_wired symbol=%s detector_pool=on bias_engine=on confluence_engine=on",
+        symbol,
+    )
+    return handler
+
+
+def _build_audit_writer(storage: Any) -> Any:
+    """Return an async callable that persists one ``AuditLogEntry`` per call.
+
+    The writer opens a fresh transactional session per row so a per-stage
+    write inside the bar pipeline is fully committed before the next stage
+    runs — predictable for replay-driven debugging at the cost of a
+    per-row commit. The writer never raises into the caller; failures are
+    logged so a transient PG hiccup cannot crash the daemon.
+    """
+
+    async def writer(entry: AuditLogEntry) -> None:
+        try:
+            async with transactional_session(storage) as session:
+                repo = AuditLogRepo(session)
+                await repo.append(entry)
+        except Exception:
+            logger.exception(
+                "bar_pipeline_audit_writer_failed stage=%s outcome=%s",
+                entry.stage,
+                entry.outcome,
+            )
+
+    return writer
 
 
 def _build_dead_man_loop(
     *,
     shutdown_event: asyncio.Event | None,
     started_at_utc: datetime | None,
+    broker: PaperSimBrokerAdapter | None = None,
 ) -> DeadManHeartbeatLoop:
     """Construct the daemon's :class:`DeadManHeartbeatLoop`.
 
-    Wires :class:`DeadManSwitch` (W3-06 R2 #130) onto the in-process
-    :class:`PaperSimBrokerAdapter` so when the heartbeat stops
-    advancing or the storage layer reports unhealthy, the loop calls
-    ``broker.flatten_all`` and signals the daemon ``shutdown_event``.
+    Wires :class:`DeadManSwitch` (W3-06 R2 #130) onto the same
+    :class:`PaperSimBrokerAdapter` instance the bar pipeline feeds so
+    when the heartbeat stops advancing or the storage layer reports
+    unhealthy, the loop calls ``broker.flatten_all`` against the actual
+    open positions (W4-10 used a fresh adapter, leaving the dead-man
+    blind to the in-flight book — fixed by INN-195 wave-5 wiring).
     """
 
     started_at = started_at_utc or datetime.now(UTC)
     switch_config = DeadManSwitchConfig()
     switch = DeadManSwitch(switch_config, started_at=started_at)
-    broker = PaperSimBrokerAdapter(BrokerInstrumentRegistry.default_micro_futures())
     event = shutdown_event or asyncio.Event()
+    resolved_broker = broker or PaperSimBrokerAdapter(
+        BrokerInstrumentRegistry.default_micro_futures(),
+    )
     return DeadManHeartbeatLoop(
         switch=switch,
-        broker=broker,
+        broker=resolved_broker,
         shutdown_event=event,
     )
 
