@@ -1,0 +1,42 @@
+# Risk Manager v1 R1 — high-tolerance soft-cap config (Patrick 弹性原则).
+#
+# Issue INN-173 lock 2026-05-07:
+#   per_trade=1.5% / daily_loss_soft=5% / cooldown=5 streak / max_concurrent=8%.
+#   Soft scaling only — daily_loss / cooldown / multi_setup_budget never reject;
+#   they only multiply the dynamic size. The two hard lines this layer enforces:
+#     - per_trade_hard_cap_pct: a ceiling the effective risk pct can never exceed.
+#     - dead_man_switch (W3-06 R2; out of R1 scope).
+#
+# Hot reload: every numeric value here is reloadable via
+# ``RiskV1ConfigLoader.reload``. Reload only affects evaluations made *after*
+# the reload — frozen DynamicSize values issued earlier are never rewritten.
+#
+# Source spec: docs/m2/risk_layer_contract.md §11 (defaults differ by intent —
+# this file is the R1 high-tolerance variant Patrick locked in INN-173 to
+# replace the strict 1%/3% SOUL preset for paper-trading wave-3 testing).
+
+risk_v1:
+  config_version: "v1.0"
+
+  per_trade_risk_pct: 1.5
+  per_trade_hard_cap_pct: 3.0  # absolute ceiling; effective_risk_pct clipped here
+
+  daily_loss_governor:
+    soft_threshold_pct: 5.0  # |realized loss pct| >= 5 -> apply soft scale
+    soft_size_scale: 0.5     # size *= 0.5 when at/over soft threshold
+
+  cooldown:
+    streak_threshold: 5      # consecutive_loss_streak >= 5 -> apply soft scale
+    soft_size_scale: 0.7     # size *= 0.7 when at/over threshold
+
+  multi_setup_budget:
+    max_concurrent_risk_pct: 8.0  # projected concurrent risk pct ceiling
+    soft_size_scale: 0.5          # size *= 0.5 when projected concurrent > ceiling
+
+  point_value_defaults:
+    MNQ: 2.0
+    NQ: 20.0
+    MES: 5.0
+    ES: 50.0
+    MYM: 0.5
+    YM: 5.0
