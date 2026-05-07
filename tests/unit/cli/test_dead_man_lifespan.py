@@ -2,8 +2,8 @@
 
 Covers:
     * dead-man loop wired into ``run_daemon`` is started + stopped
-    * ``loop=None`` is treated as the v0 placeholder path (no startup error)
-    * ``optional=False`` raises ``StartupError`` when missing
+    * ``loop=None`` raises ``StartupError`` (loop is now mandatory after
+      paper_run wires it via ``build_daemon_components``)
 """
 
 from __future__ import annotations
@@ -61,15 +61,9 @@ class _MockUvicorn:
 
 
 @pytest.mark.asyncio
-async def test_dead_man_lifespan_skips_when_loop_none_and_optional() -> None:
-    async with dead_man_lifespan(None, optional=True) as result:
-        assert result is None
-
-
-@pytest.mark.asyncio
-async def test_dead_man_lifespan_raises_when_loop_none_and_required() -> None:
-    with pytest.raises(StartupError, match="dead-man heartbeat loop missing"):
-        async with dead_man_lifespan(None, optional=False):
+async def test_dead_man_lifespan_raises_when_loop_none() -> None:
+    with pytest.raises(StartupError, match="dead-man heartbeat loop is required"):
+        async with dead_man_lifespan(None):  # type: ignore[arg-type]
             pass
 
 
@@ -114,32 +108,3 @@ async def test_run_daemon_wires_dead_man_loop_into_lifecycle() -> None:
     await trip_task
     assert loop.start_calls == 1
     assert loop.stop_calls == 1
-
-
-@pytest.mark.asyncio
-async def test_run_daemon_default_components_dead_man_loop_is_none() -> None:
-    """v0 default: builder-less components have ``dead_man_loop=None``."""
-    components = DaemonComponents(
-        storage=_MockStorage(),
-        scheduler=_MockScheduler(),
-        notification_worker=None,
-        bar_pipeline_runner=None,
-        metrics_server=_MockUvicorn(),
-        health_server=_MockUvicorn(),
-    )
-    assert components.dead_man_loop is None
-    shutdown_event = asyncio.Event()
-
-    async def trip() -> None:
-        for _ in range(40):
-            if components.metrics_server.started:
-                break
-            await asyncio.sleep(0.02)
-        shutdown_event.set()
-
-    task = asyncio.create_task(
-        run_daemon(components, shutdown_event=shutdown_event, install_signals=False)
-    )
-    trip_task = asyncio.create_task(trip())
-    await asyncio.wait_for(task, timeout=5.0)
-    await trip_task

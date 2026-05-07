@@ -45,8 +45,9 @@ class SchedulerHealth(BaseModel):
 class BarPipelineHealth(BaseModel):
     """Bar-pipeline component snapshot for ``/health``.
 
-    Spec §4.3 ``bar_pipeline``; ``wired=False`` while
-    INN-bar-pipeline-consumer is in flight.
+    Spec §4.3 ``bar_pipeline``. ``wired=True`` once the daemon has a
+    real ``BarPipelineRunner`` attached (capture replay or live broker
+    WS); ``last_watermark`` advances every closed bar consumed.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -59,8 +60,10 @@ class BarPipelineHealth(BaseModel):
 class NotificationWorkerHealth(BaseModel):
     """Notification worker snapshot for ``/health``.
 
-    Spec §4.3 ``notification_worker``. ``wired=False`` until
-    INN-LEAD-Notification lands ``PgQueueWorker``.
+    Spec §4.3 ``notification_worker``. ``wired=False`` is the bootstrap
+    state used while the optional ``PgQueueWorker`` is unavailable
+    (per spec §1.2.10 try-import); ``running`` flips True once the
+    worker's drain task is live.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -74,10 +77,9 @@ class DeadManHealth(BaseModel):
     """Dead-man heartbeat snapshot for ``/health``.
 
     Extends spec §4.3 with the W2 INN-174 R2 hard-gate component (5th
-    probe per the wave-4 dispatch issue scope). ``wired=False`` while
-    the broker adapter wiring is still pending; once the loop is alive
-    ``running`` reflects the heartbeat task and ``last_heartbeat_at``
-    advances on every successful tick.
+    probe per the wave-4 dispatch issue scope). ``running`` reflects
+    the heartbeat task; ``last_heartbeat_at`` advances on every
+    successful tick.
     """
 
     model_config = ConfigDict(frozen=True)

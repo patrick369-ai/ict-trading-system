@@ -2,6 +2,7 @@
 
 from .aggregator import AggregationError, aggregate_batch, bucket_start, update_realtime
 from .bar_pipeline_runner import BarPipelineRunner, StepHandler
+from .jsonl_candle_fetcher import JsonlCandleFixtureSummary, JsonlCandleRangeFetcher
 from .models import Candle, CandleSeries, OHLCVQuery, Timeframe
 from .recorded_live_source import (
     AcceleratedPacing,
@@ -74,6 +75,8 @@ __all__ = [
     "DataSourceConnectionError",
     "DataSourceDataError",
     "DataSourceError",
+    "JsonlCandleFixtureSummary",
+    "JsonlCandleRangeFetcher",
     "LocalHistoricalBarStream",
     "LocalHistoricalCandleDataset",
     "LocalHistoricalCandleSource",

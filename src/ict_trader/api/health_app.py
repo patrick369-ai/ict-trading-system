@@ -97,11 +97,9 @@ def _scheduler_is_healthy(segment: SchedulerHealth) -> bool:
 
 def _bar_pipeline_is_healthy(segment: BarPipelineHealth) -> bool:
     if not segment.wired:
-        # v0 invariant: bar pipeline placeholder is "wired=false" while
-        # INN-bar-pipeline-consumer is in flight; spec §1.2.11 keeps
-        # the daemon marked healthy in that state so systemd does not
-        # cascade-restart pre-broker. Once wired, freshness gates the
-        # healthy verdict.
+        # Bootstrap state — no replay capture or live WS attached yet;
+        # spec §1.2.11 keeps the daemon marked healthy so systemd does
+        # not cascade-restart while a fresh source is being bound.
         return True
     if segment.stale_seconds is None:
         return True
@@ -110,18 +108,18 @@ def _bar_pipeline_is_healthy(segment: BarPipelineHealth) -> bool:
 
 def _notification_worker_is_healthy(segment: NotificationWorkerHealth) -> bool:
     if not segment.wired:
-        # Same v0 invariant — INN-LEAD-Notification batch flips wired
-        # to True; until then the daemon stays healthy without it.
+        # Optional worker (spec §1.2.10) — daemon stays healthy when
+        # the queue worker is unavailable so liveness probes do not
+        # cascade-restart.
         return True
     return segment.running
 
 
 def _dead_man_is_healthy(segment: DeadManHealth) -> bool:
     if not segment.wired:
-        # Mirror bar_pipeline / notification_worker — pre-broker bring
-        # up keeps healthy until the loop is wired by the broker
-        # adapter PR. After that, both ``running`` and bounded
-        # heartbeat staleness are required.
+        # Mirror bar_pipeline / notification_worker — bootstrap before
+        # the loop is wired keeps healthy. After that, both ``running``
+        # and bounded heartbeat staleness are required.
         return True
     if not segment.running:
         return False

@@ -107,6 +107,19 @@ async def test_paper_run_lifecycle_signal_to_shutdown_under_5s() -> None:
     metrics_server = _build_uvicorn_server(metrics_port, "metrics")
     health_server = _build_uvicorn_server(health_port, "health")
 
+    class _MockDeadMan:
+        def __init__(self, log_: list[str]) -> None:
+            self._log = log_
+            self.is_running = False
+
+        async def start(self) -> None:
+            self._log.append("dead_man.start")
+            self.is_running = True
+
+        async def stop(self) -> None:
+            self._log.append("dead_man.stop")
+            self.is_running = False
+
     components = DaemonComponents(
         storage=_MockStorage(log),
         scheduler=_MockScheduler(log),
@@ -114,6 +127,7 @@ async def test_paper_run_lifecycle_signal_to_shutdown_under_5s() -> None:
         bar_pipeline_runner=None,
         metrics_server=metrics_server,
         health_server=health_server,
+        dead_man_loop=_MockDeadMan(log),
     )
 
     shutdown_event = asyncio.Event()
