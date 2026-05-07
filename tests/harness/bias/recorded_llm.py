@@ -21,7 +21,26 @@ RECORDED_LLM_SCHEMA_VERSION = "m2.bias_harness.recorded_llm.v1"
 
 
 _ALLOWED_MODEL_TIERS: frozenset[str] = frozenset(
-    {"daily_bias", "weekly_bias", "session_bias", "intraday_bias"}
+    {
+        "daily_bias",
+        "weekly_bias",
+        "session_bias",
+        "intraday_bias",
+        # ``narrative_aggregator`` is a harness-internal placeholder for the
+        # deterministic Narrative Aggregator engine wired into the same
+        # per-engine fixture pattern. The aggregator does not invoke the LLM
+        # transport (``bias_layer_contract.md`` §1.3.8); its
+        # ``recorded_llm.json`` is a structural placeholder required by the
+        # 3-file fixture layout and its ``raw_text`` is never read. The full
+        # 5-tuple aggregator-pair runner described in
+        # ``bias_backtest_harness_contract.md`` §6 is deferred to v0.1+; until
+        # then the seed fixture exercises the aggregator end-to-end through
+        # the per-engine harness CLI by tagging the placeholder with this
+        # tier so the schema validator does not reject it as a "non-bias
+        # tier mis-tag" (spec §2.4 line 299 intent preserved — the tier is
+        # bias-layer scoped, just not LLM-backed).
+        "narrative_aggregator",
+    }
 )
 
 

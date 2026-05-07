@@ -1,0 +1,22 @@
+schema_version: m2.bias_harness.ground_truth.v1
+engine: session
+scenario: example_failsafe_prior_session_missing
+labeled_at: "2026-05-07T11:09:50+00:00"
+labeled_by: ict-qa-replay
+label_method: manual
+critical_fields:
+  bias_direction: NEUTRAL
+  session: NY_AM
+soft_fields:
+  confidence_max: 0.0
+  warnings_must_contain:
+    - prior_session_missing
+rationale: >
+  Synthetic seed for INN-186 §1.3 harness wire. previous_session_summary
+  is null (first-session boot or detector gap) — engine refuses to
+  dispatch to LLM and returns NEUTRAL fail-safe with session pinned to
+  input.session_to_analyze=NY_AM per bias_engine/session.py
+  _neutral_output. Validates the harness CLI end-to-end against the
+  session registry slot without requiring 24h of m15 history or a real
+  prior-session summary in the seed corpus.
+expected_failure_kind: null

@@ -1,0 +1,17 @@
+{
+  "schema_version": "m2.bias_harness.recorded_llm.v1",
+  "engine": "aggregator",
+  "scenario": "example_happy_default_window_daily_only",
+  "model_tier_at_record": "narrative_aggregator",
+  "tier_short_at_record": "n/a",
+  "provider_at_record": "n/a",
+  "model_at_record": "n/a",
+  "recorded_at": "2026-05-07T11:09:50+00:00",
+  "recorded_by": "ict-qa-replay",
+  "raw_text": "{\"placeholder\":\"unused — NarrativeAggregator is deterministic per bias_layer_contract.md §1.3.8 and never dispatches to the LLM transport\"}",
+  "input_tokens_at_record": 0,
+  "output_tokens_at_record": 0,
+  "sanitization_notes": [
+    "Synthetic seed for INN-186 §1.3 aggregator harness wire — aggregator does not invoke LLM; raw_text is a structural placeholder per recorded_llm.py narrative_aggregator tier comment."
+  ]
+}

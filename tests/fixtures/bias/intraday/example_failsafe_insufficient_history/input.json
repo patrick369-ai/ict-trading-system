@@ -1,0 +1,22 @@
+{
+  "current_ts": "2026-05-05T11:55:00Z",
+  "instrument": "MNQ",
+  "correlation_id": null,
+  "daily_bias": null,
+  "weekly_bias": null,
+  "london_session_summary": {
+    "session": "London",
+    "high": "19250.00",
+    "low": "19180.00",
+    "open": "19200.00",
+    "close": "19230.00",
+    "closed_at": "2026-05-05T11:00:00Z",
+    "swept_liquidity": [],
+    "notable_structure": []
+  },
+  "m15_candles_current_day": [],
+  "pdh": "19245.50",
+  "pdl": "19115.25",
+  "daily_open": "19200.00",
+  "day_of_week": "Tue"
+}

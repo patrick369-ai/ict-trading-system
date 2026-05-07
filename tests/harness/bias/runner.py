@@ -544,8 +544,8 @@ def _build_argparser() -> argparse.ArgumentParser:
         required=True,
         help=(
             "Engine name (comma-separated for multiple). One of the "
-            "registered names from tests.harness.bias.registry "
-            "(today: 'daily'; weekly/session/intraday slots reserved)."
+            "registered names from tests.harness.bias.registry: "
+            "'daily' / 'weekly' / 'session' / 'intraday' / 'aggregator'."
         ),
     )
     parser.add_argument(
@@ -600,9 +600,7 @@ def _resolve_engine_specs(
                 continue
             if name not in available:
                 raise SystemExit(
-                    f"Unknown engine {name!r}. Registered: {sorted(available)}. "
-                    f"Other engines (weekly/session/intraday/aggregator) are "
-                    f"reserved pending B1-B4 merge — see registry.py."
+                    f"Unknown engine {name!r}. Registered: {sorted(available)}."
                 )
             resolved.append(available[name])
     if not resolved:
