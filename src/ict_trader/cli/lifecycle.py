@@ -65,6 +65,51 @@ class FastapiServersHandle:
     health_task: asyncio.Task[None]
 
 
+class _DeadManHeartbeatLoopProtocol(Protocol):
+    is_running: bool
+
+    async def start(self) -> None: ...
+
+    async def stop(self) -> None: ...
+
+
+@asynccontextmanager
+async def dead_man_lifespan(
+    loop: _DeadManHeartbeatLoopProtocol | None,
+    *,
+    optional: bool = True,
+) -> AsyncIterator[_DeadManHeartbeatLoopProtocol | None]:
+    """Drive the dead-man heartbeat loop alongside the daemon main loop.
+
+    The R2 INN-174 hard-gate: when the heartbeat stops advancing or the
+    storage layer reports unhealthy, the loop calls ``broker.flatten_all``
+    and signals the daemon ``shutdown_event``. ``loop=None`` is the v0
+    bootstrap path (broker wiring still pending) and skips the lifespan
+    cleanly when ``optional=True`` so the daemon still boots while
+    INN-EXEC-Broker lands.
+    """
+
+    if loop is None:
+        if not optional:
+            raise StartupError(
+                "dead-man heartbeat loop missing and optional=False",
+            )
+        logger.warning(
+            "dead_man_heartbeat_missing — daemon continuing without "
+            "client-side dead-man hard gate (R2 placeholder)",
+        )
+        yield None
+        return
+    await loop.start()
+    try:
+        yield loop
+    finally:
+        try:
+            await loop.stop()
+        except Exception:
+            logger.exception("dead_man_lifespan_shutdown_failed")
+
+
 @asynccontextmanager
 async def storage_lifespan(
     storage: _StorageProtocol,
@@ -238,6 +283,7 @@ __all__ = [
     "FastapiServersHandle",
     "StartupError",
     "bar_pipeline_lifespan",
+    "dead_man_lifespan",
     "fastapi_servers_lifespan",
     "notification_lifespan",
     "scheduler_lifespan",
