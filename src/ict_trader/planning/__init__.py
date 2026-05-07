@@ -6,6 +6,7 @@ from typing import Any
 from .builder import build_trading_plan_from_narrative, build_trading_plan_from_profile_inputs
 from .models import (
     DailyProfile,
+    DOLEntry,
     MarketNarrative,
     MarketRegime,
     ProfileNarrativeInput,
@@ -42,21 +43,22 @@ def __getattr__(name: str) -> Any:
     return value
 
 __all__ = [
+    "DOLEntry",
     "DailyProfile",
     "DeterministicTradingPlanProvider",
     "MarketNarrative",
     "MarketRegime",
+    "OTETradingFlowResult",
     "ProfileNarrativeInput",
     "RiskBudget",
     "SessionPermission",
     "SessionState",
     "TradingPlan",
-    "TradingPlanProviderResult",
     "TradingPlanBuildResult",
     "TradingPlanBuildStatus",
+    "TradingPlanProviderResult",
     "TradingPlanSourceKind",
     "TradingPlanSourceMetadata",
-    "OTETradingFlowResult",
     "UnicornTradingFlowResult",
     "WeeklyProfile",
     "build_trading_plan_from_narrative",
