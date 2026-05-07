@@ -1,0 +1,73 @@
+# ICT Trading System paper-run daemon (M2 v0)
+#
+# Path lock: docs/m2/systemd_and_paper_live_acceptance_contract.md §2.1
+# Field lock: docs/m2/systemd_and_paper_live_acceptance_contract.md §2.2 / §2.3
+# Hardening:  docs/m2/systemd_and_paper_live_acceptance_contract.md §2.5
+# Resources:  docs/m2/systemd_and_paper_live_acceptance_contract.md §2.6
+# CCR triggers: docs/m2/systemd_and_paper_live_acceptance_contract.md §14
+#
+# v0.1 Type=notify upgrade path is documented in §2.4 / §5.3 of the spec
+# and is OUT OF SCOPE for this v0 unit (deps add of `sdnotify`, daemon
+# READY=1 wiring, and acceptance retest happen in a separate PR).
+
+[Unit]
+Description=ICT Trading System paper-run daemon (M2 v0)
+Documentation=https://github.com/patrick369-ai/ict-trading-system/blob/main/docs/m2/systemd_and_paper_live_acceptance_contract.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+# StartLimit* live in [Unit] (systemd >= 230); spec §2.2 listed them in
+# [Service] but systemd 255 only accepts them under [Unit] (the [Service]
+# placement raises "Unknown key name" in `systemd-analyze verify`, which
+# breaks SD1 acceptance §9.1). Cross-spec drift logged in INN-180 PR body
+# for §2.2 minor revision.
+StartLimitBurst=5
+StartLimitIntervalSec=600
+
+[Service]
+Type=simple
+User=ict-trader
+Group=ict-trader
+WorkingDirectory=/opt/ict-trader
+EnvironmentFile=/etc/ict-trader/env
+ExecStart=/opt/ict-trader/.venv/bin/ict-trader paper-run --config-dir /opt/ict-trader/config
+ExecStop=/bin/kill -SIGTERM $MAINPID
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=30s
+Restart=on-failure
+RestartSec=5
+SuccessExitStatus=0
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ict-trader
+
+# --- Security hardening (systemd >= 247; spec §2.5) ---
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# --- Resource limits (spec §2.6) ---
+LimitNOFILE=65536
+LimitNPROC=4096
+MemoryMax=2G
+TasksMax=512
+
+# --- Filesystem access whitelist (spec §2.7) ---
+ReadWritePaths=/var/log/ict-trader /var/lib/ict-trader /opt/ict-trader/data
+ReadOnlyPaths=/opt/ict-trader/config /etc/ict-trader
+
+[Install]
+WantedBy=multi-user.target
