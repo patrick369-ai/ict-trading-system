@@ -82,7 +82,8 @@ from ict_trader.storage.health import (
     get_expected_alembic_head,
 )
 from ict_trader.storage.repositories.audit_log import AuditLogRepo
-from ict_trader.storage.types import AuditLogEntry
+from ict_trader.storage.repositories.llm_call_log import LLMCallLogRepo
+from ict_trader.storage.types import AuditLogEntry, LLMCallLogEntry
 from ict_trader.time_engine import CalendarConfig, TimeEngine
 
 logger = logging.getLogger("ict_trader.cli.paper_run")
@@ -512,6 +513,7 @@ def _build_bar_pipeline_step_handler(
         llm_client = LLMClient.from_default_config(
             config.config_dir / "llm.yaml",
             pricing_path=config.config_dir / "llm_pricing.yaml",
+            call_log_writer=_build_llm_call_log_writer(storage),
         )
     except (LLMClientError, FileNotFoundError) as exc:
         raise StartupError(
@@ -568,6 +570,32 @@ def _build_bar_pipeline_step_handler(
         symbol,
     )
     return handler
+
+
+def _build_llm_call_log_writer(storage: Any) -> Any:
+    """Return an async callable that persists one ``LLMCallLogEntry`` per call.
+
+    Mirrors :func:`_build_audit_writer` — fresh transactional session per row,
+    failures logged but never propagated so a transient PG hiccup cannot turn
+    a successful LLM call into a daemon-side error.  Wired into the daemon's
+    real ``LLMClient`` so every DeepSeek / Anthropic / Gemini invocation
+    deposits a ``llm_call_log`` row carrying ``message_id`` + ``cost_usd`` +
+    tokens + latency (M2 INN-196 acceptance evidence).
+    """
+
+    async def writer(entry: LLMCallLogEntry) -> None:
+        try:
+            async with transactional_session(storage) as session:
+                repo = LLMCallLogRepo(session)
+                await repo.append(entry)
+        except Exception:
+            logger.exception(
+                "bar_pipeline_llm_call_log_writer_failed event=%s provider=%s",
+                entry.event,
+                entry.provider,
+            )
+
+    return writer
 
 
 def _build_audit_writer(storage: Any) -> Any:
@@ -632,7 +660,23 @@ def _try_build_notification_worker(
 
     Per spec §1.2.10 the worker import lives behind a try-except so the
     daemon still boots while INN-LEAD-Notification is in flight.
+
+    Bug 4 fix (INN-196): the prior call passed ``RuntimeConfig`` directly to
+    ``PgQueueWorker.from_config`` which expects a ``NotificationConfig``,
+    causing ``AttributeError: 'RuntimeConfig' object has no attribute
+    'feishu'`` once the worker tried to read ``config.feishu.webhook``.
+    The runtime loader now resolves ``notification.yaml`` into
+    ``RuntimeConfig.notification`` so we can pass the right shape, and
+    fall through gracefully when notification config is unavailable.
     """
+
+    notification_config = getattr(_config, "notification", None)
+    if notification_config is None:
+        logger.warning(
+            "notification_worker_skipped — RuntimeConfig.notification is None "
+            "(notification.yaml missing or FEISHU_BOT_WEBHOOK unset)"
+        )
+        return None
 
     try:
         import importlib
@@ -656,7 +700,7 @@ def _try_build_notification_worker(
         logger.warning("notification_worker_factory_missing")
         return None
     try:
-        return from_config(_config, storage=_storage)
+        return from_config(notification_config, storage=_storage)
     except Exception:
         logger.exception("notification_worker_factory_failed")
         return None

@@ -52,6 +52,21 @@ class BiasDirection(StrEnum):
     BEARISH = "BEARISH"
     NEUTRAL = "NEUTRAL"
 
+    @classmethod
+    def _missing_(cls, value: object) -> BiasDirection | None:
+        # Case-insensitive lookup — the LLM occasionally emits lower-case
+        # bias directions even though the system prompt pins upper-case.
+        # Without this fallback a stylistic difference would crash parsing
+        # and force the Decision #21 NEUTRAL fail-safe even when the
+        # provider clearly returned a directional read.
+        if not isinstance(value, str):
+            return None
+        target = value.strip().casefold()
+        for member in cls:
+            if member.value.casefold() == target:
+                return member
+        return None
+
 
 # ---------------------------------------------------------------------------
 # Input model

@@ -40,8 +40,9 @@ import asyncio
 import logging
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -49,7 +50,17 @@ from typing import Any, Protocol, cast
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from ict_trader.storage.types import LLMCallLogEntry
+
 logger = logging.getLogger(__name__)
+
+
+# ``LLMCallLogWriter`` persists one ``llm_call_log`` row per provider call.
+# The client builds the entry from the response + telemetry and awaits the
+# writer; daemon-mode wires it to a real ``LLMCallLogRepo`` while unit
+# tests inject a no-op (None) so the in-memory client path stays free of
+# storage dependencies.
+LLMCallLogWriter = Callable[[LLMCallLogEntry], Awaitable[None]]
 
 
 # ---------------------------------------------------------------------------
@@ -411,6 +422,7 @@ class LLMClient:
         config: LLMConfig,
         providers: list[_ProviderEntry],
         pricing: LLMPricingTable | None = None,
+        call_log_writer: LLMCallLogWriter | None = None,
     ) -> None:
         self._config = config
         self._providers = providers
@@ -418,6 +430,11 @@ class LLMClient:
         # pricing table and get ``cost_usd=None`` for free. Production
         # path (``from_default_config``) populates it from yaml.
         self._pricing = pricing if pricing is not None else LLMPricingTable(table={})
+        # ``call_log_writer`` is only set on the daemon path. Unit tests and
+        # one-shot CLIs leave it ``None`` so the client stays a pure transport.
+        # Daemon wires it to ``LLMCallLogRepo.append`` so every real LLM call
+        # produces one ``llm_call_log`` row (M2 INN-196 evidence requirement).
+        self._call_log_writer = call_log_writer
 
     # ------------------------------------------------------------------
     # Construction
@@ -428,6 +445,7 @@ class LLMClient:
         cls,
         config_path: Path | str | None = None,
         pricing_path: Path | str | None = None,
+        call_log_writer: LLMCallLogWriter | None = None,
     ) -> LLMClient:
         """Build a client wired to real SDKs in yaml-declared order.
 
@@ -467,7 +485,12 @@ class LLMClient:
             providers.append(factory())
             seen.add(provider_name)
         pricing = load_pricing_table(pricing_path)
-        return cls(config=config, providers=providers, pricing=pricing)
+        return cls(
+            config=config,
+            providers=providers,
+            pricing=pricing,
+            call_log_writer=call_log_writer,
+        )
 
     # ------------------------------------------------------------------
     # Public API
@@ -528,6 +551,16 @@ class LLMClient:
                         fallback_index=fallback_index,
                         error=exc,
                     )
+                    await self._persist_call_log_failed(
+                        provider=provider.name,
+                        model=model_id,
+                        model_tier=model_tier,
+                        tier_short=tier_short,
+                        latency_ms=latency_ms,
+                        attempt=attempt,
+                        fallback_index=fallback_index,
+                        error=exc,
+                    )
                     logger.warning(
                         "Provider %s attempt %d/%d failed: %s",
                         provider.name,
@@ -548,6 +581,16 @@ class LLMClient:
                         fallback_index=fallback_index,
                         error=exc,
                     )
+                    await self._persist_call_log_failed(
+                        provider=provider.name,
+                        model=model_id,
+                        model_tier=model_tier,
+                        tier_short=tier_short,
+                        latency_ms=latency_ms,
+                        attempt=attempt,
+                        fallback_index=fallback_index,
+                        error=exc,
+                    )
                     logger.warning(
                         "Provider %s non-transient failure (escalating): %s",
                         provider.name,
@@ -560,6 +603,14 @@ class LLMClient:
                         response=response, tier_short=tier_short
                     )
                     _emit_llm_call_success(
+                        response=response,
+                        model_tier=model_tier,
+                        tier_short=tier_short,
+                        latency_ms=latency_ms,
+                        attempt=attempt,
+                        fallback_index=fallback_index,
+                    )
+                    await self._persist_call_log_success(
                         response=response,
                         model_tier=model_tier,
                         tier_short=tier_short,
@@ -614,6 +665,94 @@ class LLMClient:
         if cost is None:
             return response
         return response.model_copy(update={"cost_usd": cost})
+
+    async def _persist_call_log_success(
+        self,
+        *,
+        response: LLMResponse,
+        model_tier: str,
+        tier_short: str,
+        latency_ms: int,
+        attempt: int,
+        fallback_index: int,
+    ) -> None:
+        """Persist a successful provider call to ``llm_call_log`` (best-effort).
+
+        DB / repo failures are logged but never propagate — a transient PG
+        hiccup must not turn a successful LLM call into a daemon-side error.
+        """
+
+        if self._call_log_writer is None:
+            return
+        entry = LLMCallLogEntry(
+            event="llm.call",
+            provider=response.provider,
+            model=response.model,
+            model_tier=model_tier,
+            tier_short=tier_short,
+            input_tokens=response.input_tokens,
+            output_tokens=response.output_tokens,
+            prompt_cache_hit=response.prompt_cache_hit,
+            latency_ms=latency_ms,
+            attempt=attempt,
+            fallback_index=fallback_index,
+            message_id=response.message_id,
+            cost_usd=response.cost_usd,
+            recorded_at=datetime.now(UTC),
+        )
+        try:
+            await self._call_log_writer(entry)
+        except Exception:
+            logger.exception(
+                "llm_call_log_writer_failed event=llm.call provider=%s",
+                response.provider,
+            )
+
+    async def _persist_call_log_failed(
+        self,
+        *,
+        provider: str,
+        model: str,
+        model_tier: str,
+        tier_short: str,
+        latency_ms: int,
+        attempt: int,
+        fallback_index: int,
+        error: BaseException,
+    ) -> None:
+        """Persist a failed provider call to ``llm_call_log`` (best-effort).
+
+        ``error_message`` is truncated to 512 chars and stripped of provider
+        api keys via the storage layer's ``redact_secret_substrings`` helper
+        upstream where the secret list is known; here we record only the
+        repr so the row contract stays satisfied.
+        """
+
+        if self._call_log_writer is None:
+            return
+        error_message = repr(error)
+        if len(error_message) > 512:
+            error_message = error_message[:512]
+        entry = LLMCallLogEntry(
+            event="llm.call_failed",
+            provider=provider,
+            model=model,
+            model_tier=model_tier,
+            tier_short=tier_short,
+            latency_ms=latency_ms,
+            attempt=attempt,
+            fallback_index=fallback_index,
+            error_class=type(error).__name__,
+            error_message=error_message,
+            recorded_at=datetime.now(UTC),
+        )
+        try:
+            await self._call_log_writer(entry)
+        except Exception:
+            logger.exception(
+                "llm_call_log_writer_failed event=llm.call_failed provider=%s",
+                provider,
+            )
 
     @staticmethod
     def _resolve_model_id(provider: _ProviderEntry, tier_short: str) -> str:

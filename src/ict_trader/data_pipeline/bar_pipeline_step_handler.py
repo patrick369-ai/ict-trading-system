@@ -346,23 +346,69 @@ class BarPipelineStepHandler:
 
     async def __call__(self, step: ClosedBarSourceStep) -> None:
         candle = step.candle
+        correlation_id = uuid4()
+
+        # Entry-point audit row — written *before* any conditional branch so
+        # the PG ``audit_log`` records the fact that the daemon's bar pipeline
+        # actually invoked this handler for this bar.  Without this row, a
+        # silent path (symbol mismatch, broker.feed_bar exception, source-side
+        # exhaustion) leaves operators staring at an empty table with no
+        # signal that the handler ever ran.  Stage ``detection`` is the
+        # canonical name in INN-196 PM verify queries.
+        await self._emit(
+            stage="detection",
+            subject_kind="closed_bar",
+            subject_id=None,
+            outcome="entered",
+            correlation_id=correlation_id,
+            recorded_at=candle.ts_utc,
+            context={
+                "ts_utc": candle.ts_utc.isoformat(),
+                "symbol": candle.symbol,
+                "expected_symbol": self._symbol,
+                "sequence": step.sequence,
+            },
+        )
+
         if candle.symbol != self._symbol:
             logger.debug(
                 "bar_pipeline_step_handler_skipping_symbol got=%s want=%s",
                 candle.symbol,
                 self._symbol,
             )
+            await self._emit(
+                stage="detection",
+                subject_kind="closed_bar",
+                subject_id=None,
+                outcome="symbol_skipped",
+                correlation_id=correlation_id,
+                recorded_at=candle.ts_utc,
+                context={
+                    "got_symbol": candle.symbol,
+                    "want_symbol": self._symbol,
+                    "ts_utc": candle.ts_utc.isoformat(),
+                },
+            )
             return
 
         self._bars.append(candle)
-        correlation_id = uuid4()
 
         # 1. Drive paper-sim broker before audit so SL/TP fills land within
         #    this bar (the broker's _last_bar map otherwise lags by one tick).
         try:
             self._broker.feed_bar(candle)
-        except Exception:
+        except Exception as exc:
             logger.exception("bar_pipeline_step_handler_broker_feed_failed")
+            await self._emit(
+                stage="detection",
+                subject_kind="closed_bar",
+                subject_id=None,
+                outcome="broker_feed_failed",
+                failure_reason=_short_reason(exc),
+                correlation_id=correlation_id,
+                recorded_at=candle.ts_utc,
+                context={"ts_utc": candle.ts_utc.isoformat()},
+            )
 
         if len(self._bars) < self._cfg.min_bars_for_detection:
             await self._emit(

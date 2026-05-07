@@ -30,6 +30,21 @@ class WeeklyProfile(StrEnum):
     XI_WEDNESDAY_WEEKLY_BULLISH_REVERSAL = "XI_WEDNESDAY_WEEKLY_BULLISH_REVERSAL"
     XII_WEDNESDAY_WEEKLY_BEARISH_REVERSAL = "XII_WEDNESDAY_WEEKLY_BEARISH_REVERSAL"
 
+    @classmethod
+    def _missing_(cls, value: object) -> WeeklyProfile | None:
+        # Case-insensitive lookup so LLM outputs like "UNKNOWN" / "unknown" /
+        # "Unknown" all map onto the canonical members.  Missing → None so
+        # Pydantic surfaces the standard ValidationError and the daily-bias
+        # fail-safe fallback (Decision #21) kicks in instead of NEUTRAL bias
+        # being blocked by an upper-case enum mismatch.
+        if not isinstance(value, str):
+            return None
+        target = value.strip().casefold()
+        for member in cls:
+            if member.value.casefold() == target:
+                return member
+        return None
+
 
 class DailyProfile(StrEnum):
     """Contract-facing daily candle delivery profile variants."""
@@ -43,6 +58,21 @@ class DailyProfile(StrEnum):
     T6_NY_MANIPULATION_BEARISH = "T6_NY_MANIPULATION_BEARISH"
     T7_RANGE_OR_INSIDE_DAY = "T7_RANGE_OR_INSIDE_DAY"
     T8_REVERSAL_DAY_MIDDAY_PIVOT = "T8_REVERSAL_DAY_MIDDAY_PIVOT"
+
+    @classmethod
+    def _missing_(cls, value: object) -> DailyProfile | None:
+        # Case-insensitive matching — DeepSeek frequently emits "UNKNOWN"
+        # while the canonical member is "unknown"; the existing fail-safe
+        # fallback was OK but blocked every NEUTRAL-day bias from carrying
+        # an actual day-type label.  Other day-type values are upper-case
+        # already so this only changes behaviour for the mismatched case.
+        if not isinstance(value, str):
+            return None
+        target = value.strip().casefold()
+        for member in cls:
+            if member.value.casefold() == target:
+                return member
+        return None
 
 
 class SessionPermission(StrEnum):
