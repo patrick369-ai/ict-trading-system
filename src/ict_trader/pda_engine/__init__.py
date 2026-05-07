@@ -17,6 +17,11 @@ from .base import PDADetector, PDAError, PDAInputError
 from .bpr import BPRConfig, BPRDetector
 from .breaker import BreakerConfig, BreakerDetector
 from .cisd import CISDConfig, CISDDetector
+from .dealing_range import (
+    DealingRangeConfig,
+    DealingRangeDetector,
+    backfill_pdz_quadrant,
+)
 from .displacement import (
     Displacement,
     DisplacementCandidate,
@@ -47,6 +52,9 @@ from .models import (
     BreakerBlock,
     BreakerState,
     CISDState,
+    DealingRange,
+    DealingRangeQuadrant,
+    DealingRangeState,
     EqualLevels,
     EqualLevelsState,
     EqualLevelsType,
@@ -59,6 +67,7 @@ from .models import (
     IllegalBPRTransitionError,
     IllegalBreakerTransitionError,
     IllegalCISDTransitionError,
+    IllegalDealingRangeTransitionError,
     IllegalEqualLevelsTransitionError,
     IllegalFVGTransitionError,
     IllegalHTFPDAOverlapTransitionError,
@@ -86,6 +95,7 @@ from .models import (
     OrderBlock,
     OTEZone,
     OTEZoneState,
+    PremiumDiscountZone,
     SMTDivergence,
     SMTDivergenceState,
     StructureEvent,
@@ -118,6 +128,11 @@ __all__ = [
     "CISDConfig",
     "CISDDetector",
     "CISDState",
+    "DealingRange",
+    "DealingRangeConfig",
+    "DealingRangeDetector",
+    "DealingRangeQuadrant",
+    "DealingRangeState",
     "DetectorPool",
     "Displacement",
     "DisplacementCandidate",
@@ -144,6 +159,7 @@ __all__ = [
     "IllegalBPRTransitionError",
     "IllegalBreakerTransitionError",
     "IllegalCISDTransitionError",
+    "IllegalDealingRangeTransitionError",
     "IllegalDisplacementTransitionError",
     "IllegalEqualLevelsTransitionError",
     "IllegalFVGTransitionError",
@@ -187,6 +203,7 @@ __all__ = [
     "PDADetector",
     "PDAError",
     "PDAInputError",
+    "PremiumDiscountZone",
     "SMTDivergence",
     "SMTDivergenceConfig",
     "SMTDivergenceDetector",
@@ -198,6 +215,7 @@ __all__ = [
     "StructureEventType",
     "backfill_breaker_mss_confirmed",
     "backfill_htf_aligned",
+    "backfill_pdz_quadrant",
     "backfill_ob_formation_type",
     "filter_active_pool",
 ]
