@@ -99,3 +99,43 @@ def test_cli_zero_blockers_when_engine_is_empty(tmp_path: Path) -> None:
     # Empty engine fixture set → accuracy 0/0 = 0 → gate fail → exit 1.
     # No fixture-load blockers, so exit is 1 not 2.
     assert rc == 1
+
+
+# INN-186 §1.3 — smoke each registered engine end-to-end against its seed
+# fixture so a future registry regression (renamed critical field, missing
+# adapter, MarketNarrative schema drift, recorded_llm tier removal) fails
+# CI rather than waiting for the v0.1+ 50-fixture corpus to surface it.
+_SEED_FIXTURES: tuple[tuple[str, str], ...] = (
+    ("weekly", "example_failsafe_insufficient_history"),
+    ("session", "example_failsafe_prior_session_missing"),
+    ("intraday", "example_failsafe_insufficient_history"),
+    ("aggregator", "example_happy_default_window_daily_only"),
+)
+
+
+@pytest.mark.parametrize(("engine", "scenario"), _SEED_FIXTURES)
+def test_cli_runs_seed_fixture_per_engine(
+    tmp_path: Path,
+    engine: str,
+    scenario: str,
+) -> None:
+    if not (_EXAMPLE_FIXTURE_ROOT / engine / scenario).is_dir():
+        pytest.skip(f"seed fixture {engine}/{scenario} not present")
+
+    report_out = tmp_path / "report.json"
+    rc = main(
+        [
+            "--engine",
+            engine,
+            "--fixture-dir",
+            str(_EXAMPLE_FIXTURE_ROOT),
+            "--report-out",
+            str(report_out),
+        ]
+    )
+    assert report_out.exists()
+    report = json.loads(report_out.read_text(encoding="utf-8"))
+    summary = report["engines"][engine]
+    assert summary["fixture_count"] >= 1
+    assert summary["accuracy_gate_passed"] is True
+    assert rc == 0

@@ -1,0 +1,25 @@
+{
+  "current_ts": "2026-05-04T22:00:00Z",
+  "instrument": "MNQ",
+  "weekly_candles_10w": [],
+  "daily_candles_30d": [],
+  "ipda_20_day_state": {
+    "range_high": "19500.00",
+    "range_low": "19000.00",
+    "eq": "19250.00",
+    "quartile_25": "19125.00",
+    "quartile_75": "19375.00",
+    "current_price": "19250.00",
+    "position": "equilibrium"
+  },
+  "pmh": null,
+  "pml": null,
+  "pwh": null,
+  "pwl": null,
+  "current_nwog": null,
+  "recent_nwog_list": [],
+  "equal_levels": [],
+  "monthly_bias": null,
+  "news_events_week": null,
+  "last_week_weekly_output": null
+}

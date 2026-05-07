@@ -1,0 +1,24 @@
+schema_version: m2.bias_harness.ground_truth.v1
+engine: weekly
+scenario: example_failsafe_insufficient_history
+labeled_at: "2026-05-07T11:09:50+00:00"
+labeled_by: ict-qa-replay
+label_method: manual
+critical_fields:
+  bias_direction: NEUTRAL
+  matched_weekly_profile: UNKNOWN
+  current_price_position: equilibrium
+soft_fields:
+  confidence_max: 0.0
+  warnings_must_contain:
+    - insufficient_weekly_history
+rationale: >
+  Synthetic seed for INN-186 §1.3 harness wire. weekly_candles_10w empty
+  (< MIN_WEEKLY_CANDLES=10) — engine refuses to dispatch to LLM and
+  returns the IPDA-anchored NEUTRAL fail-safe envelope per
+  bias_engine/weekly.py _neutral_output. matched_weekly_profile is
+  forced to WeeklyProfileID.UNKNOWN and current_price_position is
+  forwarded from input.ipda_20_day_state.position (equilibrium).
+  Validates the harness CLI end-to-end against the weekly registry slot
+  without requiring 50-week recorded LLM corpus.
+expected_failure_kind: null

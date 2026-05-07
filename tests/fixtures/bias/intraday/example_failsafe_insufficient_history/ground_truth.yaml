@@ -1,0 +1,23 @@
+schema_version: m2.bias_harness.ground_truth.v1
+engine: intraday
+scenario: example_failsafe_insufficient_history
+labeled_at: "2026-05-07T11:09:50+00:00"
+labeled_by: ict-qa-replay
+label_method: manual
+critical_fields:
+  bias_direction: NEUTRAL
+  matched_daily_profile: NO_MATCH
+  recommended_entry_models: []
+soft_fields:
+  confidence_max: 0.0
+  warnings_must_contain:
+    - insufficient_intraday_history
+rationale: >
+  Synthetic seed for INN-186 §1.3 harness wire. m15_candles_current_day
+  empty (< MIN_M15_CANDLES=24) — engine refuses to dispatch to LLM
+  after the London-session pre-flight passes, and returns NEUTRAL
+  fail-safe with matched_daily_profile=NO_MATCH and an empty
+  recommended_entry_models per bias_engine/intraday.py _neutral_output.
+  Validates the harness CLI end-to-end against the intraday registry
+  slot.
+expected_failure_kind: null

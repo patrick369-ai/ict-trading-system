@@ -1,0 +1,13 @@
+{
+  "current_ts": "2026-05-05T11:55:00Z",
+  "instrument": "MNQ",
+  "session_to_analyze": "NY_AM",
+  "m15_candles_24h": [],
+  "previous_session_summary": null,
+  "liquidity_landscape": {},
+  "swing_quality": {},
+  "prior_session_character": null,
+  "daily_bias": null,
+  "current_wick_gradient": null,
+  "news_events_next_3h": null
+}

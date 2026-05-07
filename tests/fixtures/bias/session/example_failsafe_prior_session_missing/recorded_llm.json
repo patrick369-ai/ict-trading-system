@@ -1,0 +1,17 @@
+{
+  "schema_version": "m2.bias_harness.recorded_llm.v1",
+  "engine": "session",
+  "scenario": "example_failsafe_prior_session_missing",
+  "model_tier_at_record": "session_bias",
+  "tier_short_at_record": "sonnet",
+  "provider_at_record": "deepseek",
+  "model_at_record": "deepseek-chat",
+  "recorded_at": "2026-05-07T11:09:50+00:00",
+  "recorded_by": "ict-qa-replay",
+  "raw_text": "{\"placeholder\":\"unused — engine short-circuits to NEUTRAL on prior_session_missing before LLM dispatch\"}",
+  "input_tokens_at_record": 0,
+  "output_tokens_at_record": 0,
+  "sanitization_notes": [
+    "Synthetic seed for INN-186 §1.3 harness wire — engine pre-flight returns NEUTRAL fail-safe before invoking the LLM transport, so raw_text is a structural placeholder."
+  ]
+}
