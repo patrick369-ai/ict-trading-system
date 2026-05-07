@@ -77,6 +77,8 @@ class LLMCallLogRepo:
             "error_class": entry.error_class,
             "error_message": entry.error_message,
             "correlation_id": entry.correlation_id,
+            "message_id": entry.message_id,
+            "cost_usd": entry.cost_usd,
             "recorded_at": entry.recorded_at,
         }
 
@@ -99,6 +101,8 @@ class LLMCallLogRepo:
             error_class=row.error_class,
             error_message=row.error_message,
             correlation_id=row.correlation_id,
+            message_id=row.message_id,
+            cost_usd=row.cost_usd,
             recorded_at=ensure_utc_aware(row.recorded_at),
         )
 

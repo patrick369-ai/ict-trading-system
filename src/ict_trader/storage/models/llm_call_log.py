@@ -3,14 +3,21 @@
 Schema spec: ``docs/m2/storage_layer_contract.md`` §2.2.
 
 Persists ``llm_provider_contract.md`` §7 telemetry.
+
+INN-193 (2026-05-07): added ``message_id`` (provider response id, raw
+per-vendor — DeepSeek/Anthropic/Gemini do not normalize) and
+``cost_usd`` (input_tokens × input_price + output_tokens × output_price
+from ``config/llm_pricing.yaml``) so SD2 acceptance can directly query
+real-LLM-call evidence per call.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import uuid
+from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, Index, Integer, String, func
+from sqlalchemy import Boolean, DateTime, Index, Integer, Numeric, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ict_trader.storage.models._compat import GUID
@@ -56,6 +63,9 @@ class LLMCallLogORM(Base):
     error_message: Mapped[str | None] = mapped_column(String, nullable=True)
 
     correlation_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), nullable=True)
+
+    message_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(18, 8), nullable=True)
 
     recorded_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True),

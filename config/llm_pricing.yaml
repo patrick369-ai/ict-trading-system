@@ -1,0 +1,64 @@
+# config/llm_pricing.yaml
+#
+# Per-provider × tier USD pricing per 1M tokens.
+# INN-193 (2026-05-07): introduced for ``cost_usd`` audit field on
+# ``llm_call_log`` rows. Loader: ``ict_trader.adapters.llm.client.load_pricing_table``.
+#
+# Pricing semantics:
+#   input_per_million  : USD charged per 1,000,000 prompt tokens (text input).
+#   output_per_million : USD charged per 1,000,000 completion tokens.
+#
+# cost_usd = (input_tokens × input_per_million + output_tokens × output_per_million) / 1_000_000
+#
+# Anthropic primary and backup share the same vendor pricing — both keys
+# resolve to the same ``anthropic`` block.
+#
+# When a provider/tier is missing from this file the LLMClient logs a
+# warning and writes ``cost_usd = NULL`` rather than guessing; ops can
+# patch this file and the next call will reflect the new price (loader
+# is lazy, file is re-read once at process start; SIGHUP-style hot
+# reload is out of scope for v0).
+
+deepseek:
+  opus:
+    input_per_million: 0.27
+    output_per_million: 1.10
+  sonnet:
+    input_per_million: 0.27
+    output_per_million: 1.10
+  haiku:
+    input_per_million: 0.27
+    output_per_million: 1.10
+
+anthropic_primary:
+  opus:
+    input_per_million: 15.00
+    output_per_million: 75.00
+  sonnet:
+    input_per_million: 3.00
+    output_per_million: 15.00
+  haiku:
+    input_per_million: 0.80
+    output_per_million: 4.00
+
+anthropic_backup:
+  opus:
+    input_per_million: 15.00
+    output_per_million: 75.00
+  sonnet:
+    input_per_million: 3.00
+    output_per_million: 15.00
+  haiku:
+    input_per_million: 0.80
+    output_per_million: 4.00
+
+gemini:
+  opus:
+    input_per_million: 1.25
+    output_per_million: 10.00
+  sonnet:
+    input_per_million: 1.25
+    output_per_million: 10.00
+  haiku:
+    input_per_million: 1.25
+    output_per_million: 10.00

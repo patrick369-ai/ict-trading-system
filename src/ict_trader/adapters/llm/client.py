@@ -42,6 +42,7 @@ import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol, cast
 
@@ -128,6 +129,136 @@ class LLMConfig(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Pricing table (INN-193 — cost_usd audit field)
+# ---------------------------------------------------------------------------
+
+
+_PRICING_PER_MILLION: Decimal = Decimal("1000000")
+
+
+class _TierPricing(BaseModel):
+    """One ``provider × tier_short`` pricing slot.
+
+    ``input_per_million`` / ``output_per_million`` are USD charged per
+    1,000,000 tokens. ``Decimal`` (stored as ``str`` for yaml safety) so
+    cost arithmetic is reproducible per-cent — float would drift on
+    long-running paper sessions and break SD2 acceptance ledger checks.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    input_per_million: Decimal
+    output_per_million: Decimal
+
+
+class LLMPricingTable(BaseModel):
+    """``config/llm_pricing.yaml`` shape — provider → tier_short → price slot.
+
+    ``anthropic_primary`` and ``anthropic_backup`` keys mirror the
+    provider registry (spec §3) so cost lookup uses
+    ``LLMResponse.provider`` directly without aliasing.
+    """
+
+    model_config = ConfigDict(extra="allow", frozen=True)
+
+    table: dict[str, dict[str, _TierPricing]] = Field(default_factory=dict)
+
+    @classmethod
+    def from_yaml(cls, path: Path | str) -> LLMPricingTable:
+        """Load pricing from yaml file. Missing file → empty table.
+
+        Empty table means every cost computation returns ``None`` and a
+        warning is logged on first miss; callers (LLMClient) treat that
+        as ``cost_usd = NULL`` rather than failing the LLM call.
+        """
+        p = Path(path)
+        if not p.exists():
+            logger.warning("Pricing file %s missing — cost_usd will be NULL", p)
+            return cls(table={})
+        with p.open(encoding="utf-8") as fh:
+            raw = yaml.safe_load(fh) or {}
+        if not isinstance(raw, dict):
+            raise LLMClientError(f"Pricing yaml {p} top-level must be a mapping")
+        parsed: dict[str, dict[str, _TierPricing]] = {}
+        for provider_name, tiers in raw.items():
+            if not isinstance(tiers, dict):
+                raise LLMClientError(
+                    f"Pricing yaml {p}: provider {provider_name!r} must map tier→price"
+                )
+            parsed[provider_name] = {
+                tier: _TierPricing.model_validate(price)
+                for tier, price in tiers.items()
+            }
+        return cls(table=parsed)
+
+    def lookup(self, provider: str, tier_short: str) -> _TierPricing | None:
+        """Return pricing slot or ``None`` when provider/tier missing."""
+        provider_table = self.table.get(provider)
+        if provider_table is None:
+            return None
+        return provider_table.get(tier_short)
+
+
+def compute_cost_usd(
+    *,
+    pricing: LLMPricingTable,
+    provider: str,
+    tier_short: str,
+    input_tokens: int | None,
+    output_tokens: int | None,
+) -> Decimal | None:
+    """Cost arithmetic per ``llm_provider_contract.md`` §7 cost calc.
+
+    Returns ``None`` when:
+        - input_tokens or output_tokens is None (provider didn't report),
+        - or the pricing table has no entry for ``(provider, tier_short)``.
+
+    A missing pricing entry logs a warning at most once per process per
+    ``(provider, tier_short)`` pair so noisy production doesn't drown
+    real LLM call logs in cost-table reminders.
+    """
+    if input_tokens is None or output_tokens is None:
+        return None
+    slot = pricing.lookup(provider, tier_short)
+    if slot is None:
+        _warn_missing_pricing_once(provider, tier_short)
+        return None
+    return (
+        Decimal(input_tokens) * slot.input_per_million
+        + Decimal(output_tokens) * slot.output_per_million
+    ) / _PRICING_PER_MILLION
+
+
+_WARNED_MISSING_PRICING: set[tuple[str, str]] = set()
+
+
+def _warn_missing_pricing_once(provider: str, tier_short: str) -> None:
+    """De-duped warning for missing ``provider × tier`` pricing slot."""
+    key = (provider, tier_short)
+    if key in _WARNED_MISSING_PRICING:
+        return
+    _WARNED_MISSING_PRICING.add(key)
+    logger.warning(
+        "No pricing entry for provider=%s tier=%s — cost_usd will be NULL "
+        "(patch config/llm_pricing.yaml to enable cost tracking)",
+        provider,
+        tier_short,
+    )
+
+
+def _default_pricing_path() -> Path:
+    """Locate ``config/llm_pricing.yaml`` from the project root."""
+    here = Path(__file__).resolve()
+    repo_root = here.parents[4]
+    return repo_root / "config" / "llm_pricing.yaml"
+
+
+def load_pricing_table(path: Path | str | None = None) -> LLMPricingTable:
+    """Public entry point — resolve path then delegate to ``from_yaml``."""
+    return LLMPricingTable.from_yaml(path if path is not None else _default_pricing_path())
+
+
+# ---------------------------------------------------------------------------
 # Response model
 # ---------------------------------------------------------------------------
 
@@ -146,6 +277,15 @@ class LLMResponse(BaseModel):
             (DeepSeek v0, Gemini v0).
         input_tokens / output_tokens: raw usage counters when available;
             ``None`` (not ``0``) when the provider doesn't report.
+        message_id: provider response id verbatim — DeepSeek/Anthropic
+            ``response.id``, Gemini ``response.response_id`` — used as
+            audit pointer back to the vendor side. ``None`` when the
+            provider does not return one (older Gemini SDK versions).
+            INN-193: surfaced for ``llm_call_log.message_id`` + SD2 audit.
+        cost_usd: input × input_price + output × output_price per
+            ``config/llm_pricing.yaml`` (USD). ``None`` when token usage
+            is unknown or the provider/tier pair is missing from the
+            pricing table. Decimal for ledger-grade precision.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -156,6 +296,8 @@ class LLMResponse(BaseModel):
     prompt_cache_hit: bool | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    message_id: str | None = None
+    cost_usd: Decimal | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -268,9 +410,14 @@ class LLMClient:
         self,
         config: LLMConfig,
         providers: list[_ProviderEntry],
+        pricing: LLMPricingTable | None = None,
     ) -> None:
         self._config = config
         self._providers = providers
+        # Pricing is lazy: tests construct ``LLMClient(...)`` without a
+        # pricing table and get ``cost_usd=None`` for free. Production
+        # path (``from_default_config``) populates it from yaml.
+        self._pricing = pricing if pricing is not None else LLMPricingTable(table={})
 
     # ------------------------------------------------------------------
     # Construction
@@ -280,6 +427,7 @@ class LLMClient:
     def from_default_config(
         cls,
         config_path: Path | str | None = None,
+        pricing_path: Path | str | None = None,
     ) -> LLMClient:
         """Build a client wired to real SDKs in yaml-declared order.
 
@@ -289,6 +437,9 @@ class LLMClient:
         ``_PROVIDER_FACTORIES`` (spec §3 registry) — an unknown name
         raises ``LLMClientError`` so a yaml typo fails fast instead of
         silently producing an empty / shorter chain.
+
+        ``pricing_path`` defaults to ``config/llm_pricing.yaml`` (INN-193).
+        Missing file is non-fatal — ``cost_usd`` simply stays ``None``.
 
         API keys are read from environment variables — never logged.
         Tests should NOT call this; they should construct ``LLMClient``
@@ -315,7 +466,8 @@ class LLMClient:
                 )
             providers.append(factory())
             seen.add(provider_name)
-        return cls(config=config, providers=providers)
+        pricing = load_pricing_table(pricing_path)
+        return cls(config=config, providers=providers, pricing=pricing)
 
     # ------------------------------------------------------------------
     # Public API
@@ -404,9 +556,13 @@ class LLMClient:
                     break
                 else:
                     latency_ms = int((time.monotonic() - start) * 1000)
+                    response = self._enrich_with_cost(
+                        response=response, tier_short=tier_short
+                    )
                     _emit_llm_call_success(
                         response=response,
                         model_tier=model_tier,
+                        tier_short=tier_short,
                         latency_ms=latency_ms,
                         attempt=attempt,
                         fallback_index=fallback_index,
@@ -432,6 +588,32 @@ class LLMClient:
             logger.warning("Unknown model_tier %r — defaulting to sonnet", model_tier)
             return "sonnet"
         return short
+
+    def _enrich_with_cost(
+        self, *, response: LLMResponse, tier_short: str
+    ) -> LLMResponse:
+        """Stamp ``cost_usd`` onto the response after a successful provider call.
+
+        INN-193: providers transports populate ``message_id`` /
+        ``input_tokens`` / ``output_tokens`` from the raw SDK response
+        but do **not** know the pricing table — that lookup happens
+        once at the client level so swapping pricing yaml is a single
+        config change. When ``cost_usd`` is already populated by the
+        transport (e.g. cache-hit replays carrying a fixed pre-computed
+        cost) we keep the existing value to preserve audit fidelity.
+        """
+        if response.cost_usd is not None:
+            return response
+        cost = compute_cost_usd(
+            pricing=self._pricing,
+            provider=response.provider,
+            tier_short=tier_short,
+            input_tokens=response.input_tokens,
+            output_tokens=response.output_tokens,
+        )
+        if cost is None:
+            return response
+        return response.model_copy(update={"cost_usd": cost})
 
     @staticmethod
     def _resolve_model_id(provider: _ProviderEntry, tier_short: str) -> str:
@@ -477,6 +659,7 @@ def _emit_llm_call_success(
     *,
     response: LLMResponse,
     model_tier: str,
+    tier_short: str,
     latency_ms: int,
     attempt: int,
     fallback_index: int,
@@ -487,18 +670,25 @@ def _emit_llm_call_success(
     under the ``llm_event`` key so structured logging adapters
     (structlog / OTel handler) can lift it without re-parsing the
     message string. ``api_key`` and prompt content are never included.
+
+    INN-193: ``message_id`` (provider response.id verbatim) and
+    ``cost_usd`` (Decimal stringified for log JSON safety) join the
+    payload so SD2 acceptance has direct query evidence per call.
     """
     payload: dict[str, Any] = {
         "event": "llm.call",
         "provider": response.provider,
         "model": response.model,
         "model_tier": model_tier,
+        "tier_short": tier_short,
         "input_tokens": response.input_tokens,
         "output_tokens": response.output_tokens,
         "prompt_cache_hit": response.prompt_cache_hit,
         "latency_ms": latency_ms,
         "attempt": attempt,
         "fallback_index": fallback_index,
+        "message_id": response.message_id,
+        "cost_usd": str(response.cost_usd) if response.cost_usd is not None else None,
     }
     logger.info("llm.call", extra={"llm_event": payload})
 
@@ -613,6 +803,7 @@ async def _call_anthropic(
 
     usage = getattr(message, "usage", None)
     cache_read = getattr(usage, "cache_read_input_tokens", None) if usage is not None else None
+    message_id = getattr(message, "id", None)
     return LLMResponse(
         text=text,
         model=model,
@@ -622,6 +813,7 @@ async def _call_anthropic(
         else None,
         input_tokens=getattr(usage, "input_tokens", None) if usage is not None else None,
         output_tokens=getattr(usage, "output_tokens", None) if usage is not None else None,
+        message_id=message_id if isinstance(message_id, str) and message_id else None,
     )
 
 
@@ -705,6 +897,7 @@ async def _call_deepseek(
     usage = getattr(response, "usage", None)
     input_tokens = getattr(usage, "prompt_tokens", None) if usage is not None else None
     output_tokens = getattr(usage, "completion_tokens", None) if usage is not None else None
+    message_id = getattr(response, "id", None)
 
     return LLMResponse(
         text=text,
@@ -713,6 +906,7 @@ async def _call_deepseek(
         prompt_cache_hit=None,
         input_tokens=input_tokens,
         output_tokens=output_tokens,
+        message_id=message_id if isinstance(message_id, str) and message_id else None,
     )
 
 
@@ -753,11 +947,26 @@ async def _call_gemini(
     text = getattr(response, "text", "") or ""
     if not text:
         raise _TransientLLMError("gemini returned empty text")
+    # Gemini SDK names the audit id ``response_id``; older versions
+    # expose ``response.id`` instead. Take whichever is a non-empty
+    # string so the audit trail captures the vendor-side reference.
+    raw_id = getattr(response, "response_id", None) or getattr(response, "id", None)
+    message_id = raw_id if isinstance(raw_id, str) and raw_id else None
+    usage = getattr(response, "usage_metadata", None)
+    input_tokens = (
+        getattr(usage, "prompt_token_count", None) if usage is not None else None
+    )
+    output_tokens = (
+        getattr(usage, "candidates_token_count", None) if usage is not None else None
+    )
     return LLMResponse(
         text=text,
         model=model,
         provider="gemini",
         prompt_cache_hit=None,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        message_id=message_id,
     )
 
 

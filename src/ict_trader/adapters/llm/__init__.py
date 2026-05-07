@@ -16,8 +16,11 @@ from .client import (
     LLMClient,
     LLMClientError,
     LLMConfig,
+    LLMPricingTable,
     LLMProviderConfig,
     LLMResponse,
+    compute_cost_usd,
+    load_pricing_table,
 )
 from .offline_orchestration import (
     OfflineLLMNarrativePlanAttempt,
@@ -52,8 +55,11 @@ __all__ = [
     "LLMClient",
     "LLMClientError",
     "LLMConfig",
+    "LLMPricingTable",
     "LLMProviderConfig",
     "LLMResponse",
+    "compute_cost_usd",
+    "load_pricing_table",
     "OFFLINE_LLM_PROVIDER_PREFLIGHT_SCHEMA_VERSION",
     "OFFLINE_LLM_REDACTION_SENTINEL",
     "OfflineLLMProviderPreflight",

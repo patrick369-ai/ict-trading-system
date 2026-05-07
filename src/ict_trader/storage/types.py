@@ -138,6 +138,8 @@ class LLMCallLogEntry(BaseModel):
     error_class: str | None = None
     error_message: str | None = None
     correlation_id: UUID | None = None
+    message_id: str | None = None
+    cost_usd: Decimal | None = None
     recorded_at: datetime
 
     @field_validator("recorded_at")
