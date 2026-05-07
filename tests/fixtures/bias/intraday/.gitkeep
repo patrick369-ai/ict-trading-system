@@ -1,0 +1,3 @@
+# Intraday bias fixture set — wired when B3 (IntradayBiasEngine) lands.
+# Critical fields locked: bias_direction, matched_daily_profile, recommended_entry_models.
+# Production target: ≥ 50 fixtures (same stratification as weekly).

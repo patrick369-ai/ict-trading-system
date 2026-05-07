@@ -1,0 +1,33 @@
+{
+  "current_ts": "2026-04-29T10:00:00Z",
+  "instrument": "MNQ",
+  "d1_candles": [],
+  "h4_candles": [],
+  "h1_candles": [],
+  "bsl_pools": [
+    {
+      "pool_type": "BSL",
+      "price": "19250.00",
+      "formed_ts": "2026-04-28T14:00:00Z",
+      "swept": false
+    }
+  ],
+  "ssl_pools": [
+    {
+      "pool_type": "SSL",
+      "price": "19120.00",
+      "formed_ts": "2026-04-28T09:30:00Z",
+      "swept": true
+    }
+  ],
+  "active_fvgs": [],
+  "active_obs": [],
+  "pdh": "19245.50",
+  "pdl": "19115.25",
+  "pwh": null,
+  "pwl": null,
+  "has_high_impact_news_today": false,
+  "is_holiday_week": false,
+  "weekly_bias_direction": "BULLISH",
+  "weekly_bias_confidence": 0.7
+}

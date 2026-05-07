@@ -1951,17 +1951,11 @@ class Inducement(BaseModel):
             if self.swept_ts is None:
                 raise ValueError("state=SWEPT requires swept_ts to be set")
             if self.swept_by_bar_close is None:
-                raise ValueError(
-                    "state=SWEPT requires swept_by_bar_close (True/False, not None)"
-                )
+                raise ValueError("state=SWEPT requires swept_by_bar_close (True/False, not None)")
             if self.swept_within_n_bars is None:
-                raise ValueError(
-                    "state=SWEPT requires swept_within_n_bars (int, not None)"
-                )
+                raise ValueError("state=SWEPT requires swept_within_n_bars (int, not None)")
             if self.swept_within_n_bars <= 0:
-                raise ValueError(
-                    f"swept_within_n_bars ({self.swept_within_n_bars}) must be > 0"
-                )
+                raise ValueError(f"swept_within_n_bars ({self.swept_within_n_bars}) must be > 0")
         else:
             if self.swept_ts is not None:
                 raise ValueError("state=PENDING forbids swept_ts")
@@ -2191,3 +2185,655 @@ class HTFPDAOverlap(BaseModel):
             data["consumed_ts"] = ts
             data["consumed_member_id"] = consumed_member_id
         return HTFPDAOverlap(**data)
+
+
+# ---------------------------------------------------------------------------
+# SMT Divergence (M2 INN-164 — intermarket atom + detector)
+# Per knowledge/concepts/event/smt_divergence.yaml v2.0 (Index track scope).
+# atom_minimalism v2: 1 divergent swing pair → 1 SMTDivergence; 2-state
+# machine PENDING → CONFIRMED only; direction = expected reversal direction.
+# Decision #21: identification = swing-pair geometry; quality flags
+# (correlation_coefficient / htf_aligned / in_killzone) backfill phases.
+# ---------------------------------------------------------------------------
+
+
+class SMTDivergenceState(StrEnum):
+    """SMT Divergence lifecycle (atom_minimalism: 2 states only).
+
+    PENDING   — divergent swing pair identified (primary 创新极值,secondary
+                未同步确认);primary 后续行情尚未越过 confirmation level。
+    CONFIRMED — primary 后续 bar.close 越过 ``primary_opposing_swing.price``
+                (BEARISH: close < opposing_low;BULLISH: close > opposing_high)
+                — primary market 已兑现 divergent 方向(MSS-like 几何),终态。
+    """
+
+    PENDING = "pending"
+    CONFIRMED = "confirmed"
+
+
+_SMT_DIVERGENCE_TRANSITIONS: dict[SMTDivergenceState, frozenset[SMTDivergenceState]] = {
+    SMTDivergenceState.PENDING: frozenset({SMTDivergenceState.CONFIRMED}),
+    SMTDivergenceState.CONFIRMED: frozenset(),
+}
+
+
+class IllegalSMTDivergenceTransitionError(ValueError):
+    """Tried to advance an SMTDivergence past terminal CONFIRMED or skip."""
+
+
+class SMTDivergence(BaseModel):
+    """ICT canonical SMT Divergence — intermarket swing-pair asymmetry.
+
+    Per smt_divergence.yaml v2.0 (Index track focus, NQ vs ES typical pair):
+        - **Bearish SMT**: primary 创 HH(primary_b > primary_a)而 secondary
+          未创 HH(secondary_b ≤ secondary_a) → 预期 primary 后续下行反转。
+        - **Bullish SMT**: primary 创 LL(primary_b < primary_a)而 secondary
+          未创 LL(secondary_b ≥ secondary_a) → 预期 primary 后续上行反转。
+
+    Direction convention:
+        ``direction`` = primary 后续 expected 反转方向。
+        BEARISH = primary HH unconfirmed by secondary(预期下行)。
+        BULLISH = primary LL unconfirmed by secondary(预期上行)。
+
+    Geometry (hard rule — Decision #21 identification layer):
+        BEARISH: primary_swing_b_price > primary_swing_a_price (primary 严格创 HH)
+                 secondary_swing_b_price ≤ secondary_swing_a_price (secondary 未确认)
+                 primary_opposing_swing 是 primary 序列内 idx ∈ (a, b) 的 swing low
+        BULLISH: primary_swing_b_price < primary_swing_a_price (primary 严格创 LL)
+                 secondary_swing_b_price ≥ secondary_swing_a_price (secondary 未确认)
+                 primary_opposing_swing 是 primary 序列内 idx ∈ (a, b) 的 swing high
+
+    State machine (atom_minimalism: 2 states only):
+        PENDING   — divergent pair emit;awaiting primary close-through
+                    confirmation
+        CONFIRMED — primary 后续 close 越过 opposing level;
+                    ``confirmed_within_n_bars`` 记录 primary_b → confirmation
+                    的 bar 间距,``confirmed_by_bar_close`` 当前实现下恒 True
+
+    Quality flags (Decision #21 — never reject formation):
+        pairing_offset_bars: int | None
+            |primary_b.idx - secondary_b.idx| — 配对偏离;detector inline 填充。
+        confirmed_by_bar_close: bool | None
+            CONFIRMED 后填充;当前实现下恒为 True(state machine 仅认 close 穿越)。
+        confirmed_within_n_bars: int | None
+            CONFIRMED 后填充;primary_b 至 confirmation bar 的 bar 间距(>0)。
+        correlation_coefficient: Decimal | None
+            primary / secondary 历史窗口相关系数,Phase 7 backfill。
+        htf_aligned / in_killzone: Phase 5/7 backfill。
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    primary_symbol: str
+    secondary_symbol: str
+    timeframe: Timeframe
+    direction: FVGDirection  # expected reversal direction (see class docstring)
+
+    # Primary market — the side that made the new extreme.
+    primary_swing_a_idx: int  # earlier same-direction swing on primary
+    primary_swing_a_ts: datetime
+    primary_swing_a_price: Decimal
+    primary_swing_b_idx: int  # later same-direction swing — divergent extreme
+    primary_swing_b_ts: datetime
+    primary_swing_b_price: Decimal
+
+    # Secondary market — the side that FAILED to confirm.
+    secondary_swing_a_idx: int
+    secondary_swing_a_ts: datetime
+    secondary_swing_a_price: Decimal
+    secondary_swing_b_idx: int
+    secondary_swing_b_ts: datetime
+    secondary_swing_b_price: Decimal
+
+    # Primary opposing swing (between a and b) — confirmation anchor.
+    # BEARISH parent → swing low; BULLISH parent → swing high.
+    primary_opposing_swing_idx: int
+    primary_opposing_swing_ts: datetime
+    primary_opposing_swing_price: Decimal
+
+    state: SMTDivergenceState = SMTDivergenceState.PENDING
+    state_history: list[tuple[SMTDivergenceState, datetime]] = Field(default_factory=list)
+
+    # Confirmation evidence (None until CONFIRMED).
+    confirmed_ts: datetime | None = None
+    confirmed_bar_close: Decimal | None = None
+    confirmed_by_bar_close: bool | None = None
+    confirmed_within_n_bars: int | None = None
+
+    # Quality flags (Decision #21).
+    pairing_offset_bars: int | None = None  # detector-inline fill
+    correlation_coefficient: Decimal | None = None  # Phase 7 backfill
+    htf_aligned: bool | None = None  # Phase 7 Bias backfill
+    in_killzone: bool | None = None  # Phase 5 time engine backfill
+
+    @model_validator(mode="after")
+    def _validate_swing_geometry(self) -> SMTDivergence:
+        """Hard rule: primary strictly makes new extreme; secondary fails to;
+        primary_b idx > primary_a; secondary_b idx > secondary_a;
+        primary_opposing idx strictly between primary_a and primary_b."""
+        if self.primary_swing_b_idx <= self.primary_swing_a_idx:
+            raise ValueError(
+                f"primary_swing_b_idx ({self.primary_swing_b_idx}) must be > "
+                f"primary_swing_a_idx ({self.primary_swing_a_idx})"
+            )
+        if self.secondary_swing_b_idx <= self.secondary_swing_a_idx:
+            raise ValueError(
+                f"secondary_swing_b_idx ({self.secondary_swing_b_idx}) must be > "
+                f"secondary_swing_a_idx ({self.secondary_swing_a_idx})"
+            )
+        if not (
+            self.primary_swing_a_idx < self.primary_opposing_swing_idx < self.primary_swing_b_idx
+        ):
+            raise ValueError(
+                f"primary_opposing_swing_idx ({self.primary_opposing_swing_idx}) "
+                f"must be strictly between primary_swing_a_idx "
+                f"({self.primary_swing_a_idx}) and primary_swing_b_idx "
+                f"({self.primary_swing_b_idx})"
+            )
+        if self.direction == FVGDirection.BEARISH:
+            if self.primary_swing_b_price <= self.primary_swing_a_price:
+                raise ValueError(
+                    f"BEARISH SMT requires primary_swing_b_price "
+                    f"({self.primary_swing_b_price}) > primary_swing_a_price "
+                    f"({self.primary_swing_a_price}) — primary must strictly make HH"
+                )
+            if self.secondary_swing_b_price > self.secondary_swing_a_price:
+                raise ValueError(
+                    f"BEARISH SMT requires secondary_swing_b_price "
+                    f"({self.secondary_swing_b_price}) <= secondary_swing_a_price "
+                    f"({self.secondary_swing_a_price}) — secondary must fail to "
+                    f"confirm HH"
+                )
+            # opposing swing on primary is a swing low — must lie below both
+            # primary_a and primary_b (the local low between two highs).
+            if self.primary_opposing_swing_price >= self.primary_swing_a_price:
+                raise ValueError(
+                    f"BEARISH SMT primary_opposing_swing_price "
+                    f"({self.primary_opposing_swing_price}) must be < "
+                    f"primary_swing_a_price ({self.primary_swing_a_price}); "
+                    f"opposing swing must be a swing LOW between the two HHs"
+                )
+            if self.primary_opposing_swing_price >= self.primary_swing_b_price:
+                raise ValueError(
+                    f"BEARISH SMT primary_opposing_swing_price "
+                    f"({self.primary_opposing_swing_price}) must be < "
+                    f"primary_swing_b_price ({self.primary_swing_b_price})"
+                )
+        else:  # BULLISH
+            if self.primary_swing_b_price >= self.primary_swing_a_price:
+                raise ValueError(
+                    f"BULLISH SMT requires primary_swing_b_price "
+                    f"({self.primary_swing_b_price}) < primary_swing_a_price "
+                    f"({self.primary_swing_a_price}) — primary must strictly make LL"
+                )
+            if self.secondary_swing_b_price < self.secondary_swing_a_price:
+                raise ValueError(
+                    f"BULLISH SMT requires secondary_swing_b_price "
+                    f"({self.secondary_swing_b_price}) >= secondary_swing_a_price "
+                    f"({self.secondary_swing_a_price}) — secondary must fail to "
+                    f"confirm LL"
+                )
+            if self.primary_opposing_swing_price <= self.primary_swing_a_price:
+                raise ValueError(
+                    f"BULLISH SMT primary_opposing_swing_price "
+                    f"({self.primary_opposing_swing_price}) must be > "
+                    f"primary_swing_a_price ({self.primary_swing_a_price}); "
+                    f"opposing swing must be a swing HIGH between the two LLs"
+                )
+            if self.primary_opposing_swing_price <= self.primary_swing_b_price:
+                raise ValueError(
+                    f"BULLISH SMT primary_opposing_swing_price "
+                    f"({self.primary_opposing_swing_price}) must be > "
+                    f"primary_swing_b_price ({self.primary_swing_b_price})"
+                )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_confirmation_consistency(self) -> SMTDivergence:
+        """CONFIRMED requires confirmed_ts + confirmed_bar_close +
+        confirmed_by_bar_close + confirmed_within_n_bars all set;
+        PENDING forbids any of them."""
+        if self.state == SMTDivergenceState.CONFIRMED:
+            if self.confirmed_ts is None:
+                raise ValueError("state=CONFIRMED requires confirmed_ts to be set")
+            if self.confirmed_bar_close is None:
+                raise ValueError("state=CONFIRMED requires confirmed_bar_close (Decimal, not None)")
+            if self.confirmed_by_bar_close is None:
+                raise ValueError(
+                    "state=CONFIRMED requires confirmed_by_bar_close (True/False, not None)"
+                )
+            if self.confirmed_within_n_bars is None:
+                raise ValueError("state=CONFIRMED requires confirmed_within_n_bars (int, not None)")
+            if self.confirmed_within_n_bars <= 0:
+                raise ValueError(
+                    f"confirmed_within_n_bars ({self.confirmed_within_n_bars}) must be > 0"
+                )
+        else:
+            if self.confirmed_ts is not None:
+                raise ValueError("state=PENDING forbids confirmed_ts")
+            if self.confirmed_bar_close is not None:
+                raise ValueError("state=PENDING forbids confirmed_bar_close")
+            if self.confirmed_by_bar_close is not None:
+                raise ValueError("state=PENDING forbids confirmed_by_bar_close")
+            if self.confirmed_within_n_bars is not None:
+                raise ValueError("state=PENDING forbids confirmed_within_n_bars")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_distinct_symbols(self) -> SMTDivergence:
+        """primary_symbol and secondary_symbol must differ — SMT is intermarket."""
+        if self.primary_symbol == self.secondary_symbol:
+            raise ValueError(
+                f"SMTDivergence requires distinct primary_symbol / secondary_symbol; "
+                f"both = {self.primary_symbol!r}"
+            )
+        return self
+
+    @property
+    def primary_break_distance(self) -> Decimal:
+        """Absolute distance primary_b extended past primary_a."""
+        if self.direction == FVGDirection.BEARISH:
+            return self.primary_swing_b_price - self.primary_swing_a_price
+        return self.primary_swing_a_price - self.primary_swing_b_price
+
+    @property
+    def secondary_failure_distance(self) -> Decimal:
+        """How far secondary fell short of confirming (≥ 0).
+
+        BEARISH (HH unconfirmed): secondary_a_price - secondary_b_price
+        BULLISH (LL unconfirmed): secondary_b_price - secondary_a_price
+        """
+        if self.direction == FVGDirection.BEARISH:
+            return self.secondary_swing_a_price - self.secondary_swing_b_price
+        return self.secondary_swing_b_price - self.secondary_swing_a_price
+
+    @staticmethod
+    def check_transition(old: SMTDivergenceState, new: SMTDivergenceState) -> None:
+        if old == new:
+            return
+        allowed = _SMT_DIVERGENCE_TRANSITIONS[old]
+        if new not in allowed:
+            raise IllegalSMTDivergenceTransitionError(
+                f"illegal SMTDivergence transition {old.value} -> {new.value}; "
+                f"allowed from {old.value}: {sorted(s.value for s in allowed)}"
+            )
+
+    def transition(
+        self,
+        new: SMTDivergenceState,
+        ts: datetime,
+        *,
+        confirmed_ts: datetime | None = None,
+        confirmed_bar_close: Decimal | None = None,
+        confirmed_by_bar_close: bool | None = None,
+        confirmed_within_n_bars: int | None = None,
+    ) -> SMTDivergence:
+        """Advance state, optionally setting confirmation evidence on CONFIRMED."""
+        self.check_transition(self.state, new)
+        if new == self.state:
+            return self
+        data = self.model_dump()
+        data["state"] = new
+        data["state_history"] = [*self.state_history, (new, ts)]
+        if new == SMTDivergenceState.CONFIRMED:
+            data["confirmed_ts"] = confirmed_ts if confirmed_ts is not None else ts
+            data["confirmed_bar_close"] = confirmed_bar_close
+            data["confirmed_by_bar_close"] = confirmed_by_bar_close
+            data["confirmed_within_n_bars"] = confirmed_within_n_bars
+        return SMTDivergence(**data)
+
+
+# ---------------------------------------------------------------------------
+# Dealing Range + Premium/Discount Zone (Sprint 2.x — INN-165)
+# Per knowledge/concepts/key_level/dealing_range.yaml + premium_discount.yaml.
+#     1 directional swing-leg (low↔high pair) → 1 DealingRange
+#     2-state machine ACTIVE → BROKEN (atom_minimalism)
+#     PremiumDiscountZone = one quadrant of the range (premium / equilibrium /
+#     discount), embedded as value objects on the DealingRange entity.
+# ---------------------------------------------------------------------------
+
+
+class DealingRangeQuadrant(StrEnum):
+    """Premium/Equilibrium/Discount classification of a price within a DealingRange.
+
+    Per premium_discount.yaml position_check + dealing_range.yaml key_levels:
+      ratio = (price - range_low) / (range_high - range_low)
+      |ratio - 0.5| <= equilibrium_band_pct  → EQUILIBRIUM (neutral / no edge)
+      ratio > 0.5 + band                     → PREMIUM (upper half; short bias)
+      ratio < 0.5 - band                     → DISCOUNT (lower half; long bias)
+    """
+
+    PREMIUM = "premium"
+    EQUILIBRIUM = "equilibrium"
+    DISCOUNT = "discount"
+
+
+class DealingRangeState(StrEnum):
+    """Dealing-range lifecycle (atom_minimalism: 2 states).
+
+    ACTIVE  — both anchor swings still bound the range; price within or
+              retesting equilibrium / quadrants.
+    BROKEN  — a closed bar has closed past ``range_high`` (premium_expansion)
+              or ``range_low`` (discount_expansion); range invalidated.
+              ``broken_side`` records which direction broke (BULLISH = above,
+              BEARISH = below); yaml's ``rebalance`` substate is deferred to
+              SOP-level Confluence flags.
+    """
+
+    ACTIVE = "active"
+    BROKEN = "broken"
+
+
+_DEALING_RANGE_TRANSITIONS: dict[DealingRangeState, frozenset[DealingRangeState]] = {
+    DealingRangeState.ACTIVE: frozenset({DealingRangeState.BROKEN}),
+    DealingRangeState.BROKEN: frozenset(),
+}
+
+
+class IllegalDealingRangeTransitionError(ValueError):
+    """Tried to advance DealingRange past terminal BROKEN or skip a state."""
+
+
+class PremiumDiscountZone(BaseModel):
+    """One quadrant of a DealingRange — value object (no own state machine).
+
+    Embedded inside :class:`DealingRange` (premium_zone / discount_zone /
+    equilibrium_zone). Geometry is carried by the shared market_structure
+    :class:`PriceZone` (top / bottom / optional ce) — same Pydantic type
+    that W1-05 :class:`HTFPDAOverlap` uses, keeping detector-layer atoms
+    on a single zone abstraction.
+
+    Per premium_discount.yaml zones field — three sibling quadrants share
+    this shape; the ``quadrant`` discriminator distinguishes them.
+
+    Convenience accessors (``top`` / ``bottom`` / ``mid`` / ``size``) are
+    properties over ``price_zone``; downstream consumers can read either
+    the typed PriceZone or the bare Decimals without unpacking.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    quadrant: DealingRangeQuadrant
+    price_zone: PriceZone
+
+    @property
+    def top(self) -> Decimal:
+        return self.price_zone.top
+
+    @property
+    def bottom(self) -> Decimal:
+        return self.price_zone.bottom
+
+    @property
+    def mid(self) -> Decimal:
+        return (self.price_zone.top + self.price_zone.bottom) / Decimal(2)
+
+    @property
+    def size(self) -> Decimal:
+        return self.price_zone.top - self.price_zone.bottom
+
+
+class DealingRange(BaseModel):
+    """Dealing Range — swing-anchored interval that defines the PD basis.
+
+    Per knowledge/concepts/key_level/dealing_range.yaml + premium_discount.yaml:
+        - Anchored by a most-recent opposite-direction swing pair (swing high
+          and swing low) detected upstream by ``_swings.detect_swings``.
+        - Defines the equilibrium (50% midpoint), premium half (50%-100%),
+          discount half (0%-50%), and a narrow equilibrium band around the
+          midpoint (`equilibrium_band_pct`, default 0.05).
+        - Direction (`FVGDirection`) records the leg that built the range:
+          BULLISH = low→high pair (range_low swing precedes range_high swing);
+          BEARISH = high→low pair (range_high swing precedes range_low swing).
+
+    Atom minimalism (Patrick lock):
+        - 1:1 (leg_start_swing, leg_end_swing) opposite pair → 1 DealingRange
+        - 2-state machine ACTIVE → BROKEN only
+        - yaml's ``premium_expansion`` / ``discount_expansion`` / ``rebalance``
+          subdivisions collapse into a single BROKEN terminal with a
+          ``broken_side`` flag (Decision #21 quality-flag pattern).
+        - This atom does NOT re-detect swings — it composes over
+          ``_swings.detect_swings`` (shared with OB / Structure / OTE).
+
+    Geometry — shared :class:`PriceZone` (market_structure/models.py) carries
+    the full range as ``price_zone`` (top=range_high, bottom=range_low,
+    ce=equilibrium). The three quadrant sub-zones each wrap their own
+    PriceZone inside :class:`PremiumDiscountZone`. This matches W1-05
+    :class:`HTFPDAOverlap`'s ``price_zone`` field convention so detector-
+    layer atoms feeding ConfluenceEngine v0.2 LocationScore share one zone
+    abstraction (per PM coordination 2026-05-07).
+
+        equilibrium       = (range_high + range_low) / 2
+        band_half_height  = equilibrium_band_pct * (range_high - range_low)
+        premium_zone      = [equilibrium,                       range_high]
+        discount_zone     = [range_low,                         equilibrium]
+        equilibrium_zone  = [equilibrium - band_half_height,    equilibrium + band_half_height]
+
+    Distinct from :class:`OTEZone`:
+        OTEZone covers a 62%-79% Fib retracement window (entry zone, narrow);
+        DealingRange covers the full interval and partitions it into halves
+        (overall PD bias / LocationScore quadrant input). Both consume the
+        same swing pairs but never collide.
+
+    Quality flags (Decision #21 — never reject formation):
+        equilibrium_band_pct: Decimal
+            Half-width of the EQ neutral band as a fraction of range size
+            (default 0.05 ⇒ ±5% around the 50% midpoint). yaml's
+            ``eq_neutral_zone_ticks`` (default 5) is the tick-based
+            counterpart; this model standardises on the fractional form to
+            stay symbol/instrument-agnostic.
+        broken_side: FVGDirection | None
+            On BROKEN: BULLISH = closed above range_high (premium expansion),
+            BEARISH = closed below range_low (discount expansion).
+        htf_aligned / in_killzone / at_htf_pda: Phase 5/7 backfill.
+
+    Convenience accessors (``range_high`` / ``range_low`` / ``equilibrium`` /
+    ``size`` / ``ce``) project the underlying PriceZone — kept as
+    properties so the canonical geometry lives in a single field.
+    """
+
+    model_config = ConfigDict(validate_assignment=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    symbol: str
+    timeframe: Timeframe
+    direction: FVGDirection  # BULLISH = built bottom-up; BEARISH = built top-down
+
+    # Source swing anchors (delegated to upstream _swings.detect_swings).
+    range_high_swing_idx: int
+    range_high_swing_ts: datetime
+    range_low_swing_idx: int
+    range_low_swing_ts: datetime
+
+    # Shared market_structure PriceZone view of the full range
+    # (top=range_high, bottom=range_low, ce=equilibrium). Mirrors
+    # HTFPDAOverlap.price_zone naming for cross-atom consistency.
+    price_zone: PriceZone
+
+    # Equilibrium neutral band width (fraction of range size).
+    equilibrium_band_pct: Decimal
+
+    # Three embedded quadrant zones (each carries its own PriceZone).
+    premium_zone: PremiumDiscountZone
+    discount_zone: PremiumDiscountZone
+    equilibrium_zone: PremiumDiscountZone
+
+    # Range "formed" timestamp = the later swing's bar ts (cluster confirmed).
+    formed_ts: datetime
+
+    state: DealingRangeState = DealingRangeState.ACTIVE
+    state_history: list[tuple[DealingRangeState, datetime]] = Field(default_factory=list)
+
+    # Break evidence (None until BROKEN).
+    broken_ts: datetime | None = None
+    broken_side: FVGDirection | None = None
+
+    # Phase backfill flags.
+    htf_aligned: bool | None = None
+    in_killzone: bool | None = None
+    at_htf_pda: bool | None = None
+
+    @model_validator(mode="after")
+    def _validate_geometry(self) -> DealingRange:
+        # PriceZone validator already enforces top > bottom and ce in bounds;
+        # here we additionally lock ce = midpoint (DealingRange invariant).
+        if self.price_zone.ce is None:
+            raise ValueError("DealingRange.price_zone must set ce to the equilibrium midpoint")
+        expected_eq = (self.price_zone.top + self.price_zone.bottom) / Decimal(2)
+        if self.price_zone.ce != expected_eq:
+            raise ValueError(
+                f"price_zone.ce ({self.price_zone.ce}) must equal "
+                f"(range_high + range_low) / 2 ({expected_eq})"
+            )
+        if self.equilibrium_band_pct <= Decimal("0") or self.equilibrium_band_pct >= Decimal("0.5"):
+            raise ValueError(
+                f"equilibrium_band_pct ({self.equilibrium_band_pct}) must be in (0, 0.5)"
+            )
+
+        range_high = self.price_zone.top
+        range_low = self.price_zone.bottom
+        equilibrium = self.price_zone.ce
+        size = range_high - range_low
+        band_half = self.equilibrium_band_pct * size
+
+        # Premium quadrant = upper half [equilibrium, range_high].
+        if self.premium_zone.quadrant != DealingRangeQuadrant.PREMIUM:
+            raise ValueError(
+                f"premium_zone.quadrant must be PREMIUM, got {self.premium_zone.quadrant.value}"
+            )
+        if self.premium_zone.top != range_high or self.premium_zone.bottom != equilibrium:
+            raise ValueError(
+                f"premium_zone bounds must equal [equilibrium, range_high] = "
+                f"[{equilibrium}, {range_high}], got "
+                f"[{self.premium_zone.bottom}, {self.premium_zone.top}]"
+            )
+
+        # Discount quadrant = lower half [range_low, equilibrium].
+        if self.discount_zone.quadrant != DealingRangeQuadrant.DISCOUNT:
+            raise ValueError(
+                f"discount_zone.quadrant must be DISCOUNT, got {self.discount_zone.quadrant.value}"
+            )
+        if self.discount_zone.top != equilibrium or self.discount_zone.bottom != range_low:
+            raise ValueError(
+                f"discount_zone bounds must equal [range_low, equilibrium] = "
+                f"[{range_low}, {equilibrium}], got "
+                f"[{self.discount_zone.bottom}, {self.discount_zone.top}]"
+            )
+
+        # Equilibrium band = [eq - band_half, eq + band_half].
+        if self.equilibrium_zone.quadrant != DealingRangeQuadrant.EQUILIBRIUM:
+            raise ValueError(
+                f"equilibrium_zone.quadrant must be EQUILIBRIUM, got "
+                f"{self.equilibrium_zone.quadrant.value}"
+            )
+        expected_eq_top = equilibrium + band_half
+        expected_eq_bottom = equilibrium - band_half
+        if (
+            self.equilibrium_zone.top != expected_eq_top
+            or self.equilibrium_zone.bottom != expected_eq_bottom
+        ):
+            raise ValueError(
+                f"equilibrium_zone bounds must equal [eq - {band_half}, eq + {band_half}] = "
+                f"[{expected_eq_bottom}, {expected_eq_top}], got "
+                f"[{self.equilibrium_zone.bottom}, {self.equilibrium_zone.top}]"
+            )
+
+        # Direction-leg consistency: BULLISH = low swing precedes high swing.
+        if self.direction == FVGDirection.BULLISH:
+            if self.range_low_swing_idx >= self.range_high_swing_idx:
+                raise ValueError(
+                    f"BULLISH DealingRange requires range_low_swing_idx "
+                    f"({self.range_low_swing_idx}) < range_high_swing_idx "
+                    f"({self.range_high_swing_idx})"
+                )
+            if self.formed_ts != self.range_high_swing_ts:
+                raise ValueError(
+                    f"BULLISH DealingRange formed_ts ({self.formed_ts}) must equal "
+                    f"range_high_swing_ts ({self.range_high_swing_ts})"
+                )
+        else:
+            if self.range_high_swing_idx >= self.range_low_swing_idx:
+                raise ValueError(
+                    f"BEARISH DealingRange requires range_high_swing_idx "
+                    f"({self.range_high_swing_idx}) < range_low_swing_idx "
+                    f"({self.range_low_swing_idx})"
+                )
+            if self.formed_ts != self.range_low_swing_ts:
+                raise ValueError(
+                    f"BEARISH DealingRange formed_ts ({self.formed_ts}) must equal "
+                    f"range_low_swing_ts ({self.range_low_swing_ts})"
+                )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_broken_consistency(self) -> DealingRange:
+        if self.state == DealingRangeState.BROKEN:
+            if self.broken_ts is None:
+                raise ValueError("state=BROKEN requires broken_ts to be set")
+            if self.broken_side is None:
+                raise ValueError("state=BROKEN requires broken_side to be set")
+        else:
+            if self.broken_ts is not None:
+                raise ValueError("state=ACTIVE forbids broken_ts")
+            if self.broken_side is not None:
+                raise ValueError("state=ACTIVE forbids broken_side")
+        return self
+
+    @property
+    def range_high(self) -> Decimal:
+        """Upper anchor — alias for ``price_zone.top``."""
+        return self.price_zone.top
+
+    @property
+    def range_low(self) -> Decimal:
+        """Lower anchor — alias for ``price_zone.bottom``."""
+        return self.price_zone.bottom
+
+    @property
+    def equilibrium(self) -> Decimal:
+        """50% midpoint — alias for ``price_zone.ce`` (validator guarantees set)."""
+        ce = self.price_zone.ce
+        if ce is None:
+            return (self.price_zone.top + self.price_zone.bottom) / Decimal(2)
+        return ce
+
+    @property
+    def size(self) -> Decimal:
+        return self.price_zone.top - self.price_zone.bottom
+
+    @property
+    def ce(self) -> Decimal:
+        """Consequent Encroachment alias — equilibrium midpoint of the range."""
+        return self.equilibrium
+
+    @staticmethod
+    def check_transition(old: DealingRangeState, new: DealingRangeState) -> None:
+        if old == new:
+            return
+        allowed = _DEALING_RANGE_TRANSITIONS[old]
+        if new not in allowed:
+            raise IllegalDealingRangeTransitionError(
+                f"illegal DealingRange transition {old.value} -> {new.value}; "
+                f"allowed from {old.value}: {sorted(s.value for s in allowed)}"
+            )
+
+    def transition(
+        self,
+        new: DealingRangeState,
+        ts: datetime,
+        *,
+        broken_side: FVGDirection | None = None,
+    ) -> DealingRange:
+        self.check_transition(self.state, new)
+        if new == self.state:
+            return self
+        data = self.model_dump()
+        data["state"] = new
+        data["state_history"] = [*self.state_history, (new, ts)]
+        if new == DealingRangeState.BROKEN:
+            if broken_side is None:
+                raise ValueError("BROKEN transition requires broken_side")
+            data["broken_ts"] = ts
+            data["broken_side"] = broken_side
+        return DealingRange(**data)

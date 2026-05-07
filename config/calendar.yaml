@@ -1,0 +1,176 @@
+# TimeEngine v1 calendar — derived from
+#   knowledge/concepts/time/killzone.yaml
+#   knowledge/concepts/time/macro_window.yaml
+#   knowledge/concepts/key_level/{nmo,true_day_open,rth_open,ipda_lookback}.yaml
+#
+# Patrick 弹性原则 (per docs/m2/confluence_layer_contract.md §2B.2):
+#   TimeEngine 不做 entry hard gate; 仅产 confluence input。Asia / London / NY
+#   任何时段都可 ARMED, killzone 仅 quality flag。
+#
+# 时间一律以 America/New_York 当地时间表达;DST 切换由 zoneinfo 自动处理。
+# 起止时间约定 [start, end) — 包含 start, 排除 end (per killzone.yaml time_handling)。
+
+timezone: America/New_York
+
+instrument_classes:
+  default: index            # 默认按 index 期指 (NQ/ES/YM) 处理
+  classifications:
+    NQ: index
+    MNQ: index
+    ES: index
+    MES: index
+    YM: index
+    MYM: index
+    RTY: index
+    M2K: index
+    GC: metals
+    MGC: metals
+    SI: metals
+    SIL: metals
+    CL: metals
+    MCL: metals
+    EURUSD: fx
+    GBPUSD: fx
+    USDJPY: fx
+    DXY: fx
+
+# -----------------------------------------------------------------------------
+# Killzones (per knowledge/concepts/time/killzone.yaml — 5 variants + Index/FX
+# 拆分 NY AM 用以解决冲突 #008 裁决)。
+# -----------------------------------------------------------------------------
+killzones:
+  - id: ASIA_KZ
+    tier: asia
+    start: "19:00"
+    end: "21:00"
+    instrument_class: all
+    importance: medium
+  - id: LONDON_OPEN_KZ
+    tier: london_open
+    start: "02:00"
+    end: "05:00"
+    instrument_class: all
+    importance: high
+  - id: NY_AM_KZ_FX
+    tier: ny_am
+    start: "07:00"
+    end: "10:00"
+    instrument_class: fx
+    importance: highest
+  - id: NY_AM_KZ_INDEX
+    tier: ny_am
+    start: "08:30"
+    end: "11:30"
+    instrument_class: index
+    importance: highest
+  - id: NY_AM_KZ_METALS
+    tier: ny_am
+    start: "08:20"
+    end: "11:30"
+    instrument_class: metals
+    importance: highest
+  - id: LONDON_CLOSE_KZ
+    tier: london_close
+    start: "10:00"
+    end: "12:00"
+    instrument_class: all
+    importance: medium
+  - id: NY_PM_KZ
+    tier: ny_pm
+    start: "13:30"
+    end: "16:00"
+    instrument_class: all
+    importance: medium
+
+# -----------------------------------------------------------------------------
+# Macro windows (per knowledge/concepts/time/macro_window.yaml — 8 variants).
+# -----------------------------------------------------------------------------
+macros:
+  - id: LONDON_MACRO_233
+    start: "02:33"
+    end: "03:00"
+    instrument_class: all
+    importance: medium
+  - id: MACRO_850
+    start: "08:50"
+    end: "09:10"
+    instrument_class: all
+    importance: medium
+  - id: MACRO_950
+    start: "09:50"
+    end: "10:10"
+    instrument_class: all
+    importance: highest
+  - id: MACRO_1050
+    start: "10:50"
+    end: "11:10"
+    instrument_class: all
+    importance: medium
+  - id: NY_LUNCH_MACRO_1150
+    start: "11:50"
+    end: "12:10"
+    instrument_class: all
+    importance: medium
+  - id: PM_MACRO_150
+    start: "13:50"
+    end: "14:10"
+    instrument_class: all
+    importance: high
+  - id: MARKET_CLOSE_MACRO_315
+    start: "15:15"
+    end: "15:45"
+    instrument_class: all
+    importance: medium
+  # Lunch-Hour Macro (2026 版): 长时段 retracement 观察, 不主入场
+  - id: LUNCH_HOUR_MACRO_2026
+    start: "11:30"
+    end: "13:30"
+    instrument_class: all
+    importance: low
+
+# -----------------------------------------------------------------------------
+# Avoid windows (per killzone.yaml § avoid_windows; v0 仅 NY Lunch — NFP/FOMC
+# 走 EC calendar fixture, 由 confluence ec_proximity calculator 消费而非本 engine)。
+# -----------------------------------------------------------------------------
+avoid_windows:
+  - id: NY_LUNCH_BLACKOUT
+    kind: lunch
+    start: "12:00"
+    end: "13:30"
+
+# -----------------------------------------------------------------------------
+# Time anchors (per knowledge/concepts/key_level/{nmo,true_day_open,rth_open}.yaml).
+# - NMO   = 00:00 ET 自然日开盘
+# - TDO   = 18:00 ET 期货真实日开盘 (CME Globex 17:00 关 → 18:00 重启)
+# - RTH   = 09:30 ET 现货时段开盘 (仅工作日 / 仅 index instrument_class)
+# -----------------------------------------------------------------------------
+time_anchors:
+  - id: NMO
+    local_time: "00:00"
+    weekday_only: false
+    instrument_class: all
+  - id: TRUE_DAY_OPEN
+    local_time: "18:00"
+    weekday_only: false
+    instrument_class: all
+  - id: RTH_OPEN
+    local_time: "09:30"
+    weekday_only: true
+    instrument_class: index
+
+# -----------------------------------------------------------------------------
+# IPDA lookback (per knowledge/concepts/key_level/ipda_lookback.yaml)。
+# v0 lookback days emit; engine 不算 IPDA range 高低 (留 bias engine 主算)。
+# -----------------------------------------------------------------------------
+ipda:
+  default_lookback_trading_days: 20
+  cast_forward_max_days: 60
+
+# -----------------------------------------------------------------------------
+# Engine-level parameters。
+# -----------------------------------------------------------------------------
+parameters:
+  killzone_buffer_minutes_before: 0    # v0 不做 buffer (严格 [start,end) 边界)
+  killzone_buffer_minutes_after: 0
+  macro_buffer_minutes_before: 0
+  macro_buffer_minutes_after: 0

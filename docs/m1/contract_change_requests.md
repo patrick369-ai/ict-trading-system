@@ -2,7 +2,7 @@
 
 Date: 2026-05-07 (latest update)
 
-Status: Draft v10; `INN-102` prepared `CCR-0004` for decision; `INN-155` prepared `CCR-0005` (HTF Authority + atom quality_flag backfill) draft; `INN-153 [drift-consol]` Accepted `CCR-0006` … `CCR-0010` (M2 cross-spec drift consolidation, 2026-05-06). Open CCR: `CCR-0004`, `CCR-0005`.
+Status: Draft v11; `INN-102` prepared `CCR-0004` for decision; `INN-155` prepared `CCR-0005` (HTF Authority + atom quality_flag backfill) draft; `INN-153 [drift-consol]` Accepted `CCR-0006` … `CCR-0010` (M2 cross-spec drift consolidation, 2026-05-06); `INN-166 [Design] EntryModelProtocol v1` prepared `CCR-0011` (`SetupModel` enum 扩 2→8) and `CCR-0012` (`Setup.specific_flags` 字段 + 通用 `SetupQualityFlags` 收编). Open CCR: `CCR-0004`, `CCR-0005`, `CCR-0011`, `CCR-0012`.
 
 本文集中记录 M1 contract 的变更请求。任何影响 `docs/m1/contracts.md` 的字段、状态、边界、对象关系或跨 context 数据流的修改，都必须先进入本文件。
 
@@ -78,8 +78,10 @@ Accepted / Rejected / Deferred，附理由。
 | `CCR-0008` | `MarketNarrative.dol_hierarchy: list[DOLEntry]` | Accepted | `INN-143`, `INN-153` | 多 TF DOL stack 进 narrative；下游 risk / setup 在选 TP / 排序时可看 HTF→LTF 各层 target；向后兼容 (`default_factory=list`)。 |
 | `CCR-0009` | `MarketNarrative.evidence: list[EntityRef]` | Accepted | `INN-143`, `INN-153` | confluence v1 / setup_engine v1 需要 narrative 提供 atom-level evidence trail；v0 暂空 (`default_factory=list`)，v0.1+ detector evidence wiring 接入。 |
 | `CCR-0010` | `MarketNarrative.aggregator_warnings + engine_versions + aggregator_version` | Accepted | `INN-143`, `INN-153` | observability + backtest harness frozen cohort 接入；3 字段同 PR Accept；向后兼容 default。 |
+| `CCR-0011` | `SetupModel` enum 扩 2→8（新增 `SILVER_BULLET` / `ICT_2022` / `OSOK` / `TURTLE_SOUP` / `VENOM` / `IFVG`） | Proposed | `INN-166`, future EXEC E1 / E3-E8 | `EntryModelProtocol` v1 要求每个 entry model 在 `SetupModel` enum 有 stable identity；同步 `contracts.md` §6.1 `SetupDecision.setup_model` 类型字符串 union 扩 6 新值；向后兼容（既存 `UNICORN` / `OTE` 不动）；详见本文 §15。 |
+| `CCR-0012` | `Setup.specific_flags: SpecificFlags | None` discriminated-union 字段 + 通用 `SetupQualityFlags` 收编 model-specific 字段 | Proposed | `INN-166`, `INN-153` (W1-01 §17.4 directive 上游) | `Setup` 加 `specific_flags` 字段 + `_validate_specific_flags_discriminator` model_validator；`SetupQualityFlags` 删 `dealing_range_clear` / `entered_at_sweet_spot` / `overlap_size_ticks` 三 model-specific 字段（移到 `<Model>SpecificFlags`）；新增 8 个 `<Model>SpecificFlags` schema；详见本文 §16。 |
 
-当前 open CCR：`CCR-0004`。`CCR-0006` … `CCR-0010` 已在 `INN-153 [M2][drift-consol]` (2026-05-06) Accepted；详见 §10–§14。`INN-32` 已接受 `CCR-0003`；第七批至第十三批已在现有 contract 内作为 fake / recorded / local / local historical evidence gate 完成。`INN-78` 对 `local_historical` / future `recorded-live` / future realtime candle adapter 的 closed candle stream 语义做 contract clarification，不新增字段、状态、对象或跨 context 数据流，因此不需要新 CCR。`INN-102` 仅把 `CCR-0004` 推进到可裁决状态；在用户 / `Main Session Codex` 裁决前，状态仍为 `Proposed`，执行 Agent 不得把 registry / calendar 对象写成已接受 contract。
+当前 open CCR：`CCR-0004`、`CCR-0005`、`CCR-0011`、`CCR-0012`。`CCR-0006` … `CCR-0010` 已在 `INN-153 [M2][drift-consol]` (2026-05-06) Accepted；详见 §10–§14。`INN-32` 已接受 `CCR-0003`；第七批至第十三批已在现有 contract 内作为 fake / recorded / local / local historical evidence gate 完成。`INN-78` 对 `local_historical` / future `recorded-live` / future realtime candle adapter 的 closed candle stream 语义做 contract clarification，不新增字段、状态、对象或跨 context 数据流，因此不需要新 CCR。`INN-102` 仅把 `CCR-0004` 推进到可裁决状态；在用户 / `Main Session Codex` 裁决前，状态仍为 `Proposed`，执行 Agent 不得把 registry / calendar 对象写成已接受 contract。
 
 第九批的 CCR 触发条件：
 
@@ -1035,3 +1037,158 @@ aggregator_version: str
 ### Decision
 
 Accepted by Architecture Lead on 2026-05-06 in `INN-153 [M2][drift-consol]`. Rationale: bias v0 spec §17.3 已起草；INN-143 B4 EXEC + bias backtest harness L5 都依赖该 3 字段。本 CCR 不 Accepted = harness 与 aggregator 失锚；同 PR 一起 Accepted CCR-0008/0008/0009 把 narrative schema 扩展三件套合并落地，避免分批 CCR 造成多次 schema 迁移。
+
+## 15. CCR-0011: `SetupModel` enum 扩 2→8 (UNICORN / OTE → +SILVER_BULLET / ICT_2022 / OSOK / TURTLE_SOUP / VENOM / IFVG)
+
+Status: Proposed
+
+Owner: Architecture Lead / `ict-architecture-lead`
+
+Related Issues: `INN-166` (`[Design] M2_EntrySpec_ArchLead_EntryModelProtocolV1`), future EXEC `E1` / `E3-E8` (trading-flow detector impl)
+
+Current task time: 2026-05-07 07:06 CST / `2026-05-07T07:06:51+08:00`
+
+### Request
+
+扩 `src/ict_trader/core/setup.py::SetupModel` `StrEnum` 集合：
+
+```python
+class SetupModel(StrEnum):
+    UNICORN = "UNICORN"
+    OTE = "OTE"
+    SILVER_BULLET = "SILVER_BULLET"   # 新增 — knowledge/sops/entry/silver_bullet.yaml
+    ICT_2022 = "ICT_2022"             # 新增 — knowledge/sops/entry/ict_2022.yaml
+    OSOK = "OSOK"                     # 新增 — knowledge/sops/entry/osok.yaml
+    TURTLE_SOUP = "TURTLE_SOUP"       # 新增 — knowledge/sops/entry/turtle_soup.yaml
+    VENOM = "VENOM"                   # 新增 — knowledge/sops/entry/venom.yaml
+    IFVG = "IFVG"                     # 新增 — knowledge/sops/entry/ifvg.yaml
+```
+
+同步把 `docs/m1/contracts.md` §6.1 `SetupDecision.setup_model` 字段类型从
+
+```text
+setup_model: "UNICORN" | "OTE"
+```
+
+改为
+
+```text
+setup_model: "UNICORN" | "OTE" | "SILVER_BULLET" | "ICT_2022" | "OSOK" | "TURTLE_SOUP" | "VENOM" | "IFVG"
+```
+
+### Reason
+
+- 8 个 entry model SOP 已 mature（`knowledge/sops/entry/*.yaml`）。
+- `EntryModelProtocol` v1 (`docs/m2/entry_model_protocol_v1.md` §2 / §5) 要求每个 entry model 在 `SetupModel` enum 有 stable identity，否则 detector 无法 self-identify (`detector.MODEL = SetupModel.X`)、Setup `model_name` 字段无 enum value 可填、`<Model>SpecificFlags` discriminator 无 anchor。
+- 不扩 enum → CCR-0012 `<Model>SpecificFlags` discriminated union 无法定义 6 个新 `Literal[SetupModel.X]` discriminator → CCR-0012 阻塞。
+- 不扩 enum → 6 个 future entry detector impl issue (E3-E8) 无法立项（detector 实施第一行 `MODEL = SetupModel.SILVER_BULLET` 就编译错误）。
+
+### Impact
+
+- 影响 bounded context：Setup Context (`src/ict_trader/setup_engine/`) + Entry Model Context (`src/ict_trader/entry_engine/`) — `setup_engine.models.SetupDecision.setup_model` 字段类型扩；entry_engine detector 实施 6 个新 model class。
+- 影响 issue：`INN-166` (本 spec PR 同 PR 落 CCR draft)、`INN-153` (W1-01 §17.4 directive 上游)、future EXEC E1 (Unicorn / OTE Protocol 升级 — 新值不写入但 enum 扩) / E3-E8 (6 个 future detector impl)。
+- 影响 tests：Setup / SetupDecision schema unit + detector self-identify unit + `SetupModel` 枚举值 stability fixture (确保字符串值 `"SILVER_BULLET"` 等不漂移)。
+
+### Proposed Change
+
+1. `src/ict_trader/core/setup.py::SetupModel` 扩 6 enum value（per Request 段）。
+2. `docs/m1/contracts.md` §6.1 SetupDecision.setup_model 字段类型字符串 union 扩 6 新值。
+3. `docs/m1/contracts.md` §3.3 Unicorn / OTE Setup Evidence Requirements 段 — 当前仅列 Unicorn / OTE evidence 要求；CCR Accepted 后 follow-up spec PR 把 6 model 各自的 evidence 表补上（不阻塞本 CCR；可拆 spec follow-up — 因为 6 个 future detector impl 还未启动，evidence 要求字段集还可以在 detector impl PR 内 同步 spec 锁）。
+4. detector `MODEL` class attribute 在每个 detector impl PR 内填对应 enum value（E1 / E3-E8 owner）。
+
+### Compatibility
+
+- 向后兼容（既存 `UNICORN` / `OTE` 值不动）；
+- 既存 `setup_engine.engine.py` / `entry_engine/__init__.py` / `tests/integration/test_e2e_setup_pipeline.py` 等所有读写 `SetupModel` 的 caller 不需改 — `StrEnum` 扩值不破坏现有 match / equality / serialization。
+- 6 个新值 detect 实施落地之前不会有 `SetupDecision.setup_model in {SILVER_BULLET, ...}` 真实写入，所以本 CCR Accepted 自身不产生数据 / 测试 / fixture 破坏。
+- mypy / ruff 检查不破（StrEnum 扩值是非破坏性 change）。
+
+### Test Plan
+
+- unit: `tests/unit/core/test_setup_model.py` — `SetupModel.SILVER_BULLET.value == "SILVER_BULLET"` 等 6 个 enum value stability assert；`SetupModel(string)` round-trip。
+- unit: detector self-identify (E1 / E3-E8 EXEC 落 detector class 时各自加) — `assert UnicornEntryDetector.MODEL == SetupModel.UNICORN` 等。
+- integration: M1 fixture 回放 — Unicorn / OTE 既有 fixture 无影响；6 新 model 在 detect 实施前不写入。
+- regression: existing test suite (`pytest tests/`) all green — enum 扩值非破坏性。
+
+### Decision
+
+Pending — 需要 User + Main Session Claude 在本 spec PR (`INN-166`) review 时与 CCR-0012 同 batch 决议。LEAD recommendation: Accept；理由：(a) 8 个 SOP 已 mature，enum 扩展是 Protocol v1 落地的 prerequisite；(b) 不破坏既有数据 / 测试 / fixture；(c) 不扩 = CCR-0012 阻塞 + 6 个 future detector impl issue 无法启动，妨碍 wave-3 派单。
+
+## 16. CCR-0012: `Setup.specific_flags` discriminated-union 字段 + 通用 `SetupQualityFlags` 收编 model-specific 字段
+
+Status: Proposed
+
+Owner: Architecture Lead / `ict-architecture-lead`
+
+Related Issues: `INN-166` (`[Design] M2_EntrySpec_ArchLead_EntryModelProtocolV1`), `INN-153 [M2][drift-consol]` (W1-01 §17.4 directive 上游已 Accepted)
+
+Current task time: 2026-05-07 07:06 CST / `2026-05-07T07:06:51+08:00`
+
+### Request
+
+把 W1-01 drift-consol §17.4 directive (已 Accepted by `INN-153`) 物理化为 contract-level `Setup` schema 扩展：
+
+1. `src/ict_trader/entry_engine/models.py::Setup` 加新字段：
+
+   ```python
+   specific_flags: SpecificFlags | None = None
+   ```
+
+   `SpecificFlags` 是 8 个 `<Model>SpecificFlags` 的 Pydantic v2 discriminated union (`discriminator="model_name"`)，per `docs/m2/entry_model_protocol_v1.md` §3.3。
+
+2. `Setup` 加 `_validate_specific_flags_discriminator` model_validator：保证 `setup.specific_flags is None or setup.specific_flags.model_name == setup.model_name`。
+
+3. `SetupQualityFlags` 删除 3 个 model-specific 字段（移到对应 `<Model>SpecificFlags`）：
+   - `dealing_range_clear: bool | None` → `OTESpecificFlags.dealing_range_clear`
+   - `entered_at_sweet_spot: bool | None` → `OTESpecificFlags.entered_at_sweet_spot`
+   - `overlap_size_ticks: int | None` → `UnicornSpecificFlags.overlap_size_ticks`
+
+   v1 `SetupQualityFlags` 仅保留通用 5 字段（`bias_aligned: bool` mandatory + `killzone` / `news_blackout` / `htf_narrative_clear` / `near_dol`，全 `bool | None`）。
+
+4. 新增 8 个 `<Model>SpecificFlags` Pydantic v2 frozen class（per `entry_model_protocol_v1.md` §4 schema 锁定）：`UnicornSpecificFlags` / `OTESpecificFlags` / `SilverBulletSpecificFlags` / `ICT2022SpecificFlags` / `OSOKSpecificFlags` / `TurtleSoupSpecificFlags` / `VenomSpecificFlags` / `IFVGSpecificFlags`。每个 class 含 `model_name: Literal[SetupModel.X] = SetupModel.X` discriminator + 模型私有字段集合。
+
+### Reason
+
+- W1-01 drift-consol §17.4 directive 已 Accepted by `INN-153` (2026-05-06)，但当时只锁 directive 文本（"通用 vs specific 分两个 schema"），未在 contract 层落字段细节 — 物理化在 EXEC follow-up issue (本 INN-166 spec PR + 后续 trading-flow E1)。
+- `SetupQualityFlags` 当前混入 model-specific 字段违反 atom_minimalism (`SOUL.md` §⓪) + Decision #27 五层架构 atoms / engines 分离。
+- `EntryModelProtocol` v1 (本 INN-166) 9 method 之一 `score_quality()` 返回 `tuple[SetupQualityFlags, SpecificFlags | None]` — 没有 `Setup.specific_flags` 字段就无处持久化 specific flags。
+- 8 个 entry model 的 specific 字段集合差异大（OSOK 有 weekly_anchor_ts 不可能在通用 schema 出现；Venom 有 window_range_high/_low Decimal 字段不能在通用；TurtleSoup 有 entry_mode `Literal["aggressive", "deferred"]` 不能在通用）— 强行通用化只能用 `extra="allow"` + `dict[str, Any]`，违反 type safety + frozen + Pydantic v2 discriminated union pattern。
+
+### Impact
+
+- 影响 bounded context：Entry Model Context (`src/ict_trader/entry_engine/`) — Setup schema + SetupQualityFlags schema + 8 个新 SpecificFlags class。
+- 影响 issue：本 `INN-166` (spec) + future EXEC `E1` (`SetupQualityFlags` 通用化 + `Setup.specific_flags` 字段加 + Unicorn / OTE detector 写入点改) + `E3-E8` (6 个 future detector 各自 specific_flags 实施)。
+- 影响 tests：
+  - `tests/unit/entry/test_setup_compat.py:12` v0 fixture 含 `dealing_range_clear` / `entered_at_sweet_spot` / `overlap_size_ticks` 通用字段 → E1 EXEC 同 PR 改写（fixture 改成新 schema）。
+  - 新增 Setup discriminator validator unit 测试。
+  - 新增 8 个 `<Model>SpecificFlags` schema unit 测试。
+  - `tests/integration/test_e2e_setup_pipeline.py` Unicorn / OTE M1 fixture 回放 — explain 串 compact mode byte-equivalent；full mode 含新 specific_flags 字段披露被 fixture 期望文件吸收（E1 EXEC 同 PR update fixture）。
+- 影响 docs：`docs/m1/contracts.md` 不需要本 CCR 直接改字段（Setup 不在 §6.x 列表，per §15 followups list 第 2 条 — Setup 是 entry_engine local entity，不是 contracts.md primary entity）；但 `docs/m2/entry_model_protocol_v1.md` §3 / §4 全文物理化本 CCR，本 CCR Accepted 即等于 spec §3 / §4 锁。
+
+### Proposed Change
+
+per Request 段 4 项。
+
+### Compatibility
+
+- `specific_flags: SpecificFlags | None = None` default None — 向后兼容（v0 fixture / 测试不构 specific_flags 仍可用；v0 既有 `Setup(model_name=SetupModel.UNICORN, ..., quality_flags=...)` Pydantic 构造调用全部仍 valid，新字段 default None）。
+- `SetupQualityFlags` 删 3 字段 = breaking change for any code reading those fields — 需 EXEC E1 同 PR 一并修改：
+  1. `src/ict_trader/entry_engine/unicorn.py:243-254` 写 `overlap_size_ticks` 处 → 改写到 `UnicornSpecificFlags`。
+  2. `src/ict_trader/entry_engine/ote.py:260-272` 写 `dealing_range_clear` / `entered_at_sweet_spot` 处 → 改写到 `OTESpecificFlags`。
+  3. 任何外部 consumer 读 `SetupQualityFlags.{overlap_size_ticks,dealing_range_clear,entered_at_sweet_spot}` (E1 EXEC PR grep + 改) — v0 grep 结果：`tests/unit/entry/test_*.py` fixture 处 + 可能存在的 ConfluenceEngine v0 `geometry_quality` 子分实施（待 confluence v0.2 EXEC C1 PR 落地后明确）。
+- 数据迁移：v0 既有 `Setup` 实例（runtime 无持久化，per `Setup.model_config frozen=True` + 无 PG 表）— 启动 / 重启 daemon 即丢；不需要数据迁移脚本。
+- mypy strict / ruff 检查通过 — discriminated union + Literal discriminator 是 Pydantic v2 stable pattern。
+
+### Test Plan
+
+- unit: `Setup(specific_flags=UnicornSpecificFlags(model_name=SetupModel.UNICORN, ...))` Pydantic 构造通过；`Setup(specific_flags=UnicornSpecificFlags(model_name=SetupModel.UNICORN), model_name=SetupModel.OTE)` 触发 model_validator 错误（discriminator mismatch）。
+- unit: 8 个 `<Model>SpecificFlags` 各自字段 schema 单测（mandatory / optional / Literal / Decimal / datetime 类型）。
+- unit: 移除字段后 `SetupQualityFlags(dealing_range_clear=True)` 触发 `ValidationError(extra forbidden)`（per `extra="forbid"` 既有锁）。
+- integration: Unicorn M1 fixture (existing) 升 v1 schema 后 explain 串 compact 模式 byte-equivalent；full 模式新增 `UnicornSpecificFlags` 字段披露被新 fixture 期望文件吸收。
+- integration: OTE M1 fixture 同上。
+- regression: 既有 `tests/integration/test_e2e_setup_pipeline.py` 全 pass（E1 EXEC 同 PR 同步 fixture）。
+- property: hypothesis discriminator 一致性 — 任意 random `<Model>SpecificFlags` instance 与 任意 random `SetupModel` 组合，model_validator 在 mismatch 时 raise，match 时 pass。
+
+### Decision
+
+Pending — 与 CCR-0011 同 batch 决议。LEAD recommendation: Accept；理由：(a) W1-01 §17.4 directive 已 Accepted (`INN-153`)，本 CCR 仅是该 directive 的 contract-level 物理化，不是新决策；(b) 不 Accept = `EntryModelProtocol` v1 `score_quality()` 9 method 之一无法 wire (`tuple[SetupQualityFlags, SpecificFlags | None]` 返回值无处落地)，本 INN-166 spec 不可执行；(c) 8 个 SpecificFlags schema 已在 spec §4 锁字段集合（与 SOP yaml 严格 traceable），不需要再讨论字段集合。同 PR 与 CCR-0011 一起 Accept 推荐 — 二者强耦合：8 model enum 不扩 → 8 specific_flags discriminator 无法 anchor；CCR-0012 单独 Accept 而 CCR-0011 不 Accept 会让 `<Model>SpecificFlags.model_name: Literal[SetupModel.X]` 6 个新 Literal 编译失败。

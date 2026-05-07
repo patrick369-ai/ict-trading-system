@@ -1,0 +1,5 @@
+# Narrative aggregator fixture set — wired when B4 (NarrativeAggregator) lands.
+# Different shape from the per-engine triples — a 5-tuple per spec §6.2:
+#   daily_output.json + weekly_output.json + session_output.json
+#   + intraday_output.json + ground_truth_narrative.json
+# Production target: ≥ 30 fixture pairs.
