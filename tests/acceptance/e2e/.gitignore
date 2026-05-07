@@ -1,0 +1,7 @@
+# SD2 acceptance evidence is reproduced by the suite + the 24h dry-run
+# script; storing JSON + per-scenario log files in git would just churn.
+# The directory itself is committed (via .gitkeep) so the harness can
+# always write into it; only the per-run artefacts are ignored.
+evidence/*.json
+evidence/*.log
+!evidence/.gitkeep
