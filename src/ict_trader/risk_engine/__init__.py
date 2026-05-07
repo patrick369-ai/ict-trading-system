@@ -23,12 +23,30 @@ from .daily_loss_governor import (
     GovernorState,
     compute_governor_scale,
 )
+from .dead_man_switch import (
+    DEAD_MAN_VERSION,
+    DeadManCheckResult,
+    DeadManFiredError,
+    DeadManHeartbeatLoop,
+    DeadManState,
+    DeadManSwitch,
+    DeadManSwitchConfig,
+    DeadManTriggerOutcome,
+    DeadManTriggerReason,
+    dead_man_lifespan,
+)
 from .evaluator import evaluate_trade_candidate
 from .models import RiskDecision, RiskDecisionStatus
 from .multi_setup_budget import (
     MultiSetupBudgetDecision,
     MultiSetupBudgetState,
     compute_multi_setup_scale,
+)
+from .portfolio_aggregator import (
+    PortfolioRiskAggregator,
+    PortfolioRiskComparison,
+    PortfolioRiskSnapshot,
+    PortfolioRiskSymbolRow,
 )
 from .r1_config import (
     DEFAULT_CONFIG_VERSION,
@@ -48,11 +66,20 @@ from .r1_sizing import (
 )
 
 __all__ = [
+    "DEAD_MAN_VERSION",
     "DEFAULT_CONFIG_VERSION",
     "CooldownConfig",
     "CooldownScaleDecision",
     "CooldownState",
     "DailyLossGovernorConfig",
+    "DeadManCheckResult",
+    "DeadManFiredError",
+    "DeadManHeartbeatLoop",
+    "DeadManState",
+    "DeadManSwitch",
+    "DeadManSwitchConfig",
+    "DeadManTriggerOutcome",
+    "DeadManTriggerReason",
     "DynamicSize",
     "DynamicSizeStatus",
     "GovernorScaleDecision",
@@ -60,6 +87,10 @@ __all__ = [
     "MultiSetupBudgetConfig",
     "MultiSetupBudgetDecision",
     "MultiSetupBudgetState",
+    "PortfolioRiskAggregator",
+    "PortfolioRiskComparison",
+    "PortfolioRiskSnapshot",
+    "PortfolioRiskSymbolRow",
     "R1AccountState",
     "RiskDecision",
     "RiskDecisionStatus",
@@ -71,5 +102,6 @@ __all__ = [
     "compute_cooldown_scale",
     "compute_governor_scale",
     "compute_multi_setup_scale",
+    "dead_man_lifespan",
     "evaluate_trade_candidate",
 ]

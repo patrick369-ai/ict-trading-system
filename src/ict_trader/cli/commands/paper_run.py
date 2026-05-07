@@ -40,9 +40,13 @@ class DaemonComponents:
     """Pre-built handles passed into :func:`run_daemon`.
 
     The CLI subcommand builds real instances; tests inject mocks.
-    Storage / scheduler / notification / bar pipeline / metrics_server /
-    health_server map 1:1 onto the lifespans in
-    :mod:`ict_trader.cli.lifecycle`.
+    Storage / scheduler / notification / bar pipeline / dead-man /
+    metrics_server / health_server map 1:1 onto the lifespans in
+    :mod:`ict_trader.cli.lifecycle`. ``dead_man_loop`` is optional in v0
+    because the broker adapter wiring is still pending (W1-06); once the
+    paper-sim broker lands the builder will construct it from
+    ``DeadManSwitch`` + ``BrokerAdapter`` and the lifespan starts the
+    background heartbeat task.
     """
 
     storage: Any
@@ -51,6 +55,7 @@ class DaemonComponents:
     bar_pipeline_runner: Any | None
     metrics_server: Any
     health_server: Any
+    dead_man_loop: Any | None = None
 
 
 async def run_daemon(
@@ -89,6 +94,11 @@ async def run_daemon(
         )
         await stack.enter_async_context(
             lifespan_mod.bar_pipeline_lifespan(components.bar_pipeline_runner)
+        )
+        await stack.enter_async_context(
+            lifespan_mod.dead_man_lifespan(
+                components.dead_man_loop, optional=True
+            )
         )
         await stack.enter_async_context(
             lifespan_mod.fastapi_servers_lifespan(
@@ -135,6 +145,7 @@ def build_daemon_components(config: RuntimeConfig) -> DaemonComponents:
         bar_pipeline_runner=bar_pipeline_runner,
         metrics_server=metrics_server,
         health_server=health_server,
+        dead_man_loop=None,
     )
 
 
