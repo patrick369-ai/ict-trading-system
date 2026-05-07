@@ -21,16 +21,34 @@ import asyncio
 import logging
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import typer
 
+from ict_trader.api import (
+    BarPipelineHealth,
+    DeadManHealth,
+    HealthDeps,
+    NotificationWorkerHealth,
+    SchedulerHealth,
+    build_health_app,
+    build_metrics_app,
+    build_version_app,
+    make_uvicorn_server,
+)
 from ict_trader.cli import lifecycle as lifespan_mod
 from ict_trader.cli.config_loader import RuntimeConfig, load_runtime_config
 from ict_trader.cli.lifecycle import StartupError
 from ict_trader.cli.logging_bootstrap import bootstrap_logging
 from ict_trader.cli.signals import install_signal_handlers
+from ict_trader.storage.health import (
+    DEFAULT_EXPECTED_EXTENSIONS,
+    StorageHealthSnapshot,
+    check_db_health,
+    get_expected_alembic_head,
+)
 
 logger = logging.getLogger("ict_trader.cli.paper_run")
 
@@ -131,11 +149,27 @@ def build_daemon_components(config: RuntimeConfig) -> DaemonComponents:
     notification_worker = _try_build_notification_worker(config, storage)
     bar_pipeline_runner = None  # placeholder per spec §1.2.11
 
-    metrics_server = _build_uvicorn_placeholder(
-        port=config.metrics_port, name="metrics"
+    health_deps = build_health_deps(
+        storage=storage,
+        scheduler=scheduler,
+        notification_worker=notification_worker,
+        bar_pipeline_runner=bar_pipeline_runner,
+        dead_man_loop=None,
     )
-    health_server = _build_uvicorn_placeholder(
-        port=config.health_port, name="health"
+
+    metrics_server = make_uvicorn_server(
+        build_metrics_app(),
+        host="0.0.0.0",
+        port=config.metrics_port,
+    )
+
+    health_app = build_health_app(health_deps)
+    version_app = build_version_app()
+    health_app.mount("/", version_app)
+    health_server = make_uvicorn_server(
+        health_app,
+        host="0.0.0.0",
+        port=config.health_port,
     )
 
     return DaemonComponents(
@@ -146,6 +180,123 @@ def build_daemon_components(config: RuntimeConfig) -> DaemonComponents:
         metrics_server=metrics_server,
         health_server=health_server,
         dead_man_loop=None,
+    )
+
+
+def build_health_deps(
+    *,
+    storage: Any,
+    scheduler: Any,
+    notification_worker: Any | None,
+    bar_pipeline_runner: Any | None,
+    dead_man_loop: Any | None,
+    started_at_utc: datetime | None = None,
+) -> HealthDeps:
+    """Wire daemon components into a :class:`HealthDeps` envelope.
+
+    The factory adapts the wide variety of component shapes the daemon
+    builds (real ``StorageEngine`` / placeholder scheduler / try-import
+    notification worker / pending bar pipeline / pending dead-man) onto
+    the typed getters consumed by :func:`render_health` without leaking
+    component internals into the API surface.
+    """
+
+    expected_alembic_head: str | None
+    try:
+        expected_alembic_head = get_expected_alembic_head()
+    except Exception:
+        logger.exception("expected_alembic_head_unavailable")
+        expected_alembic_head = None
+
+    async def _storage_getter() -> StorageHealthSnapshot:
+        engine = getattr(storage, "engine", None)
+        if engine is None or expected_alembic_head is None:
+            return StorageHealthSnapshot(
+                is_healthy=False,
+                reachable=False,
+                latency_ms=None,
+                connection_pool_in_use=0,
+                connection_pool_max=0,
+                extensions_present=dict.fromkeys(DEFAULT_EXPECTED_EXTENSIONS, False),
+                alembic_head=None,
+                expected_alembic_head=expected_alembic_head or "unknown",
+                alembic_head_match=False,
+                error="storage engine not exposed",
+            )
+        return await check_db_health(
+            engine,
+            expected_alembic_head=expected_alembic_head,
+        )
+
+    def _scheduler_getter() -> SchedulerHealth:
+        list_jobs = getattr(scheduler, "list_jobs", None)
+        running_attr = getattr(scheduler, "running", None)
+        running = bool(running_attr() if callable(running_attr) else running_attr)
+        jobs: list[Any] = []
+        if callable(list_jobs):
+            try:
+                jobs = list(list_jobs())
+            except Exception:
+                logger.exception("scheduler_list_jobs_failed")
+                jobs = []
+        next_run_times: dict[str, datetime | None] = {}
+        jobs_pending = 0
+        for job in jobs:
+            job_name = getattr(job, "job_name", None) or getattr(job, "job_id", "")
+            next_run_times[str(job_name)] = getattr(job, "next_run_time", None)
+            if getattr(job, "is_pending_handler", False):
+                jobs_pending += 1
+        return SchedulerHealth(
+            running=running,
+            jobs_total=len(jobs),
+            jobs_pending=jobs_pending,
+            next_run_times=next_run_times,
+        )
+
+    def _bar_pipeline_getter() -> BarPipelineHealth:
+        if bar_pipeline_runner is None:
+            return BarPipelineHealth(wired=False)
+        watermark = getattr(bar_pipeline_runner, "last_watermark", None)
+        stale = getattr(bar_pipeline_runner, "stale_seconds", None)
+        return BarPipelineHealth(
+            wired=True,
+            last_watermark=watermark,
+            stale_seconds=stale,
+        )
+
+    def _notification_getter() -> NotificationWorkerHealth:
+        if notification_worker is None:
+            return NotificationWorkerHealth(wired=False)
+        running_attr = getattr(notification_worker, "running", None)
+        running = bool(running_attr() if callable(running_attr) else running_attr)
+        last_drain_at = getattr(notification_worker, "last_drain_at", None)
+        return NotificationWorkerHealth(
+            wired=True,
+            running=running,
+            last_drain_at=last_drain_at,
+        )
+
+    def _dead_man_getter() -> DeadManHealth:
+        if dead_man_loop is None:
+            return DeadManHealth(wired=False)
+        running_attr = getattr(dead_man_loop, "is_running", None)
+        running = bool(running_attr() if callable(running_attr) else running_attr)
+        last_heartbeat = getattr(dead_man_loop, "last_heartbeat_at", None)
+        stale = getattr(dead_man_loop, "stale_seconds", None)
+        return DeadManHealth(
+            wired=True,
+            running=running,
+            last_heartbeat_at=last_heartbeat,
+            stale_seconds=stale,
+        )
+
+    return HealthDeps(
+        started_at_utc=started_at_utc or datetime.now(UTC),
+        storage_getter=_storage_getter,
+        scheduler_getter=_scheduler_getter,
+        bar_pipeline_getter=_bar_pipeline_getter,
+        notification_worker_getter=_notification_getter,
+        dead_man_getter=_dead_man_getter,
     )
 
 
@@ -209,48 +360,6 @@ def _try_build_notification_worker(
         return None
 
 
-def _build_uvicorn_placeholder(*, port: int, name: str) -> Any:
-    """Build a uvicorn server bound to ``port`` with a placeholder app.
-
-    The real FastAPI apps land in INN-EXEC-CLI2; this placeholder
-    returns a uvicorn ``Server`` instance with ``should_exit`` writable
-    and a 404-only ASGI app so ports are reserved at daemon startup. A
-    follow-up small PR will swap the apps for ``build_metrics_app`` /
-    ``build_health_app`` once CLI2 lands.
-    """
-
-    import uvicorn
-
-    async def _placeholder_app(scope: Any, receive: Any, send: Any) -> None:
-        if scope["type"] != "http":
-            return
-        await send(
-            {
-                "type": "http.response.start",
-                "status": 503,
-                "headers": [(b"content-type", b"text/plain")],
-            }
-        )
-        await send(
-            {
-                "type": "http.response.body",
-                "body": f"{name} app pending CLI2 wiring\n".encode(),
-            }
-        )
-
-    config = uvicorn.Config(
-        app=_placeholder_app,
-        host="0.0.0.0",
-        port=port,
-        log_config=None,
-        access_log=False,
-        loop="asyncio",
-        lifespan="off",
-        timeout_graceful_shutdown=2,
-    )
-    return uvicorn.Server(config)
-
-
 def run(
     instrument: str = typer.Option(
         "NQ", "--instrument", help="Instrument symbol (default NQ)."
@@ -304,4 +413,10 @@ def run(
     raise typer.Exit(code=exit_code)
 
 
-__all__ = ["DaemonComponents", "build_daemon_components", "run", "run_daemon"]
+__all__ = [
+    "DaemonComponents",
+    "build_daemon_components",
+    "build_health_deps",
+    "run",
+    "run_daemon",
+]
