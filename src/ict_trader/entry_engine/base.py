@@ -28,13 +28,17 @@ from ..pda_engine.models import (
     IFVG,
     BreakerBlock,
     EqualLevels,
+    HTFPDAOverlap,
+    Inducement,
     LiquidityPool,
     LiquiditySweep,
     OpeningGap,
     OrderBlock,
     OTEZone,
+    SMTDivergence,
     StructureEvent,
 )
+from ..time_engine.models import TimingContext
 from .models import Setup
 
 
@@ -75,6 +79,17 @@ class AtomSnapshot(BaseModel):
     displacements: tuple[Displacement, ...] = Field(default_factory=tuple)
     bprs: tuple[BPR, ...] = Field(default_factory=tuple)
     opening_gaps: tuple[OpeningGap, ...] = Field(default_factory=tuple)
+
+    # v1 atoms (W1-04 / W1-05 / W2-06) — fed by detectors as soft confluence
+    # quality flags only. Default empty so legacy v0 fixtures stay valid.
+    inducements: tuple[Inducement, ...] = Field(default_factory=tuple)
+    htf_pda_overlaps: tuple[HTFPDAOverlap, ...] = Field(default_factory=tuple)
+    smt_divergences: tuple[SMTDivergence, ...] = Field(default_factory=tuple)
+
+    # v1 timing snapshot (W2-01 TimeEngine). None when caller has no time
+    # engine wired up (e.g. legacy fixtures, replay scaffolding) — detectors
+    # treat None as "killzone tier unknown" per Decision #21 None convention.
+    timing_context: TimingContext | None = None
 
     recent_candles: tuple[Candle, ...] = Field(default_factory=tuple)
 

@@ -18,6 +18,12 @@ Direction-respecting trade arithmetic (validator enforces, never gates emit):
 Quality flags follow the project-wide None convention (Decision #21 +
 ``feedback_quality_flag_none_convention``): None == "layer 缺失 / 未知 pending
 backfill", NOT False. Consumer compares with ``is True`` / ``is False``.
+
+Model-specific quality flags (per W1-01 §17.4 isolation directive + W2-08
+``EntryModelProtocol`` v1 spec §3.2 / §4) live on ``Setup.specific_flags``
+as a discriminated-union sub-model. v1 currently materialises
+``UnicornSpecificFlags`` (Unicorn detector); other 7 entry models migrate
+in their own EXEC issues.
 """
 
 from __future__ import annotations
@@ -25,7 +31,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Any
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -33,6 +39,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from ..core import SetupModel
 from ..data_pipeline.models import Timeframe
 from ..market_structure.models import Direction, EntityRef, PriceZone
+from ..time_engine.models import KillzoneTier
 
 
 class SetupState(StrEnum):
@@ -69,9 +76,11 @@ class SetupQualityFlags(BaseModel):
         True  → quality good
         False → quality poor (still emits, downstream may downweight)
 
-    Model-specific fields (overlap_size_ticks for Unicorn,
-    entered_at_sweet_spot for OTE) live here rather than per-model subclasses
-    to keep Setup serializable as one shape.
+    OTE-specific fields (``dealing_range_clear`` / ``entered_at_sweet_spot``)
+    and the legacy ``overlap_size_ticks`` (still consumed by OTE detector
+    pre-migration) remain here for back-compat until OTE migrates to
+    ``OTESpecificFlags`` (W2-08 spec §3.2 follow-up). Unicorn-specific
+    fields have already moved to ``UnicornSpecificFlags`` (W1-01 directive).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -86,15 +95,69 @@ class SetupQualityFlags(BaseModel):
     # Bias-derived
     htf_narrative_clear: bool | None = None  # daily_bias.confidence >= threshold
 
-    # OTE-specific
+    # OTE-specific (pre-migration; W2-08 §3.2 follow-up moves these)
     dealing_range_clear: bool | None = None
     entered_at_sweet_spot: bool | None = None
-
-    # Unicorn-specific
-    overlap_size_ticks: int | None = None
+    overlap_size_ticks: int | None = None  # OTE retains; Unicorn moved to UnicornSpecificFlags
 
     # Liquidity proximity
     near_dol: bool | None = None
+
+
+class UnicornSpecificFlags(BaseModel):
+    """Unicorn-specific quality flags (per W2-08 spec §4.1 + INN-170 v1 extensions).
+
+    SOP source: ``knowledge/sops/entry/unicorn.yaml``. Three-valued logic
+    (Decision #21 + project None convention):
+        None  → corresponding input layer not provided / atom missing
+        True  → quality good
+        False → quality poor (still emits — soft confluence only)
+
+    v1 extensions (INN-170 wave-3): four soft-confluence flags fed by
+    upstream Inducement (W1-04) / TimeEngine (W2-01) / SmtDivergence
+    (W2-06) / HTFPDAOverlap (W1-05) detectors. None of these gate ARMED
+    formation — Breaker∩FVG geometric overlap is still the only emit
+    trigger. ConfluenceEngine integration (W3-01) consumes these via the
+    deciding-layer score only, not the entry-model trigger path.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    model_name: Literal[SetupModel.UNICORN] = SetupModel.UNICORN
+
+    # Geometry — overlap zone size (per unicorn.yaml step 6 + min_overlap_ticks)
+    overlap_size_ticks: int | None = None  # >=0; None when computation unavailable
+
+    # Pre-formation event confluence (v0 helpers; per unicorn.yaml steps 2/3/5)
+    had_recent_sweep: bool | None = None  # CLASSIFIED LiquiditySweep w/ had_reversal in lookback
+    had_recent_mss: bool | None = None  # MSS event matching direction in lookback
+    had_recent_displacement: bool | None = None  # Displacement matching direction in lookback
+
+    # Breaker confirmation (pass-through of BreakerBlock.mss_confirmed)
+    breaker_mss_confirmed: bool | None = None
+
+    # v1 (INN-170) — Inducement (W1-04) confluence
+    prior_inducement_swept: bool | None = None  # SWEPT inducement in lookback before Breaker
+
+    # v1 (INN-170) — Killzone tier (W2-01 TimeEngine quality flag, no hard gate)
+    in_killzone_tier: KillzoneTier | None = None  # active KZ tier or None (dead zone / no input)
+
+    # v1 (INN-170) — SMT Divergence (W2-06) confluence
+    smt_divergence_present: bool | None = None  # SMT matching direction in lookback
+
+    # v1 (INN-170) — HTF PDA multi-TF overlap (W1-05) — entry zone inside overlap
+    at_htf_pda_overlap: bool | None = None  # ACTIVE overlap covering entry price
+
+
+SpecificFlags = Annotated[UnicornSpecificFlags, Field(discriminator="model_name")]
+"""Discriminated-union sub-model for ``Setup.specific_flags``.
+
+v1 carries only ``UnicornSpecificFlags`` because OTE / SilverBullet / etc.
+have not yet migrated to per-model specific-flag classes (per W2-08 spec §3.3
+and CCR-0012 — those EXECs are wave-3+). Adding a new ``<Model>SpecificFlags``
+extends this alias to a Pydantic v2 discriminated union over the new union
+arm; the discriminator field ``model_name`` is already locked on every member.
+"""
 
 
 class Setup(BaseModel):
@@ -129,6 +192,31 @@ class Setup(BaseModel):
     supporting_atom_refs: dict[str, UUID]
     quality_flags: SetupQualityFlags
     explain: list[str] = Field(min_length=1)
+
+    # v1 (per W2-08 spec §3.3 + CCR-0012) — model-specific quality sub-model.
+    # None for legacy / pre-migration callers; populated by v1 detectors
+    # (Unicorn first; OTE / others migrate via their own EXEC).
+    specific_flags: SpecificFlags | None = None
+
+    @model_validator(mode="after")
+    def _validate_specific_flags_discriminator(self) -> Setup:
+        """Layer 3 fail-closed enforcement (per W2-08 spec §3.4).
+
+        Pydantic v2 discriminated union (Layer 2) only checks that the
+        attached sub-model has a known ``model_name``; it does NOT verify
+        that ``specific_flags.model_name`` matches ``Setup.model_name``.
+        We add the cross-field check here so ``Setup(model_name=OTE,
+        specific_flags=UnicornSpecificFlags(...))`` cannot be constructed —
+        cross-model leakage is rejected at the frozen-ledger boundary.
+        """
+        if self.specific_flags is None:
+            return self
+        if self.specific_flags.model_name != self.model_name:
+            raise ValueError(
+                f"Setup.specific_flags.model_name {self.specific_flags.model_name} "
+                f"!= Setup.model_name {self.model_name} — discriminator mismatch"
+            )
+        return self
 
     @model_validator(mode="after")
     def _validate_trade_arithmetic(self) -> Setup:
@@ -204,6 +292,9 @@ class Setup(BaseModel):
             "state": self.state.value,
             "explain": list(self.explain),
             "supporting": {k: str(v) for k, v in self.supporting_atom_refs.items()},
+            "specific_flags": (
+                None if self.specific_flags is None else self.specific_flags.model_dump(mode="json")
+            ),
         }
 
 

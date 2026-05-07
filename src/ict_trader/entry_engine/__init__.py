@@ -23,7 +23,14 @@ from importlib import import_module
 from typing import Any
 
 from ..core import SetupModel
-from .models import Setup, SetupQualityFlags, SetupState, TradeCandidate
+from .models import (
+    Setup,
+    SetupQualityFlags,
+    SetupState,
+    SpecificFlags,
+    TradeCandidate,
+    UnicornSpecificFlags,
+)
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "AtomSnapshot": (".base", "AtomSnapshot"),
@@ -55,7 +62,9 @@ __all__ = [
     "SetupModel",
     "SetupQualityFlags",
     "SetupState",
+    "SpecificFlags",
     "TradeCandidate",
     "UnicornEntryConfig",
     "UnicornEntryDetector",
+    "UnicornSpecificFlags",
 ]

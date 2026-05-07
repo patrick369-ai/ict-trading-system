@@ -1,42 +1,73 @@
-"""Unicorn Entry Model — v0 (Sprint 3.3.A).
+"""Unicorn Entry Model — v1 (M2 INN-170 wave-3).
 
 ICT Unicorn = Breaker Block + FVG geometric overlap, retested as entry zone.
 
 SOP source: ``knowledge/sops/entry/unicorn.yaml`` (7-step detection_sequence).
 ICT canonical: ICT 5 Entry Models p10-15 + Advanced ICT Concepts Ch 22.
 
-v0 contract (per Patrick 2026-04-29 lock — Sprint 3.3 ARMED-only emit):
-    Trigger (the geometry that warrants emit):
-        1. ``BreakerBlock`` (state ∈ {FORMED, TESTED}) in bias direction
-        2. ``FVG`` (state == ACTIVE) in bias direction
-        3. Geometric overlap [max(bottom), min(top)] ≥ ``min_overlap_ticks``
+v0 contract (Patrick 2026-04-29 lock — Sprint 3.3 ARMED-only emit) is
+preserved verbatim: ARMED triggers iff Breaker∩FVG geometric overlap ≥
+``min_overlap_ticks`` in the bias direction. v1 adds **soft confluence
+quality flags only** — none of the new flags gates ARMED formation
+(Patrick 弹性原则).
 
-    Quality flags (Decision #21 — never gate emit):
-        - ``had_recent_sweep``: a CLASSIFIED LiquiditySweep with had_reversal=True
-          fired in the lookback window before Breaker formed
-        - ``had_recent_mss``: an MSS StructureEvent in matching direction fired
-          in the lookback window before Breaker formed
-        - ``had_recent_displacement``: a Displacement in matching direction fired
-          in the lookback window before Breaker formed
-        - ``breaker_mss_confirmed``: pass-through of BreakerBlock.mss_confirmed
-        - ``htf_narrative_clear``: bias.confidence ≥ ``min_bias_confidence``
-        - ``near_dol``: distance to bias.draw_on_liquidity_target within
-          ``near_dol_atr_multiple`` * overlap_size_ticks (heuristic until ATR ships)
+v1 additions (per W1-01 directive + W2-08 EntryModelProtocol spec §3 / §4):
 
-    Trade arithmetic:
-        - ``entry_price`` = overlap CE = (overlap_high + overlap_low) / 2
-        - ``sl_price``    = overlap_extreme +/- sl_buffer_ticks
-        - ``tp1_price``   = nearest opposing LiquidityPool / EqualLevels (None
-                            when no opposing structure exists)
-        - ``tp2_price``   = bias.draw_on_liquidity_target when on protective
-                            side, else entry +/- fallback_rr * risk
+    - Model-specific quality fields move from ``SetupQualityFlags`` into
+      ``UnicornSpecificFlags`` (per W2-08 spec §3.2 / §4.1). The generic
+      ``SetupQualityFlags`` keeps only universal fields (bias_aligned,
+      htf_narrative_clear, near_dol, killzone, news_blackout).
 
-    NOT in v0 (留 v1):
-        - SOP step 7 LTF CISD trigger judgement (we emit ARMED, downstream
-          Order Engine evaluates trigger)
-        - State-machine evolution (TRIGGERED / EXPIRED / INVALIDATED)
-        - max_sl_points clamp (Phase 10 risk gate)
-        - news_blackout / killzone hard gate (time engine + news adapter ship later)
+    - Four new soft-confluence flags on ``UnicornSpecificFlags`` populated
+      from ``AtomSnapshot``:
+
+        * ``prior_inducement_swept`` — a SWEPT ``Inducement`` matching the
+          setup direction lies inside the lookback window before
+          ``BreakerBlock.formed_ts``. None when no Inducement layer fed.
+        * ``in_killzone_tier`` — pass-through of
+          ``snapshot.timing_context.in_killzone`` (``KillzoneTier`` or
+          None). None when no ``TimingContext`` provided. NOT a gate —
+          any KZ tier or no tier still emits.
+        * ``smt_divergence_present`` — a ``SMTDivergence`` matching the
+          setup direction lies in the lookback window before
+          ``BreakerBlock.formed_ts``. None when no SMT layer fed.
+        * ``at_htf_pda_overlap`` — an ACTIVE ``HTFPDAOverlap`` covers the
+          computed entry price. None when no overlap layer fed.
+
+    - ARMED state machine, geometric trigger, trade arithmetic (entry / SL
+      / TP1 / TP2), and supporting-atom-ref discipline are unchanged.
+
+Quality flags (Decision #21 — never gate emit):
+    - ``had_recent_sweep``: CLASSIFIED LiquiditySweep with had_reversal=True
+      in the lookback window before Breaker formed
+    - ``had_recent_mss``: MSS StructureEvent in matching direction in
+      lookback window before Breaker formed
+    - ``had_recent_displacement``: Displacement in matching direction in
+      lookback window before Breaker formed
+    - ``breaker_mss_confirmed``: pass-through of BreakerBlock.mss_confirmed
+    - ``htf_narrative_clear``: bias.confidence ≥ ``min_bias_confidence``
+    - ``near_dol``: distance to bias.draw_on_liquidity_target within
+      ``near_dol_overlap_multiple`` * overlap_size_ticks (heuristic until
+      ATR ships)
+    - v1: ``prior_inducement_swept`` / ``in_killzone_tier`` /
+      ``smt_divergence_present`` / ``at_htf_pda_overlap`` (see above)
+
+Trade arithmetic (unchanged from v0):
+    - ``entry_price`` = overlap CE = (overlap_high + overlap_low) / 2
+    - ``sl_price``    = overlap_extreme +/- sl_buffer_ticks
+    - ``tp1_price``   = nearest opposing LiquidityPool / EqualLevels (None
+                        when no opposing structure exists)
+    - ``tp2_price``   = bias.draw_on_liquidity_target when on protective
+                        side, else entry +/- fallback_rr * risk
+
+NOT in v1 (留 v2 / 后续 EXEC):
+    - SOP step 7 LTF CISD trigger judgement (we emit ARMED, downstream
+      Order Engine evaluates trigger)
+    - State-machine evolution (TRIGGERED / EXPIRED / INVALIDATED)
+    - max_sl_points clamp (Phase 10 risk gate)
+    - ConfluenceEngine integration (W3-01 EXEC consumes ``specific_flags``
+      via the deciding-layer score, not the entry-model trigger path)
+    - Killzone hard gate (Patrick lock — soft confluence only)
 """
 
 from __future__ import annotations
@@ -56,16 +87,22 @@ from ..pda_engine.models import (
     EqualLevelsState,
     FVGDirection,
     FVGState,
+    HTFPDAOverlap,
+    HTFPDAOverlapState,
+    Inducement,
+    InducementState,
     LiquidityPool,
     LiquidityPoolState,
     LiquiditySweep,
     LiquiditySweepState,
+    SMTDivergence,
     StructureEvent,
     StructureEventState,
     StructureEventType,
 )
+from ..time_engine.models import KillzoneTier
 from .base import AtomSnapshot, EntryDetectorError
-from .models import Setup, SetupModel, SetupQualityFlags
+from .models import Setup, SetupModel, SetupQualityFlags, UnicornSpecificFlags
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,6 +271,22 @@ class UnicornEntryDetector:
         if had_disp is True:
             explain.append("Step 3 confluence: had_recent_displacement=True")
 
+        prior_inducement_swept = self._prior_inducement_swept(snapshot, target_dir, breaker)
+        smt_divergence_present = self._smt_divergence_present(snapshot, target_dir, breaker)
+        at_htf_pda_overlap = self._at_htf_pda_overlap(snapshot, entry)
+        in_killzone_tier = (
+            snapshot.timing_context.in_killzone if snapshot.timing_context is not None else None
+        )
+
+        if prior_inducement_swept is True:
+            explain.append("v1 confluence: prior_inducement_swept=True")
+        if smt_divergence_present is True:
+            explain.append("v1 confluence: smt_divergence_present=True")
+        if at_htf_pda_overlap is True:
+            explain.append("v1 confluence: at_htf_pda_overlap=True")
+        if in_killzone_tier is not None:
+            explain.append(f"v1 confluence: in_killzone_tier={in_killzone_tier.value}")
+
         near_dol_flag = self._near_dol_flag(
             entry=entry,
             overlap_ticks=overlap_ticks,
@@ -243,8 +296,19 @@ class UnicornEntryDetector:
         quality = SetupQualityFlags(
             bias_aligned=True,
             htf_narrative_clear=bias.confidence >= self._cfg.min_bias_confidence,
-            overlap_size_ticks=overlap_ticks,
             near_dol=near_dol_flag,
+        )
+
+        specific = UnicornSpecificFlags(
+            overlap_size_ticks=overlap_ticks,
+            had_recent_sweep=had_sweep,
+            had_recent_mss=had_mss,
+            had_recent_displacement=had_disp,
+            breaker_mss_confirmed=breaker.mss_confirmed,
+            prior_inducement_swept=prior_inducement_swept,
+            in_killzone_tier=in_killzone_tier,
+            smt_divergence_present=smt_divergence_present,
+            at_htf_pda_overlap=at_htf_pda_overlap,
         )
 
         refs: dict[str, UUID] = {"breaker": breaker.id, "fvg": fvg.id}
@@ -252,6 +316,12 @@ class UnicornEntryDetector:
             refs["sweep"] = _last_relevant_sweep_id(snapshot, target_dir, breaker)
         if had_mss is True:
             refs["mss"] = _last_relevant_mss_id(snapshot, target_dir, breaker)
+        if prior_inducement_swept is True:
+            refs["inducement"] = _last_relevant_inducement_id(snapshot, target_dir, breaker)
+        if smt_divergence_present is True:
+            refs["smt_divergence"] = _last_relevant_smt_id(snapshot, target_dir, breaker)
+        if at_htf_pda_overlap is True:
+            refs["htf_pda_overlap"] = _enclosing_htf_pda_overlap_id(snapshot, entry)
 
         return Setup(
             model_name=SetupModel.UNICORN,
@@ -265,6 +335,7 @@ class UnicornEntryDetector:
             tp2_price=tp2,
             supporting_atom_refs=refs,
             quality_flags=quality,
+            specific_flags=specific,
             explain=explain,
         )
 
@@ -382,6 +453,82 @@ class UnicornEntryDetector:
         any_disp = any(snapshot.displacements)
         return False if any_disp else None
 
+    def _prior_inducement_swept(
+        self,
+        snapshot: AtomSnapshot,
+        target_dir: FVGDirection,
+        breaker: BreakerBlock,
+    ) -> bool | None:
+        """v1 quality flag — was a directional Inducement swept before Breaker formed?
+
+        Three-valued (Decision #21):
+            None  — no Inducement layer fed into the snapshot
+            True  — at least one SWEPT Inducement matching ``target_dir`` has
+                    its sweep ts (or minor swing ts when SWEPT) inside the
+                    lookback window before ``breaker.formed_ts``
+            False — Inducements exist but none match (wrong direction, not
+                    SWEPT, or outside the lookback)
+        """
+        if not snapshot.inducements:
+            return None
+        for ind in snapshot.inducements:
+            if ind.direction != target_dir:
+                continue
+            if ind.state != InducementState.SWEPT:
+                continue
+            sweep_ts = ind.swept_ts if ind.swept_ts is not None else ind.minor_swing_ts
+            if _within_lookback(sweep_ts, breaker.formed_ts, self._cfg.confluence_lookback_minutes):
+                return True
+        return False
+
+    def _smt_divergence_present(
+        self,
+        snapshot: AtomSnapshot,
+        target_dir: FVGDirection,
+        breaker: BreakerBlock,
+    ) -> bool | None:
+        """v1 quality flag — does an SMT Divergence point at the same direction?
+
+        Soft confluence: PENDING and CONFIRMED both count (CONFIRMED is the
+        ideal anchor; PENDING still telegraphs intermarket asymmetry that
+        downstream scoring may weigh). Three-valued:
+            None  — no SMT layer fed
+            True  — at least one matching-direction SMT in the lookback
+            False — SMT atoms exist but none match
+        """
+        if not snapshot.smt_divergences:
+            return None
+        for smt in snapshot.smt_divergences:
+            if smt.direction != target_dir:
+                continue
+            anchor_ts = smt.confirmed_ts if smt.confirmed_ts is not None else smt.primary_swing_b_ts
+            if _within_lookback(
+                anchor_ts, breaker.formed_ts, self._cfg.confluence_lookback_minutes
+            ):
+                return True
+        return False
+
+    def _at_htf_pda_overlap(
+        self,
+        snapshot: AtomSnapshot,
+        entry: Decimal,
+    ) -> bool | None:
+        """v1 quality flag — does the entry price sit inside an active overlap?
+
+        Three-valued:
+            None  — no HTF PDA overlap layer fed
+            True  — at least one ACTIVE overlap covers ``entry`` (inclusive)
+            False — overlaps exist but none cover the entry price
+        """
+        if not snapshot.htf_pda_overlaps:
+            return None
+        for ov in snapshot.htf_pda_overlaps:
+            if ov.state != HTFPDAOverlapState.ACTIVE:
+                continue
+            if ov.price_zone.bottom <= entry <= ov.price_zone.top:
+                return True
+        return False
+
     def _near_dol_flag(
         self,
         *,
@@ -479,8 +626,84 @@ def _last_relevant_mss_id(
     return relevant[0].id
 
 
+def _last_relevant_inducement_id(
+    snapshot: AtomSnapshot,
+    target_dir: FVGDirection,
+    breaker: BreakerBlock,
+) -> UUID:
+    """Most-recent SWEPT inducement matching direction inside the lookback."""
+    relevant: list[Inducement] = [
+        ind
+        for ind in snapshot.inducements
+        if ind.direction == target_dir
+        and ind.state == InducementState.SWEPT
+        and _within_lookback(
+            ind.swept_ts if ind.swept_ts is not None else ind.minor_swing_ts,
+            breaker.formed_ts,
+            60,
+        )
+    ]
+    relevant.sort(
+        key=lambda ind: ind.swept_ts if ind.swept_ts is not None else ind.minor_swing_ts,
+        reverse=True,
+    )
+    return relevant[0].id
+
+
+def _last_relevant_smt_id(
+    snapshot: AtomSnapshot,
+    target_dir: FVGDirection,
+    breaker: BreakerBlock,
+) -> UUID:
+    """Most-recent matching-direction SMT inside the lookback (CONFIRMED preferred)."""
+    relevant: list[SMTDivergence] = [
+        smt
+        for smt in snapshot.smt_divergences
+        if smt.direction == target_dir
+        and _within_lookback(
+            smt.confirmed_ts if smt.confirmed_ts is not None else smt.primary_swing_b_ts,
+            breaker.formed_ts,
+            60,
+        )
+    ]
+    relevant.sort(
+        key=lambda smt: (
+            smt.confirmed_ts is not None,
+            smt.confirmed_ts if smt.confirmed_ts is not None else smt.primary_swing_b_ts,
+        ),
+        reverse=True,
+    )
+    return relevant[0].id
+
+
+def _enclosing_htf_pda_overlap_id(
+    snapshot: AtomSnapshot,
+    entry: Decimal,
+) -> UUID:
+    """First ACTIVE overlap covering ``entry`` (deterministic per snapshot order)."""
+    for ov in snapshot.htf_pda_overlaps:
+        if ov.state != HTFPDAOverlapState.ACTIVE:
+            continue
+        if ov.price_zone.bottom <= entry <= ov.price_zone.top:
+            return ov.id
+    raise EntryDetectorError(
+        "no enclosing ACTIVE HTFPDAOverlap for entry — caller invariant broken"
+    )
+
+
 __all__ = ["UnicornEntryConfig", "UnicornEntryDetector"]
 
 
 # Re-export for convenience (so detector module owns its dependency surface).
-_ = (Displacement, StructureEvent, LiquiditySweep, LiquidityPool, EqualLevels, FVG, BreakerBlock)
+_ = (
+    Displacement,
+    StructureEvent,
+    LiquiditySweep,
+    LiquidityPool,
+    EqualLevels,
+    FVG,
+    BreakerBlock,
+    HTFPDAOverlap,
+    Inducement,
+    KillzoneTier,
+)
