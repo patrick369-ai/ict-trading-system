@@ -17,17 +17,24 @@ in through their respective spec loaders' ``!env`` tags.
 
 from __future__ import annotations
 
+import logging
 import os
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ict_trader.notification.config import (
+    FeishuChannelConfig,
+    NotificationConfig,
+)
 from ict_trader.scheduler.config import ScheduleConfig, SystemContext
 from ict_trader.storage.config import StorageConfig
 
 LogFormatLiteral = Literal["json", "text"]
+
+_logger = logging.getLogger(__name__)
 
 
 class RuntimeConfig(BaseModel):
@@ -44,6 +51,15 @@ class RuntimeConfig(BaseModel):
     git_commit: str | None = None
     build_time: datetime | None = None
     config_dir: Path
+    # ``notification`` / ``feishu`` are loaded from ``config/notification.yaml``
+    # at boot.  ``None`` means "no notification.yaml present, env vars unset,
+    # or yaml validation failed" — the daemon proceeds without the worker
+    # (graceful degradation per cli_layer_contract.md §1.2.10).  ``feishu``
+    # is exposed alongside ``notification.feishu`` so the call sites in
+    # ``_try_build_notification_worker`` can probe the field directly without
+    # walking the nested config (M2 INN-196 Bug 4).
+    notification: NotificationConfig | None = None
+    feishu: FeishuChannelConfig | None = None
 
 
 def _resolve_log_format(value: str | None) -> LogFormatLiteral:
@@ -116,6 +132,8 @@ def load_runtime_config(config_dir: str | Path) -> RuntimeConfig:
     git_commit = os.environ.get("ICT_GIT_COMMIT") or None
     build_time = _resolve_build_time(os.environ.get("ICT_BUILD_TIME"))
 
+    notification, feishu = _try_load_notification_config(cfg_path)
+
     return RuntimeConfig(
         storage=storage,
         schedule=schedule,
@@ -126,7 +144,41 @@ def load_runtime_config(config_dir: str | Path) -> RuntimeConfig:
         git_commit=git_commit,
         build_time=build_time,
         config_dir=cfg_path,
+        notification=notification,
+        feishu=feishu,
     )
+
+
+def _try_load_notification_config(
+    cfg_path: Path,
+) -> tuple[NotificationConfig | None, FeishuChannelConfig | None]:
+    """Load ``notification.yaml`` if present and valid; otherwise return ``(None, None)``.
+
+    Notification config is optional at boot — the daemon must still come up
+    when ``FEISHU_BOT_WEBHOOK`` is unset (dev / smoke runs) or when the
+    notification yaml itself is missing / malformed.  We surface the
+    validation result via a structured warning so operators can spot a real
+    misconfiguration without the daemon refusing to start.
+    """
+
+    notification_yaml = cfg_path / "notification.yaml"
+    if not notification_yaml.exists():
+        _logger.info(
+            "notification_yaml_missing path=%s — daemon will skip queue worker",
+            notification_yaml,
+        )
+        return None, None
+    try:
+        notification = NotificationConfig.from_yaml(notification_yaml)
+    except (ValidationError, ValueError) as exc:
+        _logger.warning(
+            "notification_yaml_invalid path=%s reason=%s — daemon will skip "
+            "queue worker (graceful degradation per spec §1.2.10)",
+            notification_yaml,
+            exc.__class__.__name__,
+        )
+        return None, None
+    return notification, notification.feishu
 
 
 __all__ = ["RuntimeConfig", "load_runtime_config"]

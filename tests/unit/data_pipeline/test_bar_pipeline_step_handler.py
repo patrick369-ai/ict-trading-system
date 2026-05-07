@@ -337,17 +337,28 @@ def _stage_counts(rows: list[AuditLogEntry]) -> dict[str, int]:
 
 @pytest.mark.asyncio
 async def test_warmup_skips_detection_and_emits_warmup_audit() -> None:
-    """Below the warmup threshold the handler emits exactly one detector row."""
+    """Below the warmup threshold the handler emits the entry-point row + a warmup row.
+
+    INN-196 Bug 3: every bar drives one ``stage='detection'`` ``outcome='entered'``
+    row before any branching so PG operators have direct evidence the daemon
+    invoked the handler.  The warmup row is still emitted so the existing
+    lineage survives.
+    """
 
     handler, rows = _make_handler(
         config=BarPipelineStepHandlerConfig(min_bars_for_detection=5),
     )
     await handler(_step(_candle(minute=0)))
 
-    assert len(rows) == 1
-    assert rows[0].stage == "detector"
-    assert rows[0].outcome == "warming_up"
-    assert rows[0].context["bars_buffered"] == 1
+    detection_entered = [
+        r for r in rows if r.stage == "detection" and r.outcome == "entered"
+    ]
+    warmup_rows = [
+        r for r in rows if r.stage == "detector" and r.outcome == "warming_up"
+    ]
+    assert len(detection_entered) == 1
+    assert len(warmup_rows) == 1
+    assert warmup_rows[0].context["bars_buffered"] == 1
 
 
 @pytest.mark.asyncio
@@ -439,7 +450,13 @@ async def test_correlation_id_is_per_bar_and_threads_through_stages() -> None:
 
 @pytest.mark.asyncio
 async def test_handler_skips_bars_for_other_symbols() -> None:
-    """Bars belonging to a different instrument must be ignored cleanly."""
+    """Bars belonging to a different instrument must be ignored cleanly.
+
+    INN-196 Bug 3: even on a symbol-mismatch we still emit the
+    ``stage='detection'`` envelope (one ``entered`` row, one
+    ``symbol_skipped`` row) so PG records that the handler ran for the
+    bar — but no detector / setup / bias / confluence rows fire.
+    """
 
     handler, rows = _make_handler()
     other_candle = Candle(
@@ -454,7 +471,11 @@ async def test_handler_skips_bars_for_other_symbols() -> None:
         is_closed=True,
     )
     await handler(_step(other_candle))
-    assert rows == []
+    stages = {row.stage for row in rows}
+    assert stages == {"detection"}
+    outcomes = {(row.stage, row.outcome) for row in rows}
+    assert ("detection", "entered") in outcomes
+    assert ("detection", "symbol_skipped") in outcomes
 
 
 @pytest.mark.asyncio
@@ -484,6 +505,53 @@ async def test_state_machine_transitions_emit_entry_fill_audit() -> None:
     assert any(row.stage == "entry" and row.outcome == "triggered" for row in rows)
     assert any(row.stage == "fill" and row.outcome == "filled" for row in rows)
     assert any(row.stage == "risk" for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_inn196_first_call_emits_detection_entered_row() -> None:
+    """INN-196 Bug 3: every bar drives a stage='detection' outcome='entered'
+    row before any branching so PG operators can confirm the daemon
+    actually invoked the handler.  Required by PM verify SQL.
+    """
+
+    handler, rows = _make_handler()
+    await handler(_step(_candle(minute=0)))
+
+    detection_entered = [
+        r for r in rows if r.stage == "detection" and r.outcome == "entered"
+    ]
+    assert len(detection_entered) == 1
+    ctx = detection_entered[0].context
+    assert ctx["symbol"] == SYMBOL
+    assert ctx["expected_symbol"] == SYMBOL
+    assert ctx["sequence"] == 0
+
+
+@pytest.mark.asyncio
+async def test_inn196_detection_entered_emitted_even_when_broker_feed_fails() -> None:
+    """A broker.feed_bar exception must NOT swallow the entry-point row,
+    and must itself produce a stage='detection' outcome='broker_feed_failed'
+    audit row so the PG trace is observable.
+    """
+
+    class _BrokenBroker(PaperSimBrokerAdapter):
+        def feed_bar(self, _candle: Candle) -> None:  # type: ignore[override]
+            raise RuntimeError("broker simulation failed")
+
+    handler, rows = _make_handler(
+        broker=_BrokenBroker(BrokerInstrumentRegistry.default_micro_futures()),
+    )
+    await handler(_step(_candle(minute=0)))
+    await handler(_step(_candle(minute=1)))
+
+    entered = [r for r in rows if r.stage == "detection" and r.outcome == "entered"]
+    feed_failed = [
+        r for r in rows
+        if r.stage == "detection" and r.outcome == "broker_feed_failed"
+    ]
+    assert len(entered) == 2
+    assert len(feed_failed) == 2
+    assert all(r.failure_reason for r in feed_failed)
 
 
 @pytest.mark.asyncio
