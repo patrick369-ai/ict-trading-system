@@ -1,4 +1,4 @@
-"""OTE (Optimal Trade Entry) Model — v0 (Sprint 3.3.B).
+"""OTE (Optimal Trade Entry) Model — v1 (M2 INN-171 wave-3).
 
 ICT OTE = retracement into 62%-79% Fib of a swing leg, validated by an
 inside-zone FVG / OB at the 70.5% golden pocket.
@@ -7,42 +7,70 @@ SOP source: ``knowledge/sops/entry/ote.yaml`` (6-step detection_sequence).
 ICT canonical: ICT 5 Entry Models p20-24 + cpm_01 70.5% authoritative entry.
 Fib bounds locked at [0.62, 0.79] per conflicts.md #024.
 
-v0 contract (per Patrick 2026-04-29 lock — Sprint 3.3 ARMED-only emit):
-    Trigger (the geometry that warrants emit):
-        1. ``OTEZone`` (state == ACTIVE) in bias direction
-        2. ``FVG`` (state == ACTIVE) OR ``OrderBlock`` (state in {ACTIVE,
-           TESTED}) overlaps the OTE zone (require_fvg_or_ob_confluence per
-           SOP yaml)
+v0 contract (Patrick 2026-04-29 lock — Sprint 3.3 ARMED-only emit) is
+preserved verbatim: ARMED triggers iff active OTEZone in bias direction
+overlaps ≥ ``min_zone_overlap_ticks`` of an active FVG / OB. v1 adds
+**soft confluence quality flags only** — none of the new flags gates
+ARMED formation (Patrick 弹性原则).
 
-    Quality flags (Decision #21 — never gate emit):
-        - ``dol_clear``: bias.draw_on_liquidity_target is not None (SOP step 1
-          is "must" but Decision #21 demotes quality to non-blocking — DOL
-          missing only means tp2 falls back to RR)
-        - ``htf_narrative_clear``: bias.confidence ≥ ``min_bias_confidence``
-        - ``dealing_range_clear``: True when an active OTEZone exists
-          (OTEZone implies a complete swing-leg pair, which IS the dealing
-          range; v1 may add explicit DealingRange atom)
-        - ``had_recent_mss``: a same-direction MSS event in the lookback
-          window after OTE leg formed (SOP step 2 displacement-shift evidence)
-        - ``had_recent_sweep``: opposite-direction LiquiditySweep with
-          had_reversal=True in the lookback before OTE leg_end_ts
-        - ``entered_at_sweet_spot``: None at ARMED emit (v1 backfills True
-          when actual fill price hit the 70.5% level within tolerance)
-        - ``near_dol``: distance from entry to bias.DOL within heuristic
+v1 additions (per W1-01 directive + W2-08 EntryModelProtocol spec §3 / §4):
 
-    Trade arithmetic:
-        - ``entry_price`` = OTEZone.sweet_spot_price (0.705 cpm_01 lock)
-        - ``sl_price``    = leg_start_price ± sl_buffer_ticks
-                            (1.0 Fib extreme — beyond invalidation)
-        - ``tp1_price``   = nearest opposing LiquidityPool / EqualLevels
-        - ``tp2_price``   = bias.DOL on protective side, else fallback RR
+    - Model-specific quality fields move from ``SetupQualityFlags`` into
+      ``OTESpecificFlags`` (per W2-08 spec §3.2 / §4.1 + W1-01 §17.4).
+      ``SetupQualityFlags`` keeps only universal fields (bias_aligned,
+      htf_narrative_clear, near_dol, killzone, news_blackout) — OTE no
+      longer populates ``overlap_size_ticks`` / ``dealing_range_clear`` /
+      ``entered_at_sweet_spot`` on the generic shape.
 
-    NOT in v0 (留 v1):
-        - SOP step 5 explicit "enter with narrative" wait-for-tap (we emit
-          ARMED, downstream judges fill)
-        - State-machine TRIGGERED / EXPIRED / INVALIDATED transitions
-        - Killzone / news hard gate (time engine + news adapter ship later)
-        - Explicit DealingRange atom (OTEZone implies it for v0)
+    - Four new soft-confluence flags on ``OTESpecificFlags`` populated
+      from ``AtomSnapshot``:
+
+        * ``prior_inducement_swept`` — a SWEPT ``Inducement`` matching
+          the setup direction lies inside the lookback window before
+          ``OTEZone.leg_end_ts``. None when no Inducement layer fed.
+        * ``in_killzone_tier`` — pass-through of
+          ``snapshot.timing_context.in_killzone`` (``KillzoneTier`` or
+          None). None when no ``TimingContext`` provided. NOT a gate —
+          any KZ tier or no tier still emits.
+        * ``smt_divergence_present`` — a ``SMTDivergence`` matching the
+          setup direction is anchored in the lookback window before
+          ``OTEZone.leg_end_ts``. None when no SMT layer fed.
+        * ``at_htf_pda_overlap`` — an ACTIVE ``HTFPDAOverlap`` covers
+          the OTE sweet-spot entry price. None when no overlap layer fed.
+
+    - ARMED state machine, geometric trigger (OTEZone ∩ FVG/OB overlap),
+      trade arithmetic (entry / SL / TP1 / TP2), and supporting-atom-ref
+      discipline are unchanged.
+
+Quality flags (Decision #21 — never gate emit):
+    - ``had_recent_mss``: a same-direction MSS event in the lookback
+      window after OTE leg formed (SOP step 2 displacement-shift evidence)
+    - ``had_recent_sweep``: opposite-direction LiquiditySweep with
+      had_reversal=True before OTE leg_start_ts
+    - ``htf_narrative_clear``: bias.confidence ≥ ``min_bias_confidence``
+    - ``dealing_range_clear``: True when an active OTEZone exists (OTEZone
+      implies a complete swing-leg pair, which IS the dealing range)
+    - ``entered_at_sweet_spot``: None at ARMED emit (v1+ backfills True/False
+      when actual fill price hit 0.705 within tolerance)
+    - ``near_dol``: distance from entry to bias.DOL within heuristic
+    - v1: ``prior_inducement_swept`` / ``in_killzone_tier`` /
+      ``smt_divergence_present`` / ``at_htf_pda_overlap`` (see above)
+
+Trade arithmetic (unchanged from v0):
+    - ``entry_price`` = OTEZone.sweet_spot_price (0.705 cpm_01 lock)
+    - ``sl_price``    = leg_start_price ± sl_buffer_ticks
+                        (1.0 Fib extreme — beyond invalidation)
+    - ``tp1_price``   = nearest opposing LiquidityPool / EqualLevels
+    - ``tp2_price``   = bias.DOL on protective side, else fallback RR
+
+NOT in v1 (留 v2 / 后续 EXEC):
+    - SOP step 5 explicit "enter with narrative" wait-for-tap (we emit
+      ARMED, downstream judges fill)
+    - State-machine TRIGGERED / EXPIRED / INVALIDATED transitions
+    - Killzone / news hard gate (Patrick lock — soft confluence only)
+    - Explicit DealingRange atom (OTEZone implies it)
+    - ConfluenceEngine integration (W3-01 EXEC consumes ``specific_flags``
+      via the deciding-layer score, not the entry-model trigger path)
 """
 
 from __future__ import annotations
@@ -56,17 +84,21 @@ from ..pda_engine.models import (
     FVG,
     FVGDirection,
     FVGState,
+    HTFPDAOverlapState,
+    Inducement,
+    InducementState,
     LiquidityPoolState,
     LiquiditySweepState,
     OBState,
     OrderBlock,
     OTEZone,
     OTEZoneState,
+    SMTDivergence,
     StructureEventState,
     StructureEventType,
 )
 from .base import AtomSnapshot, EntryDetectorError
-from .models import Setup, SetupModel, SetupQualityFlags
+from .models import OTESpecificFlags, Setup, SetupModel, SetupQualityFlags
 from .unicorn import (
     _BIAS_TO_DIRECTION,
     _dol_on_protective_side,
@@ -242,27 +274,46 @@ class OTEEntryDetector:
         if had_sweep is True:
             explain.append("Pre-leg confluence: had_recent_sweep=True (Stop Hunt)")
 
-        dol = bias.draw_on_liquidity_target
-        near_dol_flag: bool | None = None
-        if dol is not None:
-            zone_size = ote.top - ote.bottom
-            threshold = (
-                zone_size
-                * Decimal(self._cfg.near_dol_overlap_multiple)
-                / Decimal(self._cfg.sl_buffer_ticks)
-                if zone_size > 0
-                else Decimal(0)
-            )
-            near_dol_flag = abs(dol - entry) <= max(threshold, Decimal("1"))
+        prior_inducement_swept = self._prior_inducement_swept(snapshot, target_dir, ote)
+        smt_divergence_present = self._smt_divergence_present(snapshot, target_dir, ote)
+        at_htf_pda_overlap = self._at_htf_pda_overlap(snapshot, entry)
+        in_killzone_tier = (
+            snapshot.timing_context.in_killzone if snapshot.timing_context is not None else None
+        )
+
+        if prior_inducement_swept is True:
+            explain.append("v1 confluence: prior_inducement_swept=True")
+        if smt_divergence_present is True:
+            explain.append("v1 confluence: smt_divergence_present=True")
+        if at_htf_pda_overlap is True:
+            explain.append("v1 confluence: at_htf_pda_overlap=True")
+        if in_killzone_tier is not None:
+            explain.append(f"v1 confluence: in_killzone_tier={in_killzone_tier.value}")
+
+        near_dol_flag = self._near_dol_flag(
+            entry=entry,
+            ote=ote,
+            bias=bias,
+        )
 
         zone_size_ticks = int((ote.top - ote.bottom) / self._cfg.tick_size)
 
         quality = SetupQualityFlags(
             bias_aligned=True,
             htf_narrative_clear=bias.confidence >= self._cfg.min_bias_confidence,
-            dealing_range_clear=True,  # OTEZone presence implies a swing-leg
-            overlap_size_ticks=zone_size_ticks,
             near_dol=near_dol_flag,
+        )
+
+        specific = OTESpecificFlags(
+            overlap_size_ticks=zone_size_ticks,
+            dealing_range_clear=True,  # OTEZone presence implies a swing-leg
+            entered_at_sweet_spot=None,  # backfilled at fill time (v1+ Order Engine)
+            had_recent_sweep=had_sweep,
+            had_recent_mss=had_mss,
+            prior_inducement_swept=prior_inducement_swept,
+            in_killzone_tier=in_killzone_tier,
+            smt_divergence_present=smt_divergence_present,
+            at_htf_pda_overlap=at_htf_pda_overlap,
         )
 
         refs: dict[str, UUID] = {"ote_zone": ote.id, confluence_kind: confluence_atom.id}
@@ -270,6 +321,12 @@ class OTEEntryDetector:
             refs["mss"] = self._last_relevant_mss_id(snapshot, target_dir, ote)
         if had_sweep is True:
             refs["sweep"] = self._last_relevant_sweep_id(snapshot, target_dir, ote)
+        if prior_inducement_swept is True:
+            refs["inducement"] = self._last_relevant_inducement_id(snapshot, target_dir, ote)
+        if smt_divergence_present is True:
+            refs["smt_divergence"] = self._last_relevant_smt_id(snapshot, target_dir, ote)
+        if at_htf_pda_overlap is True:
+            refs["htf_pda_overlap"] = self._enclosing_htf_pda_overlap_id(snapshot, entry)
 
         return Setup(
             model_name=SetupModel.OTE,
@@ -283,6 +340,7 @@ class OTEEntryDetector:
             tp2_price=tp2,
             supporting_atom_refs=refs,
             quality_flags=quality,
+            specific_flags=specific,
             explain=explain,
         )
 
@@ -376,6 +434,107 @@ class OTEEntryDetector:
         )
         return False if any_sweep else None
 
+    def _prior_inducement_swept(
+        self,
+        snapshot: AtomSnapshot,
+        target_dir: FVGDirection,
+        ote: OTEZone,
+    ) -> bool | None:
+        """v1 quality flag — was a directional Inducement swept before the OTE
+        leg completed?
+
+        Three-valued (Decision #21):
+            None  — no Inducement layer fed into the snapshot
+            True  — at least one SWEPT Inducement matching ``target_dir`` has
+                    its sweep ts (or minor swing ts when SWEPT) inside the
+                    lookback window before ``ote.leg_end_ts``
+            False — Inducements exist but none match (wrong direction, not
+                    SWEPT, or outside the lookback)
+        """
+        if not snapshot.inducements:
+            return None
+        for ind in snapshot.inducements:
+            if ind.direction != target_dir:
+                continue
+            if ind.state != InducementState.SWEPT:
+                continue
+            sweep_ts = ind.swept_ts if ind.swept_ts is not None else ind.minor_swing_ts
+            if _within_lookback(
+                sweep_ts, ote.leg_end_ts, self._cfg.confluence_lookback_minutes
+            ):
+                return True
+        return False
+
+    def _smt_divergence_present(
+        self,
+        snapshot: AtomSnapshot,
+        target_dir: FVGDirection,
+        ote: OTEZone,
+    ) -> bool | None:
+        """v1 quality flag — does an SMT Divergence point at the same direction?
+
+        Soft confluence: PENDING and CONFIRMED both count (CONFIRMED is the
+        ideal anchor; PENDING still telegraphs intermarket asymmetry that
+        downstream scoring may weigh). Three-valued:
+            None  — no SMT layer fed
+            True  — at least one matching-direction SMT in the lookback
+            False — SMT atoms exist but none match
+        """
+        if not snapshot.smt_divergences:
+            return None
+        for smt in snapshot.smt_divergences:
+            if smt.direction != target_dir:
+                continue
+            anchor_ts = (
+                smt.confirmed_ts if smt.confirmed_ts is not None else smt.primary_swing_b_ts
+            )
+            if _within_lookback(
+                anchor_ts, ote.leg_end_ts, self._cfg.confluence_lookback_minutes
+            ):
+                return True
+        return False
+
+    def _at_htf_pda_overlap(
+        self,
+        snapshot: AtomSnapshot,
+        entry: Decimal,
+    ) -> bool | None:
+        """v1 quality flag — does the entry price sit inside an active overlap?
+
+        Three-valued:
+            None  — no HTF PDA overlap layer fed
+            True  — at least one ACTIVE overlap covers ``entry`` (inclusive)
+            False — overlaps exist but none cover the entry price
+        """
+        if not snapshot.htf_pda_overlaps:
+            return None
+        for ov in snapshot.htf_pda_overlaps:
+            if ov.state != HTFPDAOverlapState.ACTIVE:
+                continue
+            if ov.price_zone.bottom <= entry <= ov.price_zone.top:
+                return True
+        return False
+
+    def _near_dol_flag(
+        self,
+        *,
+        entry: Decimal,
+        ote: OTEZone,
+        bias: DailyBiasOutput,
+    ) -> bool | None:
+        dol = bias.draw_on_liquidity_target
+        if dol is None:
+            return None
+        zone_size = ote.top - ote.bottom
+        threshold = (
+            zone_size
+            * Decimal(self._cfg.near_dol_overlap_multiple)
+            / Decimal(self._cfg.sl_buffer_ticks)
+            if zone_size > 0
+            else Decimal(0)
+        )
+        return abs(dol - entry) <= max(threshold, Decimal("1"))
+
     def _last_relevant_mss_id(
         self,
         snapshot: AtomSnapshot,
@@ -410,6 +569,68 @@ class OTEEntryDetector:
         ]
         relevant.sort(key=lambda s: s.swept_ts, reverse=True)
         return relevant[0].id
+
+    def _last_relevant_inducement_id(
+        self,
+        snapshot: AtomSnapshot,
+        target_dir: FVGDirection,
+        ote: OTEZone,
+    ) -> UUID:
+        relevant: list[Inducement] = [
+            ind
+            for ind in snapshot.inducements
+            if ind.direction == target_dir
+            and ind.state == InducementState.SWEPT
+            and _within_lookback(
+                ind.swept_ts if ind.swept_ts is not None else ind.minor_swing_ts,
+                ote.leg_end_ts,
+                self._cfg.confluence_lookback_minutes,
+            )
+        ]
+        relevant.sort(
+            key=lambda ind: ind.swept_ts if ind.swept_ts is not None else ind.minor_swing_ts,
+            reverse=True,
+        )
+        return relevant[0].id
+
+    def _last_relevant_smt_id(
+        self,
+        snapshot: AtomSnapshot,
+        target_dir: FVGDirection,
+        ote: OTEZone,
+    ) -> UUID:
+        relevant: list[SMTDivergence] = [
+            smt
+            for smt in snapshot.smt_divergences
+            if smt.direction == target_dir
+            and _within_lookback(
+                smt.confirmed_ts if smt.confirmed_ts is not None else smt.primary_swing_b_ts,
+                ote.leg_end_ts,
+                self._cfg.confluence_lookback_minutes,
+            )
+        ]
+        relevant.sort(
+            key=lambda smt: (
+                smt.confirmed_ts is not None,
+                smt.confirmed_ts if smt.confirmed_ts is not None else smt.primary_swing_b_ts,
+            ),
+            reverse=True,
+        )
+        return relevant[0].id
+
+    def _enclosing_htf_pda_overlap_id(
+        self,
+        snapshot: AtomSnapshot,
+        entry: Decimal,
+    ) -> UUID:
+        for ov in snapshot.htf_pda_overlaps:
+            if ov.state != HTFPDAOverlapState.ACTIVE:
+                continue
+            if ov.price_zone.bottom <= entry <= ov.price_zone.top:
+                return ov.id
+        raise EntryDetectorError(
+            "no enclosing ACTIVE HTFPDAOverlap for entry — caller invariant broken"
+        )
 
 
 __all__ = ["OTEEntryConfig", "OTEEntryDetector"]
