@@ -159,25 +159,49 @@ _WEEKDAY_PROFILE_BY_WEEKDAY: dict[WeekdayEnum, WeekdayProfile] = {
 }
 
 
+class SessionEnum(StrEnum):
+    """Session label (spec §5.2 / §6.1).
+
+    Co-located in this module until B2 EXEC implements
+    ``bias_engine/session.py`` — see module docstring "SessionSummary
+    co-location note" for the cross-module contract.
+    """
+
+    ASIA = "Asia"
+    LONDON = "London"
+    NY_AM = "NY_AM"
+    NY_PM = "NY_PM"
+
+
 # ---------------------------------------------------------------------------
-# Input sub-models — re-imported from session.py (B4 EXEC merge fix-up,
-# 2026-05-07)
-#
-# B3 EXEC originally co-located ``SessionEnum`` / ``SessionSummary``
-# here per the module-level "SessionSummary co-location note" docstring,
-# which planned for B2 EXEC (session.py) to import from this module
-# when B2 landed. INN-161 (B2 EXEC) instead defined the canonical pair
-# in ``session.py`` first; INN-163 (B4 EXEC, this module) folds the
-# duplicate definitions back to ``session``'s canonical class identities
-# so ``IntradayBiasInput.london_session_summary`` accepts the same
-# ``SessionSummary`` Pydantic class that ``SessionBiasInput`` uses
-# (otherwise package-level ``bias_engine.SessionSummary`` re-exports
-# get a class-identity mismatch and downstream callers / tests break).
-# Both class shapes were already structurally identical (same fields,
-# same enum values), so this is a behaviour-preserving consolidation.
+# Input sub-models
 # ---------------------------------------------------------------------------
 
-from .session import SessionEnum, SessionSummary  # noqa: E402
+
+class SessionSummary(BaseModel):
+    """Compact summary of a previous session (spec §5.2).
+
+    Co-located here per the module docstring — see "SessionSummary
+    co-location note". The Pydantic shape is the canonical one B2
+    (Session Bias engine) and B3 (this engine) both consume.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    session: SessionEnum
+    high: Decimal
+    low: Decimal
+    open: Decimal
+    close: Decimal
+    closed_at: datetime
+    swept_liquidity: list[str] = Field(default_factory=list)
+    """Tags such as ``["BSL", "EQH"]`` — pre-detected by
+    ``liquidity_engine``; trust them, do not re-derive from candles."""
+    notable_structure: list[str] = Field(default_factory=list)
+    """Tags such as ``["MSS_bullish", "DISPLACEMENT_bullish",
+    "CISD_bearish"]`` — pre-detected by structure_engine /
+    pda_engine; trust them, do not re-derive from candles."""
+
 
 # ---------------------------------------------------------------------------
 # Output model
