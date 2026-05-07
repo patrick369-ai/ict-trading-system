@@ -81,6 +81,20 @@ class _MockUvicornServer:
             self._tracker.record(f"{self._name}.serve_stop")
 
 
+class _MockDeadManLoop:
+    def __init__(self, tracker: _SequenceTracker) -> None:
+        self._tracker = tracker
+        self.is_running = False
+
+    async def start(self) -> None:
+        self._tracker.record("dead_man.start")
+        self.is_running = True
+
+    async def stop(self) -> None:
+        self._tracker.record("dead_man.stop")
+        self.is_running = False
+
+
 @pytest.fixture
 def tracker() -> _SequenceTracker:
     return _SequenceTracker()
@@ -95,6 +109,7 @@ def components(tracker: _SequenceTracker) -> DaemonComponents:
         bar_pipeline_runner=None,
         metrics_server=_MockUvicornServer(tracker, "metrics"),
         health_server=_MockUvicornServer(tracker, "health"),
+        dead_man_loop=_MockDeadManLoop(tracker),
     )
 
 
@@ -145,6 +160,7 @@ async def test_run_daemon_storage_unhealthy_raises_startup_error(
         bar_pipeline_runner=components.bar_pipeline_runner,
         metrics_server=components.metrics_server,
         health_server=components.health_server,
+        dead_man_loop=components.dead_man_loop,
     )
     shutdown_event = asyncio.Event()
     with pytest.raises(StartupError, match="storage healthcheck"):
@@ -188,6 +204,7 @@ async def test_run_daemon_handles_missing_notification_worker(
         bar_pipeline_runner=None,
         metrics_server=components.metrics_server,
         health_server=components.health_server,
+        dead_man_loop=components.dead_man_loop,
     )
     shutdown_event = asyncio.Event()
 

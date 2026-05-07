@@ -75,31 +75,23 @@ class _DeadManHeartbeatLoopProtocol(Protocol):
 
 @asynccontextmanager
 async def dead_man_lifespan(
-    loop: _DeadManHeartbeatLoopProtocol | None,
-    *,
-    optional: bool = True,
-) -> AsyncIterator[_DeadManHeartbeatLoopProtocol | None]:
+    loop: _DeadManHeartbeatLoopProtocol,
+) -> AsyncIterator[_DeadManHeartbeatLoopProtocol]:
     """Drive the dead-man heartbeat loop alongside the daemon main loop.
 
     The R2 INN-174 hard-gate: when the heartbeat stops advancing or the
     storage layer reports unhealthy, the loop calls ``broker.flatten_all``
-    and signals the daemon ``shutdown_event``. ``loop=None`` is the v0
-    bootstrap path (broker wiring still pending) and skips the lifespan
-    cleanly when ``optional=True`` so the daemon still boots while
-    INN-EXEC-Broker lands.
+    and signals the daemon ``shutdown_event``. The loop is a required
+    daemon component (constructed by ``paper_run.build_daemon_components``);
+    callers that need to skip it (unit-test mocks) should pass a
+    no-op loop with synchronous ``start()`` / ``stop()``.
     """
 
     if loop is None:
-        if not optional:
-            raise StartupError(
-                "dead-man heartbeat loop missing and optional=False",
-            )
-        logger.warning(
-            "dead_man_heartbeat_missing — daemon continuing without "
-            "client-side dead-man hard gate (R2 placeholder)",
+        raise StartupError(
+            "dead-man heartbeat loop is required; paper_run wires it via "
+            "build_daemon_components",
         )
-        yield None
-        return
     await loop.start()
     try:
         yield loop
@@ -189,18 +181,18 @@ async def notification_lifespan(
 async def bar_pipeline_lifespan(
     runner: Any | None = None,
 ) -> AsyncIterator[None]:
-    """v0 placeholder: bar pipeline runner wiring lands in a follow-up.
+    """Drive the bar pipeline runner alongside the daemon main loop.
 
-    The lifespan keeps a hook in the daemon startup sequence so the
-    future runner spec can wire ``await runner.start()`` /
-    ``await runner.shutdown()`` here without re-ordering the
-    ``AsyncExitStack`` in ``paper_run``.
+    Calls ``await runner.start()`` on entry and ``await runner.shutdown()``
+    on exit so the runner's background ``ClosedBarSource`` consumer
+    drains alongside the rest of the lifecycle. ``runner=None`` is the
+    no-source bootstrap path (e.g. CLI invoked without ``--replay`` and
+    no live broker WS yet) and is a clean no-op so the daemon still
+    boots — the runner-driven path is the canonical wiring once a
+    capture or live WS source is bound.
     """
 
     if runner is None:
-        logger.info(
-            "bar_pipeline_pending awaiting INN-bar-pipeline-consumer wiring",
-        )
         yield None
         return
     start = getattr(runner, "start", None)

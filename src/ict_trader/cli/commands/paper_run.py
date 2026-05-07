@@ -27,6 +27,8 @@ from typing import Any
 
 import typer
 
+from ict_trader.adapters.broker.instruments import BrokerInstrumentRegistry
+from ict_trader.adapters.broker.paper_sim import PaperSimBrokerAdapter
 from ict_trader.api import (
     BarPipelineHealth,
     DeadManHealth,
@@ -44,6 +46,17 @@ from ict_trader.cli.lifecycle import StartupError
 from ict_trader.cli.logging_bootstrap import bootstrap_logging
 from ict_trader.cli.signals import install_signal_handlers
 from ict_trader.data_pipeline.bar_pipeline_runner import BarPipelineRunner
+from ict_trader.data_pipeline.jsonl_candle_fetcher import JsonlCandleRangeFetcher
+from ict_trader.data_pipeline.recorded_live_source import (
+    AsFastAsPossiblePacing,
+    RecordedLiveCandleSource,
+    RecordedLiveReplayConfig,
+)
+from ict_trader.risk_engine.dead_man_switch import (
+    DeadManHeartbeatLoop,
+    DeadManSwitch,
+    DeadManSwitchConfig,
+)
 from ict_trader.scheduler.deps import SchedulerDeps
 from ict_trader.scheduler.service import AsyncIOSchedulerService
 from ict_trader.storage.health import (
@@ -60,14 +73,12 @@ logger = logging.getLogger("ict_trader.cli.paper_run")
 class DaemonComponents:
     """Pre-built handles passed into :func:`run_daemon`.
 
-    The CLI subcommand builds real instances; tests inject mocks.
     Storage / scheduler / notification / bar pipeline / dead-man /
     metrics_server / health_server map 1:1 onto the lifespans in
-    :mod:`ict_trader.cli.lifecycle`. ``dead_man_loop`` is optional in v0
-    because the broker adapter wiring is still pending (W1-06); once the
-    paper-sim broker lands the builder will construct it from
-    ``DeadManSwitch`` + ``BrokerAdapter`` and the lifespan starts the
-    background heartbeat task.
+    :mod:`ict_trader.cli.lifecycle`. Every component is constructed by
+    the daemon factory; tests inject mocks. ``notification_worker``
+    remains optional because spec §1.2.10 keeps the worker behind a
+    try-import while the queue worker batch is rolling out.
     """
 
     storage: Any
@@ -85,6 +96,7 @@ async def run_daemon(
     shutdown_event: asyncio.Event | None = None,
     install_signals: bool = True,
     fastapi_ready_timeout_seconds: float = 5.0,
+    duration_seconds: float | None = None,
 ) -> int:
     """Run the daemon until ``shutdown_event`` is set.
 
@@ -94,6 +106,11 @@ async def run_daemon(
     successful exit returns ``0``; startup failures bubble out as
     :class:`StartupError` to be mapped by the Typer callback to exit
     code ``1``.
+
+    ``duration_seconds`` lets callers (smoke tests, ``--duration``
+    flag) set an upper bound on the daemon run; the shutdown event is
+    flipped automatically once the budget elapses while still letting
+    SIGTERM trip earlier.
     """
 
     if shutdown_event is None:
@@ -116,10 +133,12 @@ async def run_daemon(
         await stack.enter_async_context(
             lifespan_mod.bar_pipeline_lifespan(components.bar_pipeline_runner)
         )
-        await stack.enter_async_context(
-            lifespan_mod.dead_man_lifespan(
-                components.dead_man_loop, optional=True
+        if components.dead_man_loop is None:
+            raise StartupError(
+                "dead_man_loop is required; build_daemon_components wires it",
             )
+        await stack.enter_async_context(
+            lifespan_mod.dead_man_lifespan(components.dead_man_loop)
         )
         await stack.enter_async_context(
             lifespan_mod.fastapi_servers_lifespan(
@@ -129,19 +148,44 @@ async def run_daemon(
             )
         )
         logger.info("paper_run_daemon_ready")
-        await shutdown_event.wait()
+        await _await_shutdown(shutdown_event, duration_seconds)
         logger.info("paper_run_shutdown_initiated")
     logger.info("paper_run_shutdown_complete")
     return 0
 
 
-def build_daemon_components(config: RuntimeConfig) -> DaemonComponents:
+async def _await_shutdown(
+    shutdown_event: asyncio.Event,
+    duration_seconds: float | None,
+) -> None:
+    if duration_seconds is None:
+        await shutdown_event.wait()
+        return
+    try:
+        await asyncio.wait_for(shutdown_event.wait(), timeout=duration_seconds)
+    except TimeoutError:
+        logger.info(
+            "paper_run_duration_elapsed seconds=%.1f", float(duration_seconds)
+        )
+        shutdown_event.set()
+
+
+def build_daemon_components(
+    config: RuntimeConfig,
+    *,
+    shutdown_event: asyncio.Event | None = None,
+    replay_path: Path | None = None,
+    started_at_utc: datetime | None = None,
+) -> DaemonComponents:
     """Build real daemon component handles from the runtime config.
 
     Kept module-level so the Typer callback can call it once and tests
-    can monkey-patch in mock builders. v0 wiring is intentionally
-    minimal — scheduler service and bar pipeline runner are placeholders
-    until INN-EXEC-S2 / INN-bar-pipeline-consumer land.
+    can monkey-patch in mock builders. ``shutdown_event`` is shared
+    with :func:`run_daemon` so the dead-man loop can flip the daemon's
+    shutdown signal when ``flatten_all`` fires. ``replay_path`` selects
+    the JSONL recorded-live capture the bar pipeline replays from when
+    set; otherwise the runner is wired up empty (live path arrives in a
+    follow-up broker-WS PR but uses the same lifecycle).
     """
 
     from ict_trader.storage.db import StorageEngine
@@ -150,14 +194,19 @@ def build_daemon_components(config: RuntimeConfig) -> DaemonComponents:
 
     scheduler = _build_scheduler_service(config, storage)
     notification_worker = _try_build_notification_worker(config, storage)
-    bar_pipeline_runner = _build_bar_pipeline_runner(config)
+    bar_pipeline_runner = _build_bar_pipeline_runner(config, replay_path=replay_path)
+    dead_man_loop = _build_dead_man_loop(
+        shutdown_event=shutdown_event,
+        started_at_utc=started_at_utc,
+    )
 
     health_deps = build_health_deps(
         storage=storage,
         scheduler=scheduler,
         notification_worker=notification_worker,
         bar_pipeline_runner=bar_pipeline_runner,
-        dead_man_loop=None,
+        dead_man_loop=dead_man_loop,
+        started_at_utc=started_at_utc,
     )
 
     metrics_server = make_uvicorn_server(
@@ -182,7 +231,7 @@ def build_daemon_components(config: RuntimeConfig) -> DaemonComponents:
         bar_pipeline_runner=bar_pipeline_runner,
         metrics_server=metrics_server,
         health_server=health_server,
-        dead_man_loop=None,
+        dead_man_loop=dead_man_loop,
     )
 
 
@@ -197,11 +246,11 @@ def build_health_deps(
 ) -> HealthDeps:
     """Wire daemon components into a :class:`HealthDeps` envelope.
 
-    The factory adapts the wide variety of component shapes the daemon
-    builds (real ``StorageEngine`` / placeholder scheduler / try-import
-    notification worker / pending bar pipeline / pending dead-man) onto
-    the typed getters consumed by :func:`render_health` without leaking
-    component internals into the API surface.
+    The factory adapts the real component shapes (``StorageEngine``,
+    APScheduler service, ``PgQueueWorker``, ``BarPipelineRunner``,
+    ``DeadManHeartbeatLoop``) onto the typed getters consumed by
+    :func:`render_health` without leaking component internals into the
+    API surface.
     """
 
     expected_alembic_head: str | None
@@ -284,8 +333,13 @@ def build_health_deps(
             return DeadManHealth(wired=False)
         running_attr = getattr(dead_man_loop, "is_running", None)
         running = bool(running_attr() if callable(running_attr) else running_attr)
-        last_heartbeat = getattr(dead_man_loop, "last_heartbeat_at", None)
-        stale = getattr(dead_man_loop, "stale_seconds", None)
+        switch = getattr(dead_man_loop, "_switch", None)
+        last_heartbeat = getattr(switch, "last_heartbeat_at", None)
+        stale: float | None = None
+        if last_heartbeat is not None:
+            stale = max(
+                0.0, (datetime.now(UTC) - last_heartbeat).total_seconds()
+            )
         return DeadManHealth(
             wired=True,
             running=running,
@@ -336,21 +390,73 @@ def _build_scheduler_service(
     )
 
 
-def _build_bar_pipeline_runner(_config: RuntimeConfig) -> BarPipelineRunner:
+def _build_bar_pipeline_runner(
+    _config: RuntimeConfig,
+    *,
+    replay_path: Path | None,
+) -> BarPipelineRunner:
     """Build the daemon's :class:`BarPipelineRunner` instance.
 
-    v0 wires the runner without an attached :class:`ClosedBarSource`:
-    paper-sim mode does not yet replay recorded captures inside the
-    long-running daemon (that integration lands in
-    INN-bar-pipeline-consumer). The runner is still a real instance
-    rather than ``None`` so the lifespan exercises ``start()`` /
-    ``shutdown()`` and the ``/health`` probe reports
-    ``wired=true`` + ``last_watermark=null`` instead of ``wired=false``,
-    matching CLI spec §6.5 ``bar_pipeline`` shape once the consumer
-    plug-in is registered.
+    ``replay_path`` selects the JSONL recorded-live capture the runner
+    consumes via :class:`RecordedLiveCandleSource` (§1.2.11 双数据源同
+    pipeline — the same runner contract serves the live broker WS
+    once that adapter lands). Falling back to ``source=None`` keeps
+    the daemon healthy in environments where no replay capture is
+    pinned, while still exercising the runner lifecycle.
     """
 
-    return BarPipelineRunner(source=None)
+    if replay_path is None:
+        return BarPipelineRunner(source=None)
+
+    fetcher = JsonlCandleRangeFetcher(replay_path)
+    summary = fetcher.summary()
+    replay_config = RecordedLiveReplayConfig(
+        source_id=summary.source_id,
+        symbol=summary.symbol,
+        timeframe=summary.timeframe,
+        start_ts=summary.longest_contiguous_start,
+        end_ts=summary.longest_contiguous_end,
+        pacing=AsFastAsPossiblePacing(),
+    )
+    source = RecordedLiveCandleSource(
+        config=replay_config,
+        candles_repo=fetcher,
+    )
+    logger.info(
+        "bar_pipeline_replay_wired path=%s symbol=%s timeframe=%s rows=%d range=[%s,%s]",
+        summary.path,
+        summary.symbol,
+        summary.timeframe.value,
+        summary.longest_contiguous_count,
+        summary.longest_contiguous_start.isoformat(),
+        summary.longest_contiguous_end.isoformat(),
+    )
+    return BarPipelineRunner(source=source)
+
+
+def _build_dead_man_loop(
+    *,
+    shutdown_event: asyncio.Event | None,
+    started_at_utc: datetime | None,
+) -> DeadManHeartbeatLoop:
+    """Construct the daemon's :class:`DeadManHeartbeatLoop`.
+
+    Wires :class:`DeadManSwitch` (W3-06 R2 #130) onto the in-process
+    :class:`PaperSimBrokerAdapter` so when the heartbeat stops
+    advancing or the storage layer reports unhealthy, the loop calls
+    ``broker.flatten_all`` and signals the daemon ``shutdown_event``.
+    """
+
+    started_at = started_at_utc or datetime.now(UTC)
+    switch_config = DeadManSwitchConfig()
+    switch = DeadManSwitch(switch_config, started_at=started_at)
+    broker = PaperSimBrokerAdapter(BrokerInstrumentRegistry.default_micro_futures())
+    event = shutdown_event or asyncio.Event()
+    return DeadManHeartbeatLoop(
+        switch=switch,
+        broker=broker,
+        shutdown_event=event,
+    )
 
 
 def _try_build_notification_worker(
@@ -404,6 +510,24 @@ def run(
         "--config-dir",
         help="Config directory containing system.yaml + schedule.yaml.",
     ),
+    replay_path: Path | None = typer.Option(
+        None,
+        "--replay",
+        help=(
+            "Optional JSONL recorded-live capture path. When set the bar "
+            "pipeline runner replays the capture instead of waiting for the "
+            "live broker WS feed (per spec §1.2.11)."
+        ),
+    ),
+    duration: float | None = typer.Option(
+        None,
+        "--duration",
+        help=(
+            "Optional run-time budget in seconds. When set the daemon flips "
+            "the shutdown event after the budget elapses; useful for smoke "
+            "tests and replay verification runs."
+        ),
+    ),
 ) -> None:
     """Run the production paper-trading daemon (single-process asyncio app).
 
@@ -422,20 +546,35 @@ def run(
     config = load_runtime_config(config_dir)
     bootstrap_logging(log_format=config.log_format)
     logger.info(
-        "paper_run_starting instrument=%s mode=%s config_dir=%s",
+        "paper_run_starting instrument=%s mode=%s config_dir=%s replay=%s duration=%s",
         instrument,
         mode,
         config.config_dir,
+        replay_path,
+        duration,
     )
 
+    started_at_utc = datetime.now(UTC)
+    shutdown_event = asyncio.Event()
     try:
-        components = build_daemon_components(config)
+        components = build_daemon_components(
+            config,
+            shutdown_event=shutdown_event,
+            replay_path=replay_path,
+            started_at_utc=started_at_utc,
+        )
     except Exception as exc:
         logger.exception("paper_run_component_build_failed")
         raise typer.Exit(code=1) from exc
 
     try:
-        exit_code = asyncio.run(run_daemon(components))
+        exit_code = asyncio.run(
+            run_daemon(
+                components,
+                shutdown_event=shutdown_event,
+                duration_seconds=duration,
+            )
+        )
     except StartupError as exc:
         logger.error("paper_run_startup_failed reason=%s", exc)
         raise typer.Exit(code=1) from exc
