@@ -21,8 +21,8 @@ backfill", NOT False. Consumer compares with ``is True`` / ``is False``.
 
 Model-specific quality flags (per W1-01 §17.4 isolation directive + W2-08
 ``EntryModelProtocol`` v1 spec §3.2 / §4) live on ``Setup.specific_flags``
-as a discriminated-union sub-model. v1 currently materialises
-``UnicornSpecificFlags`` (Unicorn detector); other 7 entry models migrate
+as a discriminated-union sub-model. v1 materialises ``UnicornSpecificFlags``
+(INN-170) and ``OTESpecificFlags`` (INN-171); other entry models migrate
 in their own EXEC issues.
 """
 
@@ -36,7 +36,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from ..core import SetupModel
+from ..core import SetupModel as SetupModel  # mypy: explicit re-export for downstream detectors
 from ..data_pipeline.models import Timeframe
 from ..market_structure.models import Direction, EntityRef, PriceZone
 from ..time_engine.models import KillzoneTier
@@ -76,11 +76,14 @@ class SetupQualityFlags(BaseModel):
         True  → quality good
         False → quality poor (still emits, downstream may downweight)
 
-    OTE-specific fields (``dealing_range_clear`` / ``entered_at_sweet_spot``)
-    and the legacy ``overlap_size_ticks`` (still consumed by OTE detector
-    pre-migration) remain here for back-compat until OTE migrates to
-    ``OTESpecificFlags`` (W2-08 spec §3.2 follow-up). Unicorn-specific
-    fields have already moved to ``UnicornSpecificFlags`` (W1-01 directive).
+    Model-specific fields (``dealing_range_clear`` / ``entered_at_sweet_spot`` /
+    ``overlap_size_ticks``) are kept on this generic shape for back-compat
+    with downstream ConfluenceEngine calculators / fixtures that still read
+    them directly (W3-01 wave-3+ migration tracks dropping these). Both
+    Unicorn (INN-170) and OTE (INN-171) detectors no longer populate them
+    here — the canonical location is now the per-model ``*SpecificFlags``
+    discriminated-union arm on ``Setup.specific_flags`` (per W1-01 §17.4
+    isolation directive + W2-08 spec §3.2 / §4).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -95,10 +98,12 @@ class SetupQualityFlags(BaseModel):
     # Bias-derived
     htf_narrative_clear: bool | None = None  # daily_bias.confidence >= threshold
 
-    # OTE-specific (pre-migration; W2-08 §3.2 follow-up moves these)
+    # Legacy model-specific carry-over fields (retained for ConfluenceEngine
+    # calculator back-compat; v1 detectors no longer populate — read from
+    # ``Setup.specific_flags`` instead — W1-01 isolation directive).
     dealing_range_clear: bool | None = None
     entered_at_sweet_spot: bool | None = None
-    overlap_size_ticks: int | None = None  # OTE retains; Unicorn moved to UnicornSpecificFlags
+    overlap_size_ticks: int | None = None
 
     # Liquidity proximity
     near_dol: bool | None = None
@@ -149,14 +154,72 @@ class UnicornSpecificFlags(BaseModel):
     at_htf_pda_overlap: bool | None = None  # ACTIVE overlap covering entry price
 
 
-SpecificFlags = Annotated[UnicornSpecificFlags, Field(discriminator="model_name")]
+class OTESpecificFlags(BaseModel):
+    """OTE-specific quality flags (per W2-08 spec §4.1 + INN-171 v1 extensions).
+
+    SOP source: ``knowledge/sops/entry/ote.yaml``. Three-valued logic
+    (Decision #21 + project None convention):
+        None  → corresponding input layer not provided / atom missing
+        True  → quality good
+        False → quality poor (still emits — soft confluence only)
+
+    v1 extensions (INN-171 wave-3): four soft-confluence flags fed by
+    upstream Inducement (W1-04) / TimeEngine (W2-01) / SmtDivergence
+    (W2-06) / HTFPDAOverlap (W1-05) detectors. None of these gate ARMED
+    formation — OTEZone (Fib 0.62..0.79) ∩ FVG/OB overlap is still the
+    only emit trigger. ConfluenceEngine integration (W3-01) consumes
+    these via the deciding-layer score only, not the entry-model trigger
+    path.
+
+    Pre-migration legacy carry-over: ``overlap_size_ticks`` /
+    ``dealing_range_clear`` / ``entered_at_sweet_spot`` move from
+    ``SetupQualityFlags`` to this per-model arm so the universal flags
+    shape stops carrying OTE-specific concepts (per W1-01 isolation).
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    model_name: Literal[SetupModel.OTE] = SetupModel.OTE
+
+    # Geometry — OTE zone size in ticks (per ote.yaml step 3 + tick_size).
+    # Replaces ``SetupQualityFlags.overlap_size_ticks`` for OTE detectors
+    # per W1-01 §17.4 isolation directive.
+    overlap_size_ticks: int | None = None  # >=0; None when computation unavailable
+
+    # Dealing-range / sweet-spot quality (legacy OTE flags, W1-01 isolation).
+    dealing_range_clear: bool | None = None  # OTEZone presence implies a swing-leg
+    entered_at_sweet_spot: bool | None = None  # backfilled True/False at fill time
+
+    # Pre/post-formation event confluence (v0 helpers; per ote.yaml steps 1/2).
+    had_recent_sweep: bool | None = None  # opposite-side CLASSIFIED sweep before leg_start
+    had_recent_mss: bool | None = None  # same-direction MSS in [leg_end_ts, snapshot_ts]
+
+    # v1 (INN-171) — Inducement (W1-04) confluence
+    prior_inducement_swept: bool | None = None  # SWEPT inducement in lookback before OTE leg
+
+    # v1 (INN-171) — Killzone tier (W2-01 TimeEngine quality flag, no hard gate)
+    in_killzone_tier: KillzoneTier | None = None  # active KZ tier or None (dead zone / no input)
+
+    # v1 (INN-171) — SMT Divergence (W2-06) confluence
+    smt_divergence_present: bool | None = None  # SMT matching direction in lookback
+
+    # v1 (INN-171) — HTF PDA multi-TF overlap (W1-05) — sweet-spot inside overlap
+    at_htf_pda_overlap: bool | None = None  # ACTIVE overlap covering entry price
+
+
+SpecificFlags = Annotated[
+    UnicornSpecificFlags | OTESpecificFlags,
+    Field(discriminator="model_name"),
+]
 """Discriminated-union sub-model for ``Setup.specific_flags``.
 
-v1 carries only ``UnicornSpecificFlags`` because OTE / SilverBullet / etc.
-have not yet migrated to per-model specific-flag classes (per W2-08 spec §3.3
-and CCR-0012 — those EXECs are wave-3+). Adding a new ``<Model>SpecificFlags``
-extends this alias to a Pydantic v2 discriminated union over the new union
-arm; the discriminator field ``model_name`` is already locked on every member.
+v1 carries ``UnicornSpecificFlags`` (INN-170) and ``OTESpecificFlags``
+(INN-171). SilverBullet / Judas / NWOG / OpeningRange / Reversal /
+Continuation migrate via their own EXEC issues (per W2-08 spec §3.3 +
+CCR-0012). Adding a new ``<Model>SpecificFlags`` extends this alias by
+appending a new union arm; the discriminator field ``model_name`` is
+already locked on every member so cross-model leakage is rejected at the
+Pydantic v2 union layer plus the explicit cross-field check on ``Setup``.
 """
 
 

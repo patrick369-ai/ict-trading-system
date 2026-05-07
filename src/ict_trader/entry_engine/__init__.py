@@ -24,6 +24,7 @@ from typing import Any
 
 from ..core import SetupModel
 from .models import (
+    OTESpecificFlags,
     Setup,
     SetupQualityFlags,
     SetupState,
@@ -58,6 +59,7 @@ __all__ = [
     "EntryDetectorProtocol",
     "OTEEntryConfig",
     "OTEEntryDetector",
+    "OTESpecificFlags",
     "Setup",
     "SetupModel",
     "SetupQualityFlags",
