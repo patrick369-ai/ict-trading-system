@@ -111,6 +111,46 @@ async def test_runner_invokes_step_handler() -> None:
 
 
 @pytest.mark.asyncio
+async def test_inn197_runner_emits_consuming_info_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """INN-197: ``_run_loop`` must emit ``bar_pipeline_runner_consuming`` and
+    ``bar_pipeline_runner_first_step`` info logs so the daemon log proves the
+    source iteration started (the original bug had no info log between
+    ``bar_pipeline_runner_starting`` and the first audit row, leaving PM
+    unable to tell whether the consumer was alive)."""
+
+    import logging as _logging
+
+    ts = datetime(2026, 5, 7, 13, 0, tzinfo=UTC)
+    source = _FakeSource([_build_step(0, ts), _build_step(1, ts.replace(minute=1))])
+    runner = BarPipelineRunner(source=source)
+
+    with caplog.at_level(
+        _logging.INFO, logger="ict_trader.data_pipeline.bar_pipeline_runner"
+    ):
+        await runner.start()
+        try:
+            for _ in range(50):
+                if runner.last_watermark is not None:
+                    break
+                await asyncio.sleep(0.01)
+        finally:
+            await runner.shutdown()
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert any(
+        "bar_pipeline_runner_starting" in m for m in messages
+    ), messages
+    assert any(
+        "bar_pipeline_runner_consuming" in m for m in messages
+    ), messages
+    assert any(
+        "bar_pipeline_runner_first_step" in m for m in messages
+    ), messages
+
+
+@pytest.mark.asyncio
 async def test_shutdown_cancels_pending_iteration() -> None:
     """Slow source must not block ``shutdown()`` indefinitely."""
 

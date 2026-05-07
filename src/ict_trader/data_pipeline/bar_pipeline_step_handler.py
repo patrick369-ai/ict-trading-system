@@ -131,6 +131,18 @@ _TIMEFRAME_TO_BIAS_BUCKET: dict[Timeframe, int] = {
 }
 
 
+# Throttle the per-bar ``bar_pipeline_step_handler_invoked`` info-level log
+# so an AsFastAsPossiblePacing replay doesn't push the
+# ``paper_run_daemon_ready`` marker out of the daemon log tail.  We always
+# emit on the first invocation (so PM sees the handler came online) and then
+# every Nth bar so the daemon log keeps proving liveness.  Tuned per the
+# INN-197 60s smoke harness: at the observed ~6 bars/s rate the chain runs
+# (real DeepSeek bias call + 15 atom detectors per bar), 50 lands ≥ 7 lines
+# per minute — comfortably above the issue's ``≥ 5`` floor while keeping
+# the daemon log tail under one bar's worth of activity per 5s window.
+_INVOKED_LOG_EVERY = 50
+
+
 # ---------------------------------------------------------------------------
 # MarketStructureDetectorPool — fan candle window into 15+ atom detectors
 # ---------------------------------------------------------------------------
@@ -339,6 +351,7 @@ class BarPipelineStepHandler:
         self._bias_cache = _BiasCache()
         self._known_setups: set[UUID] = set()
         self._candidate_id_by_setup: dict[UUID, UUID] = {}
+        self._invocation_count: int = 0
 
     # ------------------------------------------------------------------ #
     # BarPipelineRunner step contract                                     #
@@ -347,6 +360,27 @@ class BarPipelineStepHandler:
     async def __call__(self, step: ClosedBarSourceStep) -> None:
         candle = step.candle
         correlation_id = uuid4()
+
+        # INFO-level invocation log — required by INN-197 deeper-fix so the
+        # daemon log proves the handler is actually being invoked.  Throttled
+        # to first invocation + every ``_INVOKED_LOG_EVERY``-th bar so the
+        # daemon log doesn't overflow at AsFastAsPossiblePacing replay rates
+        # (1k+ bars / 60s).  The 60s smoke harness still sees ≥ 10 lines per
+        # minute under that pacing.
+        self._invocation_count += 1
+        if (
+            self._invocation_count == 1
+            or self._invocation_count % _INVOKED_LOG_EVERY == 0
+        ):
+            logger.info(
+                "bar_pipeline_step_handler_invoked correlation_id=%s "
+                "candle_ts=%s symbol=%s sequence=%d invocation_count=%d",
+                correlation_id,
+                candle.ts_utc.isoformat(),
+                candle.symbol,
+                step.sequence,
+                self._invocation_count,
+            )
 
         # Entry-point audit row — written *before* any conditional branch so
         # the PG ``audit_log`` records the fact that the daemon's bar pipeline
@@ -361,7 +395,7 @@ class BarPipelineStepHandler:
             subject_id=None,
             outcome="entered",
             correlation_id=correlation_id,
-            recorded_at=candle.ts_utc,
+            event_ts=candle.ts_utc,
             context={
                 "ts_utc": candle.ts_utc.isoformat(),
                 "symbol": candle.symbol,
@@ -382,7 +416,7 @@ class BarPipelineStepHandler:
                 subject_id=None,
                 outcome="symbol_skipped",
                 correlation_id=correlation_id,
-                recorded_at=candle.ts_utc,
+                event_ts=candle.ts_utc,
                 context={
                     "got_symbol": candle.symbol,
                     "want_symbol": self._symbol,
@@ -406,7 +440,7 @@ class BarPipelineStepHandler:
                 outcome="broker_feed_failed",
                 failure_reason=_short_reason(exc),
                 correlation_id=correlation_id,
-                recorded_at=candle.ts_utc,
+                event_ts=candle.ts_utc,
                 context={"ts_utc": candle.ts_utc.isoformat()},
             )
 
@@ -417,7 +451,7 @@ class BarPipelineStepHandler:
                 subject_id=None,
                 outcome="warming_up",
                 correlation_id=correlation_id,
-                recorded_at=candle.ts_utc,
+                event_ts=candle.ts_utc,
                 context={
                     "bars_buffered": len(self._bars),
                     "min_required": self._cfg.min_bars_for_detection,
@@ -438,7 +472,7 @@ class BarPipelineStepHandler:
                 outcome="failed",
                 failure_reason=_short_reason(exc),
                 correlation_id=correlation_id,
-                recorded_at=candle.ts_utc,
+                event_ts=candle.ts_utc,
                 context={"ts_utc": candle.ts_utc.isoformat()},
             )
             return
@@ -452,7 +486,7 @@ class BarPipelineStepHandler:
             subject_id=market_state.id,
             outcome="success",
             correlation_id=correlation_id,
-            recorded_at=candle.ts_utc,
+            event_ts=candle.ts_utc,
             context={
                 "ts_utc": candle.ts_utc.isoformat(),
                 "active_events": len(market_state.active_events),
@@ -474,16 +508,30 @@ class BarPipelineStepHandler:
             return
 
         # 4. Setup detection (Unicorn + OTE).
-        setups = self._run_entry_detectors(
+        setups, detector_failures = self._run_entry_detectors(
             atom_snapshot=atom_snapshot,
             bias=bias_output,
             correlation_id=correlation_id,
-            recorded_at=candle.ts_utc,
+            event_ts=candle.ts_utc,
         )
+        for detector_name, failure_reason in detector_failures:
+            await self._emit(
+                stage="setup",
+                subject_kind="entry_detector",
+                subject_id=None,
+                outcome="failed",
+                failure_reason=failure_reason,
+                correlation_id=correlation_id,
+                event_ts=candle.ts_utc,
+                context={
+                    "detector": detector_name,
+                    "ts_utc": candle.ts_utc.isoformat(),
+                },
+            )
         await self._emit_setup_audit(
             setups=setups,
             correlation_id=correlation_id,
-            recorded_at=candle.ts_utc,
+            event_ts=candle.ts_utc,
             atom_count=len(atom_snapshot.fvgs)
             + len(atom_snapshot.breakers)
             + len(atom_snapshot.order_blocks),
@@ -504,7 +552,7 @@ class BarPipelineStepHandler:
                 setup=setup,
                 score=score,
                 correlation_id=correlation_id,
-                recorded_at=candle.ts_utc,
+                event_ts=candle.ts_utc,
             )
         if not setups:
             await self._emit(
@@ -513,7 +561,7 @@ class BarPipelineStepHandler:
                 subject_id=None,
                 outcome="skipped_no_setup",
                 correlation_id=correlation_id,
-                recorded_at=candle.ts_utc,
+                event_ts=candle.ts_utc,
                 context={"ts_utc": candle.ts_utc.isoformat()},
             )
 
@@ -536,7 +584,7 @@ class BarPipelineStepHandler:
                 outcome="failed",
                 failure_reason=_short_reason(exc),
                 correlation_id=correlation_id,
-                recorded_at=candle.ts_utc,
+                event_ts=candle.ts_utc,
                 context={"ts_utc": candle.ts_utc.isoformat()},
             )
 
@@ -580,7 +628,7 @@ class BarPipelineStepHandler:
                 subject_id=None,
                 outcome="cache_hit",
                 correlation_id=correlation_id,
-                recorded_at=candle.ts_utc,
+                event_ts=candle.ts_utc,
                 context={
                     "trading_date": ny_date.isoformat(),
                     "bias_direction": self._bias_cache.output.bias_direction.value,
@@ -591,7 +639,9 @@ class BarPipelineStepHandler:
 
         bias_input = self._build_bias_input(candle)
         try:
-            output = await self._bias.run(bias_input)
+            output = await self._bias.run(
+                bias_input, correlation_id=correlation_id
+            )
         except Exception as exc:
             logger.exception("bar_pipeline_step_handler_bias_failed")
             await self._emit(
@@ -601,7 +651,7 @@ class BarPipelineStepHandler:
                 outcome="failed",
                 failure_reason=_short_reason(exc),
                 correlation_id=correlation_id,
-                recorded_at=candle.ts_utc,
+                event_ts=candle.ts_utc,
                 context={
                     "trading_date": ny_date.isoformat(),
                     "ts_utc": candle.ts_utc.isoformat(),
@@ -617,7 +667,7 @@ class BarPipelineStepHandler:
             outcome="warning" if output.warnings else "success",
             failure_reason="; ".join(output.warnings) if output.warnings else None,
             correlation_id=correlation_id,
-            recorded_at=candle.ts_utc,
+            event_ts=candle.ts_utc,
             context={
                 "trading_date": ny_date.isoformat(),
                 "bias_direction": output.bias_direction.value,
@@ -658,31 +708,41 @@ class BarPipelineStepHandler:
         atom_snapshot: AtomSnapshot,
         bias: DailyBiasOutput,
         correlation_id: UUID,
-        recorded_at: datetime,
-    ) -> list[Setup]:
-        """Run Unicorn + OTE detectors. Detector exceptions emit a failure row
-        but do not propagate (per project no-crash-on-detector-bug rule)."""
+        event_ts: datetime,
+    ) -> tuple[list[Setup], list[tuple[str, str]]]:
+        """Run Unicorn + OTE detectors.
 
-        del correlation_id, recorded_at  # diagnostics only — handled by caller emit
+        Returns a tuple of (setups, failures) where ``failures`` is a list of
+        ``(detector_name, short_reason)`` pairs the caller emits as
+        ``stage='setup' outcome='failed'`` audit rows.  Detector exceptions
+        do NOT propagate (per project no-crash-on-detector-bug rule), but
+        per INN-197 deeper-fix they MUST surface as audit rows so PG operators
+        see "detector throws -> failed" instead of an empty silent path.
+        """
+
+        del correlation_id, event_ts  # diagnostics only — caller emits audit rows
 
         unicorn_setups: list[Setup] = []
+        failures: list[tuple[str, str]] = []
         try:
             unicorn_setups = self._unicorn.detect(atom_snapshot, bias)
-        except Exception:
+        except Exception as exc:
             logger.exception("bar_pipeline_step_handler_unicorn_detect_failed")
+            failures.append(("unicorn", _short_reason(exc)))
         ote_setups: list[Setup] = []
         try:
             ote_setups = self._ote.detect(atom_snapshot, bias)
-        except Exception:
+        except Exception as exc:
             logger.exception("bar_pipeline_step_handler_ote_detect_failed")
-        return [*unicorn_setups, *ote_setups]
+            failures.append(("ote", _short_reason(exc)))
+        return [*unicorn_setups, *ote_setups], failures
 
     async def _emit_setup_audit(
         self,
         *,
         setups: list[Setup],
         correlation_id: UUID,
-        recorded_at: datetime,
+        event_ts: datetime,
         atom_count: int,
     ) -> None:
         if not setups:
@@ -692,9 +752,9 @@ class BarPipelineStepHandler:
                 subject_id=None,
                 outcome="no_match",
                 correlation_id=correlation_id,
-                recorded_at=recorded_at,
+                event_ts=event_ts,
                 context={
-                    "ts_utc": recorded_at.isoformat(),
+                    "ts_utc": event_ts.isoformat(),
                     "atom_count": atom_count,
                 },
             )
@@ -706,7 +766,7 @@ class BarPipelineStepHandler:
                 subject_id=setup.id,
                 outcome="armed",
                 correlation_id=correlation_id,
-                recorded_at=recorded_at,
+                event_ts=event_ts,
                 context={
                     "model_name": setup.model_name.value,
                     "direction": setup.direction.value,
@@ -760,7 +820,7 @@ class BarPipelineStepHandler:
         setup: Setup,
         score: ConfluenceScore | None,
         correlation_id: UUID,
-        recorded_at: datetime,
+        event_ts: datetime,
     ) -> None:
         if score is None:
             await self._emit(
@@ -769,10 +829,10 @@ class BarPipelineStepHandler:
                 subject_id=setup.id,
                 outcome="failed",
                 correlation_id=correlation_id,
-                recorded_at=recorded_at,
+                event_ts=event_ts,
                 context={
                     "model_name": setup.model_name.value,
-                    "ts_utc": recorded_at.isoformat(),
+                    "ts_utc": event_ts.isoformat(),
                 },
             )
             return
@@ -782,7 +842,7 @@ class BarPipelineStepHandler:
             subject_id=setup.id,
             outcome=score.outcome.value,
             correlation_id=correlation_id,
-            recorded_at=recorded_at,
+            event_ts=event_ts,
             context={
                 "model_name": setup.model_name.value,
                 "tier": score.tier.value,
@@ -825,7 +885,7 @@ class BarPipelineStepHandler:
                 subject_id=event.setup_id,
                 outcome="triggered",
                 correlation_id=correlation_id,
-                recorded_at=event.ts,
+                event_ts=event.ts,
                 context={
                     "from_state": event.from_state.value,
                     "to_state": event.to_state.value,
@@ -857,7 +917,7 @@ class BarPipelineStepHandler:
                 subject_id=event.setup_id,
                 outcome=event.to_state.value,
                 correlation_id=correlation_id,
-                recorded_at=event.ts,
+                event_ts=event.ts,
                 context={
                     "reason": event.reason.value,
                     "from_state": event.from_state.value,
@@ -889,7 +949,7 @@ class BarPipelineStepHandler:
                 subject_id=event.setup_id,
                 outcome="skipped_missing_inputs",
                 correlation_id=correlation_id,
-                recorded_at=event.ts,
+                event_ts=event.ts,
                 context={
                     "have_setup": setup is not None,
                     "have_score": confluence_score is not None,
@@ -910,7 +970,7 @@ class BarPipelineStepHandler:
                 outcome="failed",
                 failure_reason=_short_reason(exc),
                 correlation_id=correlation_id,
-                recorded_at=event.ts,
+                event_ts=event.ts,
                 context={"step": "account_state_provider"},
             )
             return
@@ -936,7 +996,7 @@ class BarPipelineStepHandler:
                 outcome="failed",
                 failure_reason=_short_reason(exc),
                 correlation_id=correlation_id,
-                recorded_at=event.ts,
+                event_ts=event.ts,
                 context={"step": "sizing_engine"},
             )
             return
@@ -959,7 +1019,7 @@ class BarPipelineStepHandler:
                 else "; ".join(risk_decision.notes)
             ),
             correlation_id=correlation_id,
-            recorded_at=event.ts,
+            event_ts=event.ts,
             context={
                 "candidate_id": str(candidate.id),
                 "position_size": str(risk_decision.position_size),
@@ -998,7 +1058,7 @@ class BarPipelineStepHandler:
                 outcome="failed",
                 failure_reason=_short_reason(exc),
                 correlation_id=correlation_id,
-                recorded_at=event.ts,
+                event_ts=event.ts,
                 context={"step": "broker.place_order"},
             )
             return
@@ -1014,7 +1074,7 @@ class BarPipelineStepHandler:
                 else (response.message or "broker_rejected")
             ),
             correlation_id=correlation_id,
-            recorded_at=event.ts,
+            event_ts=event.ts,
             context={
                 "side": order.side.value,
                 "qty": str(order.qty),
@@ -1031,7 +1091,7 @@ class BarPipelineStepHandler:
             subject_id=event.setup_id,
             outcome="filled",
             correlation_id=correlation_id,
-            recorded_at=event.ts,
+            event_ts=event.ts,
             context={
                 "fill_price": str(setup.entry_price),
                 "fill_qty": str(order.qty),
@@ -1051,10 +1111,24 @@ class BarPipelineStepHandler:
         subject_id: UUID | None,
         outcome: str,
         correlation_id: UUID,
-        recorded_at: datetime,
+        event_ts: datetime,
         context: dict[str, Any],
         failure_reason: str | None = None,
     ) -> None:
+        """Persist one ``audit_log`` row.
+
+        ``event_ts`` is the bar / transition's nominal time (the historical
+        candle ts when replaying recorded-live capture); we copy it into
+        ``context["bar_ts_utc"]`` so callers can correlate.  The persisted
+        :attr:`AuditLogEntry.recorded_at` is the **wall-clock now** at row
+        write — required so the PM verify SQL ``recorded_at >= NOW() - INTERVAL
+        '5 minutes'`` actually returns bar-driven rows during replay (matching
+        the convention the scheduler audit + ``llm_call_log`` writers already
+        follow; see INN-197 deeper-fix).
+        """
+
+        enriched_context = dict(context)
+        enriched_context.setdefault("bar_ts_utc", event_ts.isoformat())
         try:
             entry = AuditLogEntry(
                 stage=stage,
@@ -1062,9 +1136,9 @@ class BarPipelineStepHandler:
                 subject_id=subject_id,
                 outcome=outcome,
                 failure_reason=failure_reason,
-                context=context,
+                context=enriched_context,
                 correlation_id=correlation_id,
-                recorded_at=recorded_at,
+                recorded_at=datetime.now(UTC),
             )
         except Exception:
             logger.exception(
