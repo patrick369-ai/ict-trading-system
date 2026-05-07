@@ -88,6 +88,16 @@ class SchedulerDeps:
     daily_bias_runner: DailyBiasRunner | None = None
     position_manager: PositionManagerProtocol | None = None
 
+    # INN-189 promoted optional runners — each handler treats ``None`` as
+    # the documented "audit-only" fallback path (see the corresponding
+    # ``scheduler/jobs/<name>.py``). Real Protocol shapes will land with
+    # their owner engines (INN-bias-session / INN-trade-review /
+    # INN-llm-cost); until then ``Any | None`` keeps the deps envelope
+    # decoupled from the engine import graph.
+    session_bias_runner: Any | None = None
+    review_runner: Any | None = None
+    llm_cost_runner: Any | None = None
+
 
 def _rebuild_job_context_forward_refs() -> None:
     """Resolve the ``JobContext.deps`` ForwardRef once both modules are loaded.

@@ -1,6 +1,7 @@
 """Market data pipeline — models, DataSource, storage, aggregator."""
 
 from .aggregator import AggregationError, aggregate_batch, bucket_start, update_realtime
+from .bar_pipeline_runner import BarPipelineRunner, StepHandler
 from .models import Candle, CandleSeries, OHLCVQuery, Timeframe
 from .recorded_live_source import (
     AcceleratedPacing,
@@ -60,6 +61,7 @@ __all__ = [
     "AcceleratedPacing",
     "AggregationError",
     "AsFastAsPossiblePacing",
+    "BarPipelineRunner",
     "Candle",
     "CandleRangeFetcher",
     "CandleSeries",
@@ -98,6 +100,7 @@ __all__ = [
     "ReplayControl",
     "ReplayFixtureScenarioNotFoundError",
     "ReplayFixtureSourceError",
+    "StepHandler",
     "TVMCPDataSource",
     "Timeframe",
     "aggregate_batch",

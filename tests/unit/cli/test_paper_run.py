@@ -230,9 +230,23 @@ async def test_signal_handler_sets_shutdown_event(monkeypatch: pytest.MonkeyPatc
 
 
 def test_build_daemon_components_returns_handles(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``build_daemon_components`` produces handles even with placeholder scheduler."""
+    """``build_daemon_components`` wires real scheduler + bar pipeline runner."""
+
+    from ict_trader.scheduler.config import (
+        JobScheduleEntry,
+        ScheduleConfig,
+        SystemContext,
+        TriggerSpec,
+    )
+    from ict_trader.scheduler.service import AsyncIOSchedulerService
+
+    class _StubStorageConfig:
+        def sync_database_url(self) -> str:
+            return "postgresql+psycopg2://stub:stub@localhost:5432/stub"
 
     class _StubStorage:
+        config = _StubStorageConfig()
+
         @classmethod
         def from_config(cls, _cfg: Any) -> _StubStorage:
             return cls()
@@ -242,21 +256,46 @@ def test_build_daemon_components_returns_handles(monkeypatch: pytest.MonkeyPatch
             self.config = config
             self.should_exit = False
 
-    monkeypatch.setattr(
-        "ict_trader.storage.db.StorageEngine", _StubStorage
+    monkeypatch.setattr("ict_trader.storage.db.StorageEngine", _StubStorage)
+    monkeypatch.setattr("uvicorn.Server", _StubUvicornServer)
+
+    storage_cfg = _StubStorageConfig()
+    schedule = ScheduleConfig(
+        timezone="America/New_York",
+        jobs=(
+            JobScheduleEntry(
+                job_name="health_check",
+                trigger=TriggerSpec(
+                    kind="cron",
+                    cron_expressions=("* * * * *",),
+                    timezone="America/New_York",
+                ),
+                misfire_grace_time_seconds=30,
+                coalesce=False,
+                max_instances=1,
+            ),
+        ),
     )
-    monkeypatch.setattr(
-        "uvicorn.Server", _StubUvicornServer
-    )
+    system = SystemContext()
 
     class _StubConfig:
         def __init__(self) -> None:
-            self.storage = object()
+            self.storage = storage_cfg
+            self.schedule = schedule
+            self.system = system
             self.metrics_port = 19090
             self.health_port = 19091
 
-    components = paper_run.build_daemon_components(_StubConfig())  # type: ignore[arg-type]
-    assert components.storage is not None
-    assert components.scheduler is not None
-    assert components.metrics_server is not None
-    assert components.health_server is not None
+    AsyncIOSchedulerService._reset_for_test()
+    try:
+        components = paper_run.build_daemon_components(_StubConfig())  # type: ignore[arg-type]
+        assert components.storage is not None
+        assert components.scheduler is not None
+        assert components.metrics_server is not None
+        assert components.health_server is not None
+        # bar pipeline runner is now a real instance, not None.
+        assert components.bar_pipeline_runner is not None
+        assert hasattr(components.bar_pipeline_runner, "start")
+        assert hasattr(components.bar_pipeline_runner, "shutdown")
+    finally:
+        AsyncIOSchedulerService._reset_for_test()
