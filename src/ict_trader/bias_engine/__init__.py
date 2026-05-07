@@ -1,4 +1,4 @@
-"""Bias Engine — LLM-backed HTF / Daily / Session / Weekly / Intraday bias inference.
+"""Bias Engine — LLM-backed HTF / Daily / Session / Weekly / Intraday bias inference + NarrativeAggregator.
 
 Sprint 1.B v0 (2026-04-29):
     Daily Bias engine wired to ``adapters.llm.LLMClient``.
@@ -11,10 +11,16 @@ M2 INN-161 (2026-05-07):
     authoritative source.
 
 M2 INN-162 (2026-05-07):
-    Intraday Profile Bias engine added (B3 EXEC). Daily-engine common-base
-    migration (B4) follows in subsequent issues.
+    Intraday Profile Bias engine added (B3 EXEC).
+
+M2 INN-163 (2026-05-07):
+    NarrativeAggregator (B4 EXEC) — pure-function 4-tier convergence.
 """
 
+from .aggregator import (
+    AggregatorConfig,
+    NarrativeAggregator,
+)
 from .daily import (
     BiasDirection,
     DailyBiasEngine,
@@ -101,6 +107,7 @@ __all__ = [
     "WEEKLY_BIAS_MISSING_CONF_CAP",
     "WEEKLY_BIAS_MODEL_TIER",
     "WEEKLY_PROFILE_MISALIGNMENT_CONF_CAP",
+    "AggregatorConfig",
     "BiasDirection",
     "DailyBiasEngine",
     "DailyBiasInput",
@@ -115,6 +122,7 @@ __all__ = [
     "LiquidityPoolSnapshot",
     "MatchedDailyProfile",
     "MonthlyBiasReference",
+    "NarrativeAggregator",
     "NewsEvent",
     "OBSnapshot",
     "PivotDay",

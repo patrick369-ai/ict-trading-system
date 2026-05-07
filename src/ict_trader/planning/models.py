@@ -123,6 +123,47 @@ class RiskBudget(BaseModel):
         return value
 
 
+class DOLEntry(BaseModel):
+    """One Draw-on-Liquidity stack entry from a contributing bias engine.
+
+    Carried inside ``MarketNarrative.dol_hierarchy`` per CCR-0008 so
+    downstream risk / setup can iterate the HTF→LTF target stack
+    instead of only seeing the single ``MarketNarrative.draw_on_liquidity``
+    primary. Shape locked by ``docs/m2/bias_layer_contract.md`` §17.1.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    source_engine: str
+    target: EntityRef | Decimal
+    confidence: float
+    rank: int
+
+    @field_validator("source_engine")
+    @classmethod
+    def _validate_source_engine(cls, value: str) -> str:
+        if value not in {"weekly", "daily", "session", "intraday"}:
+            raise ValueError(
+                f"DOLEntry.source_engine must be one of "
+                f"{{weekly, daily, session, intraday}}; got {value!r}"
+            )
+        return value
+
+    @field_validator("confidence")
+    @classmethod
+    def _validate_confidence(cls, value: float) -> float:
+        if not 0 <= value <= 1:
+            raise ValueError("DOLEntry.confidence must be in [0, 1]")
+        return value
+
+    @field_validator("rank")
+    @classmethod
+    def _validate_rank(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("DOLEntry.rank must be >= 0")
+        return value
+
+
 class MarketNarrative(BaseModel):
     """Structured narrative input for the plan builder boundary."""
 
@@ -142,6 +183,13 @@ class MarketNarrative(BaseModel):
     invalidation_notes: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 
+    # --- CCR-0008 / CCR-0009 / CCR-0010 (Accepted 2026-05-06, INN-153) ---
+    dol_hierarchy: list[DOLEntry] = Field(default_factory=list)
+    evidence: list[EntityRef] = Field(default_factory=list)
+    aggregator_warnings: list[str] = Field(default_factory=list)
+    engine_versions: dict[str, str] = Field(default_factory=dict)
+    aggregator_version: str = "v0"
+
     @field_validator("generated_at")
     @classmethod
     def _require_aware_generated_at(cls, value: datetime) -> datetime:
@@ -154,6 +202,13 @@ class MarketNarrative(BaseModel):
     def _validate_confidence(cls, value: float) -> float:
         if not 0 <= value <= 1:
             raise ValueError("confidence must be in [0, 1]")
+        return value
+
+    @field_validator("aggregator_version")
+    @classmethod
+    def _validate_aggregator_version(cls, value: str) -> str:
+        if not value:
+            raise ValueError("aggregator_version must be non-empty")
         return value
 
 
@@ -262,6 +317,7 @@ class TradingPlanBuildResult(BaseModel):
 
 
 __all__ = [
+    "DOLEntry",
     "DailyProfile",
     "MarketNarrative",
     "MarketRegime",
