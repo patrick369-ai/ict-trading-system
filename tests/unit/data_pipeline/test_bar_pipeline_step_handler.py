@@ -152,24 +152,39 @@ class _FakeBiasEngine:
     """Deterministic stand-in for :class:`DailyBiasEngine`.
 
     Records each ``run()`` call so tests can assert the cache fires once per
-    NY trading date.
+    NY trading date.  Captures the ``correlation_id`` kwarg the handler now
+    threads through (INN-197 deeper-fix) so tests can assert the LLM-side
+    correlation lineage.
     """
 
     def __init__(
         self, *, output_factory: Callable[[], DailyBiasOutput] | None = None
     ) -> None:
         self.calls = 0
+        self.correlation_ids: list[UUID | None] = []
         self._output_factory = output_factory or (lambda: _bias_output())
 
-    async def run(self, _input: DailyBiasInput) -> DailyBiasOutput:
+    async def run(
+        self,
+        _input: DailyBiasInput,
+        *,
+        correlation_id: UUID | None = None,
+    ) -> DailyBiasOutput:
         self.calls += 1
+        self.correlation_ids.append(correlation_id)
         return self._output_factory()
 
 
 class _FakeRaisingBiasEngine:
     """Bias engine that raises so we can assert audit row records the failure."""
 
-    async def run(self, _input: DailyBiasInput) -> DailyBiasOutput:
+    async def run(
+        self,
+        _input: DailyBiasInput,
+        *,
+        correlation_id: UUID | None = None,
+    ) -> DailyBiasOutput:
+        del correlation_id
         raise RuntimeError("llm_chain_exhausted")
 
 
@@ -434,16 +449,25 @@ async def test_bias_failure_emits_failed_audit_and_short_circuits() -> None:
 
 @pytest.mark.asyncio
 async def test_correlation_id_is_per_bar_and_threads_through_stages() -> None:
-    """Every audit row from one bar must share one correlation_id."""
+    """Every audit row from one bar must share one correlation_id.
+
+    INN-197: ``recorded_at`` is now wall-clock now per emission (so PM's
+    recency SQL works during replay), so we group by ``context["bar_ts_utc"]``
+    — the bar's nominal timestamp the handler injects into every row's
+    context — to detect cross-bar correlation drift.
+    """
 
     setup = _setup()
     handler, rows = _make_handler(setups=[setup])
     await handler(_step(_candle(minute=0)))
     await handler(_step(_candle(minute=1)))
 
-    by_bar: dict[datetime, set[UUID | None]] = {}
+    by_bar: dict[str, set[UUID | None]] = {}
     for row in rows:
-        by_bar.setdefault(row.recorded_at, set()).add(row.correlation_id)
+        bar_ts = row.context.get("bar_ts_utc")
+        assert bar_ts is not None, "every audit row must carry bar_ts_utc"
+        by_bar.setdefault(bar_ts, set()).add(row.correlation_id)
+    assert len(by_bar) == 2, f"expected 2 distinct bars, got {list(by_bar)}"
     for bar_ts, ids in by_bar.items():
         assert len(ids) == 1, f"correlation drift at {bar_ts}: {ids}"
 
@@ -573,6 +597,142 @@ async def test_detector_pool_failure_emits_failed_audit_and_does_not_crash() -> 
     assert not any(
         r.stage in {"bias", "setup", "confluence"} for r in rows
     )
+
+
+# ---------------------------------------------------------------------------
+# INN-197 deeper-fix coverage — wall-clock recorded_at, info-level invoke
+# log, entry-detector exception → setup/failed row.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_inn197_recorded_at_is_wall_clock_now_not_bar_ts() -> None:
+    """INN-197: ``recorded_at`` MUST be wall-clock now per emission so PM's
+    ``recorded_at >= NOW() - INTERVAL '5 minutes'`` SQL captures bar-driven
+    rows during historical replay (the original bug: ``recorded_at`` was the
+    candle's historical ts, e.g. 2024-06-26, so 60s smoke verify came back
+    empty even though the chain ran).
+    """
+
+    handler, rows = _make_handler()
+    bar_ts = datetime(2024, 6, 26, 14, 0, tzinfo=UTC)  # historical fixture ts
+
+    candle = Candle(
+        symbol=SYMBOL,
+        timeframe=Timeframe.M1,
+        ts_utc=bar_ts,
+        open=Decimal("18000"),
+        high=Decimal("18001"),
+        low=Decimal("17999"),
+        close=Decimal("18000"),
+        volume=Decimal("100"),
+        is_closed=True,
+    )
+    before = datetime.now(UTC)
+    await handler(_step(candle))
+    after = datetime.now(UTC)
+
+    assert rows, "handler must emit at least one row"
+    for row in rows:
+        # recorded_at is when we wrote the row, NOT the bar ts.
+        assert before <= row.recorded_at <= after, (
+            f"recorded_at {row.recorded_at} must lie between {before} and "
+            f"{after}, NOT track the historical bar ts {bar_ts}"
+        )
+        assert row.recorded_at != bar_ts
+        # Bar's nominal ts must survive in context for replay debugging.
+        assert row.context["bar_ts_utc"] == bar_ts.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_inn197_handler_emits_invoked_info_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """INN-197: the handler must emit an info-level
+    ``bar_pipeline_step_handler_invoked`` log line on first invocation so the
+    daemon log proves the source is being consumed (PM 60s smoke greps for
+    this string).  Subsequent invocations are throttled to keep the daemon
+    log tail clean.
+    """
+
+    import logging as _logging
+
+    handler, _rows = _make_handler()
+    with caplog.at_level(
+        _logging.INFO, logger="ict_trader.data_pipeline.bar_pipeline_step_handler"
+    ):
+        await handler(_step(_candle(minute=0), sequence=42))
+
+    invoked = [
+        r for r in caplog.records
+        if "bar_pipeline_step_handler_invoked" in r.getMessage()
+    ]
+    assert invoked, "handler must emit info-level invocation log on first bar"
+    msg = invoked[0].getMessage()
+    assert "sequence=42" in msg
+    assert SYMBOL in msg
+    assert "invocation_count=1" in msg
+
+
+@pytest.mark.asyncio
+async def test_inn197_handler_invocation_log_is_throttled(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """INN-197: ``bar_pipeline_step_handler_invoked`` is throttled (first +
+    every ``_INVOKED_LOG_EVERY``-th call) so AsFastAsPossiblePacing replay
+    doesn't push ``paper_run_daemon_ready`` out of the daemon log tail.
+    """
+
+    import logging as _logging
+    from ict_trader.data_pipeline.bar_pipeline_step_handler import _INVOKED_LOG_EVERY
+
+    handler, _rows = _make_handler()
+    total_calls = _INVOKED_LOG_EVERY + 5
+    with caplog.at_level(
+        _logging.INFO, logger="ict_trader.data_pipeline.bar_pipeline_step_handler"
+    ):
+        for n in range(total_calls):
+            await handler(_step(_candle(minute=n % 60), sequence=n))
+
+    invoked = [
+        r for r in caplog.records
+        if "bar_pipeline_step_handler_invoked" in r.getMessage()
+    ]
+    # First call (count=1) plus every Nth call (count=N): so for N=100
+    # calls=105, we see invocation_count=1 and invocation_count=100 (2 lines).
+    assert len(invoked) == 2, [r.getMessage() for r in invoked]
+    counts = sorted(int(r.getMessage().split("invocation_count=")[1]) for r in invoked)
+    assert counts == [1, _INVOKED_LOG_EVERY]
+
+
+@pytest.mark.asyncio
+async def test_inn197_entry_detector_exception_emits_setup_failed_row() -> None:
+    """INN-197: any stage exception must surface as ``outcome='failed'``
+    audit row — silent-swallow is the bug PM reproduced in 60s smoke.
+    """
+
+    class _BoomUnicorn:
+        def detect(self, _snapshot: Any, _bias: Any) -> list[Setup]:
+            raise RuntimeError("unicorn_atom_overlap_failed")
+
+    handler, rows = _make_handler(setups=[])
+    handler._unicorn = _BoomUnicorn()  # type: ignore[assignment]
+
+    await handler(_step(_candle(minute=0)))
+    await handler(_step(_candle(minute=1)))
+
+    setup_failed = [
+        r for r in rows
+        if r.stage == "setup"
+        and r.outcome == "failed"
+        and r.context.get("detector") == "unicorn"
+    ]
+    assert setup_failed, (
+        "unicorn detect() exception must produce a setup/failed audit row "
+        "with detector=unicorn"
+    )
+    assert setup_failed[0].failure_reason
+    assert "unicorn_atom_overlap_failed" in setup_failed[0].failure_reason
 
 
 # ---------------------------------------------------------------------------

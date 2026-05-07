@@ -70,7 +70,13 @@ class _StubBiasEngine:
     def __init__(self) -> None:
         self.calls = 0
 
-    async def run(self, _input: DailyBiasInput) -> DailyBiasOutput:
+    async def run(
+        self,
+        _input: DailyBiasInput,
+        *,
+        correlation_id: object | None = None,
+    ) -> DailyBiasOutput:
+        del correlation_id
         self.calls += 1
         return DailyBiasOutput(
             bias_direction=BiasDirection.BULLISH,
@@ -183,8 +189,11 @@ async def test_replay_chain_writes_setup_confluence_bias_audit_rows(
     assert bias_rows[0].outcome in {"success", "warning", "cache_hit"}
 
     # Bias engine called exactly once per NY date observed in the slice.
+    # INN-197: ``recorded_at`` is wall-clock now (so PM's recency SQL works
+    # during historical replay), so the NY date count comes from the bar's
+    # ``trading_date`` we stamp into every bias-row's context.
     ny_dates = {
-        bar.recorded_at.astimezone().date()
+        bar.context["trading_date"]
         for bar in rows_collected
         if bar.stage == "bias" and bar.outcome != "cache_hit"
     }

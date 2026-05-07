@@ -32,6 +32,7 @@ from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -212,12 +213,20 @@ class DailyBiasEngine:
         self._prompt_path = Path(prompt_path) if prompt_path else _default_prompt_path()
         self._cached_template: str | None = None
 
-    async def run(self, input_data: DailyBiasInput) -> DailyBiasOutput:
+    async def run(
+        self,
+        input_data: DailyBiasInput,
+        *,
+        correlation_id: UUID | None = None,
+    ) -> DailyBiasOutput:
         """Run one Daily Bias inference.
 
         Args:
             input_data: structured inputs (HTF candles + pool snapshots +
                 quality modifiers).
+            correlation_id: optional uuid to thread through the LLM call log
+                so the resulting ``llm_call_log`` row joins the corresponding
+                ``audit_log`` row from the bar pipeline (INN-197 deeper-fix).
 
         Returns:
             ``DailyBiasOutput``. Always returns — LLM / parse failures
@@ -231,6 +240,7 @@ class DailyBiasEngine:
                 user=user_block,
                 model_tier="daily_bias",
                 prompt_cache=True,
+                correlation_id=correlation_id,
             )
         except LLMClientError as exc:
             logger.error("LLM provider chain exhausted: %s", exc)

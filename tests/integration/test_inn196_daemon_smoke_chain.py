@@ -242,3 +242,20 @@ async def test_inn196_daemon_smoke_writes_llm_and_audit_rows(
     assert first_bias.outcome == "success"
     assert first_bias.context["bias_direction"] == BiasDirection.BULLISH.value
     assert first_bias.context["expected_day_type"] == DailyProfile.UNKNOWN.value
+
+    # INN-197 deeper-fix — every llm_call_log row must carry the
+    # ``correlation_id`` of the bar pipeline call that triggered it so PM's
+    # ``llm_call_log JOIN audit_log USING (correlation_id)`` query returns
+    # ≥ 1 row (proving the LLM call was bar-driven, not cron-driven).
+    assert all(row.correlation_id is not None for row in llm_call_rows_in_memory), (
+        "every bar-driven llm_call_log row must carry the correlation_id "
+        "the BarPipelineStepHandler threaded through"
+    )
+    bar_correlation_ids = {
+        r.correlation_id for r in audit_rows_in_memory if r.correlation_id is not None
+    }
+    llm_correlation_ids = {row.correlation_id for row in llm_call_rows_in_memory}
+    assert llm_correlation_ids.issubset(bar_correlation_ids), (
+        "every llm correlation_id must match a bar-pipeline audit row "
+        "correlation_id (PM JOIN must return ≥ 1 row)"
+    )

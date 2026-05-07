@@ -46,6 +46,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol, cast
+from uuid import UUID
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -503,6 +504,7 @@ class LLMClient:
         user: str,
         model_tier: str,
         prompt_cache: bool = True,
+        correlation_id: UUID | None = None,
     ) -> LLMResponse:
         """Dispatch a completion request honoring fallback chain + retries.
 
@@ -560,6 +562,7 @@ class LLMClient:
                         attempt=attempt,
                         fallback_index=fallback_index,
                         error=exc,
+                        correlation_id=correlation_id,
                     )
                     logger.warning(
                         "Provider %s attempt %d/%d failed: %s",
@@ -590,6 +593,7 @@ class LLMClient:
                         attempt=attempt,
                         fallback_index=fallback_index,
                         error=exc,
+                        correlation_id=correlation_id,
                     )
                     logger.warning(
                         "Provider %s non-transient failure (escalating): %s",
@@ -617,6 +621,7 @@ class LLMClient:
                         latency_ms=latency_ms,
                         attempt=attempt,
                         fallback_index=fallback_index,
+                        correlation_id=correlation_id,
                     )
                     return response
             # provider exhausted → walk fallback chain
@@ -675,6 +680,7 @@ class LLMClient:
         latency_ms: int,
         attempt: int,
         fallback_index: int,
+        correlation_id: UUID | None = None,
     ) -> None:
         """Persist a successful provider call to ``llm_call_log`` (best-effort).
 
@@ -698,6 +704,7 @@ class LLMClient:
             fallback_index=fallback_index,
             message_id=response.message_id,
             cost_usd=response.cost_usd,
+            correlation_id=correlation_id,
             recorded_at=datetime.now(UTC),
         )
         try:
@@ -719,6 +726,7 @@ class LLMClient:
         attempt: int,
         fallback_index: int,
         error: BaseException,
+        correlation_id: UUID | None = None,
     ) -> None:
         """Persist a failed provider call to ``llm_call_log`` (best-effort).
 
@@ -744,6 +752,7 @@ class LLMClient:
             fallback_index=fallback_index,
             error_class=type(error).__name__,
             error_message=error_message,
+            correlation_id=correlation_id,
             recorded_at=datetime.now(UTC),
         )
         try:

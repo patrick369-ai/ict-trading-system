@@ -44,6 +44,13 @@ logger = logging.getLogger("ict_trader.data_pipeline.bar_pipeline_runner")
 
 StepHandler = Callable[[ClosedBarSourceStep], Awaitable[None]]
 
+# Emit one ``bar_pipeline_runner_progress`` info-level row every N steps so a
+# fast replay (~1k bars / 60s under ``AsFastAsPossiblePacing``) leaves a
+# breadcrumb every few seconds without flooding the log.  Tuned per the
+# INN-197 60s smoke harness — at 100 we still get ≥ 5 progress lines per
+# session, which is enough to prove the consumer is alive.
+_PROGRESS_LOG_EVERY = 100
+
 
 class BarPipelineRunner:
     """Lifecycle-friendly async driver for a ``ClosedBarSource``.
@@ -119,6 +126,11 @@ class BarPipelineRunner:
                 "no watermark until a ClosedBarSource is configured",
             )
             return
+        logger.info(
+            "bar_pipeline_runner_starting source=%s step_handler_wired=%s",
+            type(self._source).__name__,
+            self._step_handler is not None,
+        )
         self._task = asyncio.create_task(
             self._run_loop(),
             name="bar_pipeline_runner_consumer",
@@ -143,20 +155,61 @@ class BarPipelineRunner:
         self._started = False
 
     async def _run_loop(self) -> None:
-        """Drain the source's async iterator, advancing the watermark per step."""
+        """Drain the source's async iterator, advancing the watermark per step.
+
+        Emits info-level lifecycle markers (``bar_pipeline_runner_consuming``
+        on entry, periodic ``bar_pipeline_runner_progress`` every
+        :data:`_PROGRESS_LOG_EVERY` steps, ``bar_pipeline_runner_exhausted``
+        on clean exit) so the daemon log proves the source is actually being
+        iterated.  Required by INN-197 deeper-fix — the previous version had
+        zero info logs in the consumer path, which is what made PM's 60s
+        smoke look like the runner was stalled even when it was draining
+        fine.
+        """
 
         assert self._source is not None  # guarded by start()
+        source_kind = type(self._source).__name__
+        handler_wired = self._step_handler is not None
+        logger.info(
+            "bar_pipeline_runner_consuming source=%s step_handler_wired=%s",
+            source_kind,
+            handler_wired,
+        )
+        steps_consumed = 0
         try:
             async for step in self._source.iter_closed_bar_steps():
                 self._record_step(step)
                 if self._step_handler is not None:
                     await self._step_handler(step)
+                steps_consumed += 1
+                if steps_consumed == 1:
+                    logger.info(
+                        "bar_pipeline_runner_first_step sequence=%d ts=%s",
+                        getattr(step, "sequence", -1),
+                        getattr(getattr(step, "candle", None), "ts_utc", None),
+                    )
+                elif steps_consumed % _PROGRESS_LOG_EVERY == 0:
+                    logger.info(
+                        "bar_pipeline_runner_progress steps_consumed=%d last_watermark=%s",
+                        steps_consumed,
+                        self._last_watermark,
+                    )
         except asyncio.CancelledError:
+            logger.info(
+                "bar_pipeline_runner_cancelled steps_consumed=%d", steps_consumed
+            )
             raise
         except Exception as exc:
             self._error = exc
-            logger.exception("bar_pipeline_runner_consumer_error")
+            logger.exception(
+                "bar_pipeline_runner_consumer_error steps_consumed=%d",
+                steps_consumed,
+            )
             raise
+        else:
+            logger.info(
+                "bar_pipeline_runner_exhausted steps_consumed=%d", steps_consumed
+            )
 
     def _record_step(self, step: ClosedBarSourceStep | ClosedBarSourceStream) -> None:
         """Update watermark bookkeeping for one step.

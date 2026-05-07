@@ -50,6 +50,7 @@ class _FakeLLM:
         user: str,
         model_tier: str,
         prompt_cache: bool = True,
+        correlation_id: object | None = None,
     ) -> LLMResponse:
         self.calls.append(
             {
@@ -57,6 +58,7 @@ class _FakeLLM:
                 "user": user,
                 "model_tier": model_tier,
                 "prompt_cache": prompt_cache,
+                "correlation_id": correlation_id,
             }
         )
         if self.raise_exc is not None:
