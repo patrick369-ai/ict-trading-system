@@ -43,6 +43,9 @@ from ict_trader.cli.config_loader import RuntimeConfig, load_runtime_config
 from ict_trader.cli.lifecycle import StartupError
 from ict_trader.cli.logging_bootstrap import bootstrap_logging
 from ict_trader.cli.signals import install_signal_handlers
+from ict_trader.data_pipeline.bar_pipeline_runner import BarPipelineRunner
+from ict_trader.scheduler.deps import SchedulerDeps
+from ict_trader.scheduler.service import AsyncIOSchedulerService
 from ict_trader.storage.health import (
     DEFAULT_EXPECTED_EXTENSIONS,
     StorageHealthSnapshot,
@@ -145,9 +148,9 @@ def build_daemon_components(config: RuntimeConfig) -> DaemonComponents:
 
     storage = StorageEngine.from_config(config.storage)
 
-    scheduler = _build_scheduler_placeholder(config)
+    scheduler = _build_scheduler_service(config, storage)
     notification_worker = _try_build_notification_worker(config, storage)
-    bar_pipeline_runner = None  # placeholder per spec §1.2.11
+    bar_pipeline_runner = _build_bar_pipeline_runner(config)
 
     health_deps = build_health_deps(
         storage=storage,
@@ -300,27 +303,54 @@ def build_health_deps(
     )
 
 
-def _build_scheduler_placeholder(config: RuntimeConfig) -> Any:
-    """Best-effort scheduler placeholder until INN-EXEC-S2 lands ``AsyncIOSchedulerService``.
+def _build_scheduler_service(
+    config: RuntimeConfig,
+    storage: Any,
+) -> AsyncIOSchedulerService:
+    """Build the real :class:`AsyncIOSchedulerService` from runtime config.
 
-    The CLI does not own scheduler service implementation — it only
-    requires a ``start()`` / ``shutdown(wait=...)`` async surface. Until
-    the real service is wired we return a no-op that satisfies the
-    lifespan contract; ``build_registry(deps)`` is still resolvable from
-    ``ict_trader.scheduler`` and will be used by the real service when it
-    lands.
+    Wires the v0 ``SchedulerDeps`` envelope (storage engine + parsed
+    ``schedule.yaml`` + ``SystemContext``) into the APScheduler-backed
+    service that registers every job from
+    :mod:`ict_trader.scheduler.jobs`. The PG jobstore URL is the sync
+    psycopg2 form per scheduler spec §4.1; if it cannot be assembled we
+    raise :class:`StartupError` so the daemon refuses to boot rather
+    than silently swallowing missing credentials.
     """
 
-    class _NoopSchedulerService:
-        async def start(self) -> None:
-            logger.info("scheduler_placeholder_started — awaiting INN-EXEC-S2")
+    AsyncIOSchedulerService._reset_for_test()  # idempotent re-build during reload
+    deps = SchedulerDeps(
+        storage_engine=storage,
+        schedule_config=config.schedule,
+        system_context=config.system,
+    )
+    jobstore_url = config.storage.sync_database_url()
+    if not jobstore_url:
+        raise StartupError(
+            "scheduler jobstore URL is empty; ensure POSTGRES_PASSWORD or "
+            "DATABASE_URL is set so storage.sync_database_url() can resolve",
+        )
+    return AsyncIOSchedulerService.from_config(
+        deps=deps,
+        jobstore_url=jobstore_url,
+    )
 
-        async def shutdown(self, *, wait: bool = True) -> None:
-            logger.info(
-                "scheduler_placeholder_shutdown wait=%s — awaiting INN-EXEC-S2", wait
-            )
 
-    return _NoopSchedulerService()
+def _build_bar_pipeline_runner(_config: RuntimeConfig) -> BarPipelineRunner:
+    """Build the daemon's :class:`BarPipelineRunner` instance.
+
+    v0 wires the runner without an attached :class:`ClosedBarSource`:
+    paper-sim mode does not yet replay recorded captures inside the
+    long-running daemon (that integration lands in
+    INN-bar-pipeline-consumer). The runner is still a real instance
+    rather than ``None`` so the lifespan exercises ``start()`` /
+    ``shutdown()`` and the ``/health`` probe reports
+    ``wired=true`` + ``last_watermark=null`` instead of ``wired=false``,
+    matching CLI spec §6.5 ``bar_pipeline`` shape once the consumer
+    plug-in is registered.
+    """
+
+    return BarPipelineRunner(source=None)
 
 
 def _try_build_notification_worker(

@@ -35,6 +35,12 @@ EXPECTED_TABLES = {
     "audit_log",
     "llm_call_log",
     "notification_dlq",
+    # INN-189 contract entity tables (storage CCR pending — see PR body).
+    "account_state",
+    "risk_decision",
+    "daily_pnl_state",
+    "setup_decisions",
+    "execution_report",
 }
 
 
@@ -59,8 +65,13 @@ def _index_names(model: type[DeclarativeBase]) -> set[str]:
     return {idx.name for idx in _table(model).indexes if idx.name is not None}
 
 
-def test_metadata_lists_all_six_tables() -> None:
-    assert set(Base.metadata.tables) == EXPECTED_TABLES
+def test_metadata_lists_all_tables() -> None:
+    # The review_engine package and other modules register additional
+    # ORMs on the same ``Base.metadata`` when imported. Use a subset
+    # check so test ordering does not turn the assertion flaky; the
+    # storage-package contract is "every table in EXPECTED_TABLES is
+    # present", not "no other ORM is registered globally".
+    assert EXPECTED_TABLES.issubset(set(Base.metadata.tables))
 
 
 def test_market_data_candles_pk_columns() -> None:

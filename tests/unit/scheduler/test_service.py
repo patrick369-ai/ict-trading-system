@@ -77,21 +77,26 @@ async def test_start_registers_eight_jobs(
 
 
 @pytest.mark.asyncio
-async def test_list_jobs_marks_five_pending_handlers(
+async def test_list_jobs_no_pending_handlers_after_inn189(
     service: AsyncIOSchedulerService,
 ) -> None:
+    """INN-189 promoted every yaml-listed job to a real handler — no pending left."""
+
     await service.start()
     jobs = service.list_jobs()
     pending = {info.job_id for info in jobs if info.is_pending_handler}
-    assert pending == {
+    assert pending == set()
+    ready = {info.job_id for info in jobs if not info.is_pending_handler}
+    assert ready == {
+        "daily_bias",
+        "ny_flatten",
+        "health_check",
         "session_bias",
         "orderflow",
         "daily_review",
         "weekly_review",
         "cost_report",
     }
-    ready = {info.job_id for info in jobs if not info.is_pending_handler}
-    assert ready == {"daily_bias", "ny_flatten", "health_check"}
 
 
 @pytest.mark.asyncio

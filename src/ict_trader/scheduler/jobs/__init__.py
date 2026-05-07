@@ -3,10 +3,15 @@
 Per ``docs/m2/scheduler_layer_contract.md`` §2.2 + §2.3:
 
 - v0 ready handlers (``daily_bias`` / ``health_check`` / ``ny_flatten``)
-  live in same-named modules in this package.
-- v0 pending handlers (``session_bias`` / ``orderflow`` / ``daily_review`` /
-  ``weekly_review`` / ``cost_report``) are wired with the
-  ``PendingHandler`` placeholder.
+  remain in same-named modules in this package.
+- INN-189 promotes the previously-pending handlers
+  (``session_bias`` / ``orderflow`` / ``daily_review`` / ``weekly_review`` /
+  ``cost_report``) to real-but-runner-optional implementations: every
+  cron firing now executes a module-level ``Handler.run`` that audits
+  the tick, calls into ``deps.<runner>`` when wired, and returns
+  ``status="no_op"`` (rather than ``pending_skip``) when the downstream
+  runner is still pending. ``PendingHandler`` is no longer registered
+  for any yaml-listed job; it remains importable for future wiring.
 - ``build_registry(deps)`` is called once at process startup by the S2
   lifecycle service and returns the populated ``JobRegistry`` ready to
   hand to ``run_job_by_name``.
@@ -16,7 +21,16 @@ from __future__ import annotations
 
 from ict_trader.scheduler.deps import SchedulerDeps
 from ict_trader.scheduler.handlers import PendingHandler
-from ict_trader.scheduler.jobs import daily_bias, health_check, ny_flatten
+from ict_trader.scheduler.jobs import (
+    cost_report,
+    daily_bias,
+    daily_review,
+    health_check,
+    ny_flatten,
+    orderflow,
+    session_bias,
+    weekly_review,
+)
 from ict_trader.scheduler.registry import JobRegistry
 
 __all__ = ["PENDING_JOB_OWNERS", "READY_JOB_BUILDERS", "build_registry"]
@@ -28,12 +42,19 @@ READY_JOB_BUILDERS = (
     (daily_bias.JOB_NAME, daily_bias.build),
     (health_check.JOB_NAME, health_check.build),
     (ny_flatten.JOB_NAME, ny_flatten.build),
+    (session_bias.JOB_NAME, session_bias.build),
+    (orderflow.JOB_NAME, orderflow.build),
+    (daily_review.JOB_NAME, daily_review.build),
+    (weekly_review.JOB_NAME, weekly_review.build),
+    (cost_report.JOB_NAME, cost_report.build),
 )
 
 
-# Per spec §2.2 yaml table — owner_issue points the audit trail at the
-# downstream INN-EXEC issue responsible for replacing the placeholder
-# with a real handler.
+# Per spec §2.2 yaml table — owner_issue tracks the downstream INN-EXEC
+# issue responsible for wiring the optional ``deps.<runner>`` slot each
+# scheduler-side handler delegates to. The scheduler-side handler is
+# fully implemented at this point; the entry below points at the
+# integration / engine work, not at any remaining handler skeleton.
 PENDING_JOB_OWNERS: dict[str, str] = {
     "session_bias": "INN-bias-session",
     "orderflow": "INN-orderflow",
@@ -46,12 +67,11 @@ PENDING_JOB_OWNERS: dict[str, str] = {
 def build_registry(deps: SchedulerDeps) -> JobRegistry:
     """Construct + populate the v0 ``JobRegistry``.
 
-    Registers the three ready handlers, then registers a
-    ``PendingHandler`` for every job name present in
-    ``deps.schedule_config`` that does not yet have a real handler.
-    Yaml-only jobs without an entry in ``PENDING_JOB_OWNERS`` are still
-    registered (with ``owner_issue=None``) so schedule wiring is never
-    blocked by a missed map update.
+    Registers every ready handler from :data:`READY_JOB_BUILDERS`, then
+    falls back to ``PendingHandler`` for any yaml-listed job that does
+    not have a real builder yet. INN-189 left the fallback in place
+    purely as a guard rail for future yaml additions; in v0 every
+    yaml-listed job has a real handler.
     """
 
     registry = JobRegistry()
