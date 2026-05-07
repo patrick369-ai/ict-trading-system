@@ -37,6 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..adapters.llm import LLMClient, LLMClientError, LLMResponse
 from ..data_pipeline.models import Candle
+from ..planning.models import DailyProfile
 
 logger = logging.getLogger(__name__)
 
@@ -50,23 +51,6 @@ class BiasDirection(StrEnum):
     BULLISH = "BULLISH"
     BEARISH = "BEARISH"
     NEUTRAL = "NEUTRAL"
-
-
-class ExpectedDayType(StrEnum):
-    """Subset of `daily_candle_theory.yaml` typical day models (T1..T8).
-
-    v0 keeps the canonical 8 + ``UNKNOWN``;LLM is instructed to pick one.
-    """
-
-    T1_TREND_BULLISH = "T1_TREND_BULLISH"  # OLHC trend up
-    T2_TREND_BEARISH = "T2_TREND_BEARISH"  # OHLC trend down
-    T3_NY_REVERSAL_BULLISH = "T3_NY_REVERSAL_BULLISH"
-    T4_NY_REVERSAL_BEARISH = "T4_NY_REVERSAL_BEARISH"
-    T5_NY_MANIPULATION_BULLISH = "T5_NY_MANIPULATION_BULLISH"
-    T6_NY_MANIPULATION_BEARISH = "T6_NY_MANIPULATION_BEARISH"
-    T7_RANGE_OR_INSIDE = "T7_RANGE_OR_INSIDE"
-    T8_MIDDAY_REVERSAL = "T8_MIDDAY_REVERSAL"
-    UNKNOWN = "UNKNOWN"
 
 
 # ---------------------------------------------------------------------------
@@ -175,7 +159,7 @@ class DailyBiasOutput(BaseModel):
     draw_on_liquidity_target: Decimal | None = None
     pdh_level: Decimal | None = None
     pdl_level: Decimal | None = None
-    expected_day_type: ExpectedDayType = ExpectedDayType.UNKNOWN
+    expected_day_type: DailyProfile = DailyProfile.UNKNOWN
     warnings: list[str] = Field(default_factory=list)
 
 

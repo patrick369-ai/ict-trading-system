@@ -21,9 +21,9 @@ from ict_trader.bias_engine import (
     DailyBiasEngine,
     DailyBiasInput,
     DailyBiasOutput,
-    ExpectedDayType,
     LiquidityPoolSnapshot,
 )
+from ict_trader.planning.models import DailyProfile
 
 # ---------------------------------------------------------------------------
 # Fake LLM client
@@ -115,7 +115,7 @@ def _good_output_json() -> str:
             "draw_on_liquidity_target": "19250.00",
             "pdh_level": "19245.50",
             "pdl_level": "19115.25",
-            "expected_day_type": "T1_TREND_BULLISH",
+            "expected_day_type": "T1_TREND_BULLISH_OLHC",
             "warnings": [],
         }
     )
@@ -135,7 +135,7 @@ async def test_run_parses_well_formed_json() -> None:
     assert out.bias_direction == BiasDirection.BULLISH
     assert out.confidence == pytest.approx(0.65)
     assert out.draw_on_liquidity_target == Decimal("19250.00")
-    assert out.expected_day_type == ExpectedDayType.T1_TREND_BULLISH
+    assert out.expected_day_type == DailyProfile.T1_TREND_BULLISH_OLHC
     assert out.warnings == []
 
 

@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-from ict_trader.bias_engine.daily import BiasDirection, DailyBiasOutput, ExpectedDayType
+from ict_trader.bias_engine.daily import BiasDirection, DailyBiasOutput
 from ict_trader.core import SetupModel
 from ict_trader.data_pipeline.models import Candle, Timeframe
 from ict_trader.entry_engine.models import Setup, SetupQualityFlags
@@ -264,7 +264,7 @@ def make_daily_bias(
         pdh_level=pdh_level,
         pdl_level=pdl_level,
         draw_on_liquidity_target=draw_on_liquidity_target,
-        expected_day_type=ExpectedDayType.T1_TREND_BULLISH,
+        expected_day_type=DailyProfile.T1_TREND_BULLISH_OLHC,
     )
 
 

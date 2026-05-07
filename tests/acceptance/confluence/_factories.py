@@ -25,7 +25,6 @@ from uuid import uuid4
 from ict_trader.bias_engine.daily import (
     BiasDirection,
     DailyBiasOutput,
-    ExpectedDayType,
 )
 from ict_trader.core import SetupModel
 from ict_trader.data_pipeline.models import Candle, Timeframe
@@ -472,7 +471,7 @@ def build_s_tier_inputs(formation_idx: int = 120) -> ScenarioInputs:
         pdh_level=entry_price,  # distance 0 → key_level_proximity = 1.0
         pdl_level=Decimal("17900"),
         draw_on_liquidity_target=Decimal("18100"),
-        expected_day_type=ExpectedDayType.T1_TREND_BULLISH,
+        expected_day_type=DailyProfile.T1_TREND_BULLISH_OLHC,
     )
 
     return ScenarioInputs(
@@ -710,7 +709,7 @@ def build_c_tier_inputs(formation_idx: int = 60) -> ScenarioInputs:
         pdh_level=pdh_pool_level,
         pdl_level=Decimal("17900"),
         draw_on_liquidity_target=Decimal("18050"),
-        expected_day_type=ExpectedDayType.T7_RANGE_OR_INSIDE,
+        expected_day_type=DailyProfile.T7_RANGE_OR_INSIDE_DAY,
     )
 
     return ScenarioInputs(
@@ -936,7 +935,7 @@ def build_reject_low_quality_inputs(formation_idx: int = 30) -> ScenarioInputs:
         pdh_level=entry_price + Decimal("60"),
         pdl_level=entry_price - Decimal("100"),
         draw_on_liquidity_target=Decimal("17900"),
-        expected_day_type=ExpectedDayType.UNKNOWN,
+        expected_day_type=DailyProfile.UNKNOWN,
     )
 
     return ScenarioInputs(

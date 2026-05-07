@@ -33,7 +33,6 @@ import pytest
 from ict_trader.bias_engine import (
     BiasDirection,
     DailyBiasOutput,
-    ExpectedDayType,
     IntradayBiasOutput,
     MatchedDailyProfile,
     SessionBiasOutput,
@@ -116,7 +115,7 @@ def _daily(
     direction: BiasDirection = BiasDirection.BULLISH,
     confidence: float = 0.72,
     dol: Decimal | None = Decimal("18250.00"),
-    expected: ExpectedDayType = ExpectedDayType.T1_TREND_BULLISH,
+    expected: DailyProfile = DailyProfile.T1_TREND_BULLISH_OLHC,
     warnings: list[str] | None = None,
     narrative: str = "Daily: bullish T1 trend day",
 ) -> DailyBiasOutput:
@@ -244,7 +243,7 @@ def test_happy_path_all_four_bearish() -> None:
     """All-bearish mirror of §7.7 — symmetry check."""
     out = _aggregate(
         weekly=_weekly(direction=BiasDirection.BEARISH, position=WeeklyPricePosition.DISCOUNT),
-        daily=_daily(direction=BiasDirection.BEARISH, expected=ExpectedDayType.T2_TREND_BEARISH),
+        daily=_daily(direction=BiasDirection.BEARISH, expected=DailyProfile.T2_TREND_BEARISH_OHLC),
         session=_session(direction=BiasDirection.BEARISH),
         intraday=_intraday(direction=BiasDirection.BEARISH),
     )
@@ -481,7 +480,7 @@ def test_daily_t8_overrides_intraday_match() -> None:
     """§6.5 last row — daily T8 catalyst always wins over intraday match."""
     out = _aggregate(
         weekly=_weekly(),
-        daily=_daily(expected=ExpectedDayType.T8_MIDDAY_REVERSAL),
+        daily=_daily(expected=DailyProfile.T8_REVERSAL_DAY_MIDDAY_PIVOT),
         session=_session(),
         intraday=_intraday(matched=MatchedDailyProfile.LONDON_REV_NY_CONT),
     )
@@ -498,7 +497,7 @@ def test_daily_profile_falls_back_to_daily_when_intraday_no_match() -> None:
     """
     out = _aggregate(
         weekly=_weekly(),
-        daily=_daily(expected=ExpectedDayType.T7_RANGE_OR_INSIDE),
+        daily=_daily(expected=DailyProfile.T7_RANGE_OR_INSIDE_DAY),
         intraday=_intraday(matched=MatchedDailyProfile.NO_MATCH, direction=BiasDirection.NEUTRAL),
         current_ts=_TUE_PRE_OPEN_06,
     )
@@ -529,12 +528,13 @@ def test_weekly_profile_none_when_weekly_missing() -> None:
     assert out.weekly_profile is None
 
 
-def test_daily_expected_to_profile_table_complete() -> None:
-    """All 9 ExpectedDayType members map to a DailyProfile."""
-    table = _Internals.daily_expected_to_profile
-    for member in ExpectedDayType:
-        assert member in table
-        assert isinstance(table[member], DailyProfile)
+def test_daily_expected_day_type_is_daily_profile() -> None:
+    """Post W1-01 §17.3 enum merge — DailyBiasOutput.expected_day_type
+    is typed as ``DailyProfile`` directly; no mapping table needed.
+    """
+    daily = _daily(expected=DailyProfile.T1_TREND_BULLISH_OLHC)
+    assert isinstance(daily.expected_day_type, DailyProfile)
+    assert daily.expected_day_type == DailyProfile.T1_TREND_BULLISH_OLHC
 
 
 # ---------------------------------------------------------------------------
@@ -742,7 +742,7 @@ def test_regime_delivery_to_discount_when_premium_bearish() -> None:
     """T1/T2 trend + weekly PREMIUM + BEARISH chosen → DELIVERY_TO_DISCOUNT."""
     out = _aggregate(
         weekly=_weekly(direction=BiasDirection.BEARISH, position=WeeklyPricePosition.PREMIUM),
-        daily=_daily(direction=BiasDirection.BEARISH, expected=ExpectedDayType.T2_TREND_BEARISH),
+        daily=_daily(direction=BiasDirection.BEARISH, expected=DailyProfile.T2_TREND_BEARISH_OHLC),
         session=_session(direction=BiasDirection.BEARISH),
         intraday=_intraday(direction=BiasDirection.BEARISH),
     )
@@ -755,7 +755,7 @@ def test_regime_ranging_when_daily_t7() -> None:
     # Use Mon pre-open so only weekly required + daily provides T7 fallback
     out = _aggregate(
         weekly=_weekly(),
-        daily=_daily(expected=ExpectedDayType.T7_RANGE_OR_INSIDE),
+        daily=_daily(expected=DailyProfile.T7_RANGE_OR_INSIDE_DAY),
         current_ts=_MON_PRE_OPEN,
     )
     assert out is not None

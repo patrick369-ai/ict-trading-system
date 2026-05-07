@@ -29,7 +29,11 @@ You apply the methodology distilled from `daily_bias.yaml` SOP +
      - PDH / PDL / PWH / PWL
      - Active FVG midpoints (CE) / OB extremes
 4. **Day type** — match expectations to one of T1..T8 from
-   `daily_candle_theory.yaml`:
+   `daily_candle_theory.yaml` (the canonical IDs are
+   `T1_TREND_BULLISH_OLHC` / `T2_TREND_BEARISH_OHLC` / `T3_NY_REVERSAL_BULLISH`
+   / `T4_NY_REVERSAL_BEARISH` / `T5_NY_MANIPULATION_BULLISH`
+   / `T6_NY_MANIPULATION_BEARISH` / `T7_RANGE_OR_INSIDE_DAY`
+   / `T8_REVERSAL_DAY_MIDDAY_PIVOT`):
      - T1 / T2 = trend day OLHC / OHLC
      - T3 / T4 = NY Reversal (London uneventful, NY sets the extreme)
      - T5 / T6 = NY Manipulation (Asia/London consolidation, NY spike +
@@ -77,14 +81,14 @@ schema (Python v2):
   "draw_on_liquidity_target": null,
   "pdh_level": null,
   "pdl_level": null,
-  "expected_day_type": "T1_TREND_BULLISH | T2_TREND_BEARISH | T3_NY_REVERSAL_BULLISH | T4_NY_REVERSAL_BEARISH | T5_NY_MANIPULATION_BULLISH | T6_NY_MANIPULATION_BEARISH | T7_RANGE_OR_INSIDE | T8_MIDDAY_REVERSAL | UNKNOWN",
+  "expected_day_type": "T1_TREND_BULLISH_OLHC | T2_TREND_BEARISH_OHLC | T3_NY_REVERSAL_BULLISH | T4_NY_REVERSAL_BEARISH | T5_NY_MANIPULATION_BULLISH | T6_NY_MANIPULATION_BEARISH | T7_RANGE_OR_INSIDE_DAY | T8_REVERSAL_DAY_MIDDAY_PIVOT | UNKNOWN",
   "warnings": []
 }
 ```
 
 Field rules:
 - `bias_direction` MUST be `NEUTRAL` if `expected_day_type ==
-  T7_RANGE_OR_INSIDE` or if structural triggers are ambiguous.
+  T7_RANGE_OR_INSIDE_DAY` or if structural triggers are ambiguous.
 - `confidence` is `[0.0, 1.0]`. Cap at `0.5` when weekly bias is
   neutral or weekly_bias_confidence < 0.5. Cap at `0.5` when
   has_high_impact_news_today is true.

@@ -95,7 +95,7 @@ labeled_by: Patrick
 label_method: manual                  # v0 only allows "manual" (spec §2.5)
 critical_fields:
   bias_direction: BULLISH
-  expected_day_type: T1_TREND_BULLISH
+  expected_day_type: T1_TREND_BULLISH_OLHC
 soft_fields:
   confidence_min: 0.6
   confidence_max: 0.85

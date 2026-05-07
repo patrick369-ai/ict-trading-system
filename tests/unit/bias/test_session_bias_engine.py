@@ -48,7 +48,6 @@ from ict_trader.bias_engine import (
     SESSION_BIAS_MODEL_TIER,
     BiasDirection,
     DailyBiasOutput,
-    ExpectedDayType,
     NewsEvent,
     PriorSessionCharacter,
     SessionBiasEngine,
@@ -60,6 +59,7 @@ from ict_trader.bias_engine import (
     WickGradientSnapshot,
 )
 from ict_trader.data_pipeline.models import Candle, Timeframe
+from ict_trader.planning.models import DailyProfile
 
 # ---------------------------------------------------------------------------
 # Fake LLM client
@@ -171,7 +171,7 @@ def _daily_bias_bullish() -> DailyBiasOutput:
         draw_on_liquidity_target=Decimal("18250.00"),
         pdh_level=Decimal("18120.00"),
         pdl_level=Decimal("17980.00"),
-        expected_day_type=ExpectedDayType.T1_TREND_BULLISH,
+        expected_day_type=DailyProfile.T1_TREND_BULLISH_OLHC,
         warnings=[],
     )
 

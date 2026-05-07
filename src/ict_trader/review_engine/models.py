@@ -28,11 +28,11 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from ..bias_engine.daily import BiasDirection, ExpectedDayType
+from ..bias_engine.daily import BiasDirection
 from ..entry_engine.models import TradeCandidate
 from ..execution_engine.models import ExecutionReport
 from ..order_engine.models import OrderIntent
-from ..planning.models import MarketNarrative, TradingPlan
+from ..planning.models import DailyProfile, MarketNarrative, TradingPlan
 from ..risk_engine.models import RiskDecision
 from ..setup_engine.models import SetupDecision
 from ..trade_manager.models import PositionState, TradeReview
@@ -400,7 +400,7 @@ class WeeklyTrackingDelta(BaseModel):
     win_count: int = Field(ge=0)
     bias_correct: bool | None = None
     primary_dol_hit: bool | None = None
-    matched_daily_profile: ExpectedDayType | None = None
+    matched_daily_profile: DailyProfile | None = None
     top_lesson_label: str | None = None
 
 
@@ -420,7 +420,7 @@ class DailyReviewChain(BaseModel):
     realized_bias_direction: BiasDirection
     primary_dol_hit: bool | None = None
     dol_targets_achievement: dict[str, bool] = Field(default_factory=dict)
-    matched_daily_profile: ExpectedDayType | None = None
+    matched_daily_profile: DailyProfile | None = None
     matched_weekday_behavior: str = ""
     session_pnl_breakdown: dict[str, Decimal] = Field(default_factory=dict)
     daily_pnl_state_realized: Decimal | None = None
@@ -462,7 +462,7 @@ class DailyMetrics(BaseModel):
 
     # --- step 4: session 行为 ---
     session_pnl_breakdown: dict[str, Decimal] = Field(default_factory=dict)
-    matched_daily_profile: ExpectedDayType | None = None
+    matched_daily_profile: DailyProfile | None = None
     matched_weekday_behavior: str = ""
 
     # --- aggregated lesson labels (top-N from PostTradeReview) ---
@@ -526,7 +526,7 @@ class DailyReviewReport(BaseModel):
     bias_direction_realized: BiasDirection
     primary_dol_hit: bool | None = None
     dol_targets_achievement: dict[str, bool] = Field(default_factory=dict)
-    matched_daily_profile: ExpectedDayType | None = None
+    matched_daily_profile: DailyProfile | None = None
     matched_weekday_behavior: str = ""
     session_pnl_breakdown: dict[str, Decimal] = Field(default_factory=dict)
     entry_model_breakdown: dict[str, dict[str, Decimal]] = Field(default_factory=dict)

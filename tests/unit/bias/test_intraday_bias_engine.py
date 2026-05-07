@@ -51,7 +51,6 @@ from ict_trader.bias_engine import (
     WEEKLY_PROFILE_MISALIGNMENT_CONF_CAP,
     BiasDirection,
     DailyBiasOutput,
-    ExpectedDayType,
     IntradayBiasEngine,
     IntradayBiasInput,
     IntradayBiasOutput,
@@ -67,6 +66,7 @@ from ict_trader.bias_engine import (
     WeeklyProfileID,
 )
 from ict_trader.data_pipeline.models import Candle, Timeframe
+from ict_trader.planning.models import DailyProfile
 
 # ---------------------------------------------------------------------------
 # Fake LLM client
@@ -160,7 +160,7 @@ def _daily_bias_bull() -> DailyBiasOutput:
         draw_on_liquidity_target=Decimal("18250.00"),
         pdh_level=Decimal("18120.00"),
         pdl_level=Decimal("17980.00"),
-        expected_day_type=ExpectedDayType.T1_TREND_BULLISH,
+        expected_day_type=DailyProfile.T1_TREND_BULLISH_OLHC,
         warnings=[],
     )
 
@@ -173,7 +173,7 @@ def _daily_bias_bear() -> DailyBiasOutput:
         draw_on_liquidity_target=Decimal("17820.00"),
         pdh_level=Decimal("18120.00"),
         pdl_level=Decimal("17980.00"),
-        expected_day_type=ExpectedDayType.T2_TREND_BEARISH,
+        expected_day_type=DailyProfile.T2_TREND_BEARISH_OHLC,
         warnings=[],
     )
 
