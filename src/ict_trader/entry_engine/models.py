@@ -68,9 +68,17 @@ class SetupState(StrEnum):
 class SetupQualityFlags(BaseModel):
     """Decision #21 quality modifiers — never gate emit.
 
-    Only ``bias_aligned`` is mandatory because both Unicorn and OTE evaluate
-    the daily bias direction inline at detection time. Every other field
-    follows the project None convention:
+    ``bias_aligned`` is three-valued (Decision #25 + INN-199 弹性原则
+    2026-05-08 lock — None ≠ False):
+        True  → daily-bias direction matches setup direction (atom geometry)
+        False → daily-bias direction opposes setup direction
+        None  → daily-bias direction is NEUTRAL (no alignment information,
+                still emits — bias is a soft confluence quality flag, NOT a
+                hard gate; ConfluenceEngine bias_alignment subscore consumes
+                MarketNarrative.directional_bias directly and treats NEUTRAL
+                as a 0.5 mid-score, never as a -reject)
+
+    Every other field follows the project None convention:
         None  → layer 未实现 / data not available (e.g. killzone before time
                 engine ships, news_blackout before news adapter ships)
         True  → quality good
@@ -88,8 +96,8 @@ class SetupQualityFlags(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    # Core (v0 always populated by detectors)
-    bias_aligned: bool
+    # Core (v0 always populated by detectors). Three-valued per INN-199.
+    bias_aligned: bool | None
 
     # Time / news (None until time-engine + news-adapter ship)
     killzone: bool | None = None

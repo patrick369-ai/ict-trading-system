@@ -74,13 +74,20 @@ def _bear_fvg() -> FVG:
 # ---------------------------------------------------------------------------
 
 
-def test_neutral_bias_returns_empty() -> None:
+def test_neutral_bias_still_emits_with_bias_aligned_none() -> None:
+    """INN-199 弹性原则 (2026-05-08 lock): NEUTRAL bias is no longer a hard
+    gate. Setup direction comes from atom geometry; bias becomes a soft
+    quality flag (bias_aligned=None per Decision #25 None ≠ False)."""
     snap = fx.snapshot(
         breakers=[_bull_breaker()],
         fvgs=[_bull_fvg()],
     )
     setups = UnicornEntryDetector().detect(snap, fx.daily_bias(direction=BiasDirection.NEUTRAL))
-    assert setups == []
+    assert len(setups) == 1
+    setup = setups[0]
+    assert setup.state == SetupState.ARMED
+    assert setup.direction == FVGDirection.BULLISH
+    assert setup.quality_flags.bias_aligned is None
 
 
 def test_no_breakers_returns_empty() -> None:
@@ -123,8 +130,10 @@ def test_overlap_below_min_ticks_returns_empty() -> None:
     assert UnicornEntryDetector().detect(snap, fx.daily_bias()) == []
 
 
-def test_direction_mismatch_filtered() -> None:
-    """Bullish bias + bearish breaker → no emit (direction-strict)."""
+def test_breaker_fvg_direction_mismatch_filtered() -> None:
+    """INN-199 弹性原则: setup direction comes from atom geometry, so
+    Breaker direction must equal FVG direction. Bearish breaker + bullish
+    FVG → no overlap iteration matches at either direction → no emit."""
     snap = fx.snapshot(
         breakers=[_bear_breaker()],
         fvgs=[_bull_fvg()],
@@ -962,6 +971,75 @@ def test_setup_specific_flags_discriminator_rejects_wrong_model_name() -> None:
             specific_flags=UnicornSpecificFlags(overlap_size_ticks=10),
             explain=["test"],
         )
+
+
+# ---------------------------------------------------------------------------
+# INN-199 — bias soft confluence (NEUTRAL no-hard-gate + three-valued)
+# ---------------------------------------------------------------------------
+
+
+def test_neutral_bias_emits_short_setup_with_bias_aligned_none() -> None:
+    """NEUTRAL bias + bearish atom geometry → still emits ARMED bearish
+    setup with bias_aligned=None. Atom-driven direction; bias is soft."""
+    snap = fx.snapshot(breakers=[_bear_breaker()], fvgs=[_bear_fvg()])
+    setups = UnicornEntryDetector().detect(
+        snap, fx.daily_bias(direction=BiasDirection.NEUTRAL, dol=Decimal("17900"))
+    )
+    assert len(setups) == 1
+    s = setups[0]
+    assert s.direction == FVGDirection.BEARISH
+    assert s.state == SetupState.ARMED
+    assert s.quality_flags.bias_aligned is None
+
+
+def test_opposing_bias_still_emits_with_bias_aligned_false() -> None:
+    """Bearish bias + bullish atom geometry → emits ARMED bullish setup with
+    bias_aligned=False (still a setup; bias is a soft confluence flag, not
+    a reject — ConfluenceEngine bias_alignment subscore down-weighs it)."""
+    snap = fx.snapshot(breakers=[_bull_breaker()], fvgs=[_bull_fvg()])
+    setups = UnicornEntryDetector().detect(
+        snap, fx.daily_bias(direction=BiasDirection.BEARISH, dol=None)
+    )
+    assert len(setups) == 1
+    s = setups[0]
+    assert s.direction == FVGDirection.BULLISH
+    assert s.state == SetupState.ARMED
+    assert s.quality_flags.bias_aligned is False
+    assert any("opposes setup direction" in line for line in s.explain)
+
+
+def test_matching_bias_emits_with_bias_aligned_true() -> None:
+    """Bullish bias + bullish atom geometry → bias_aligned=True (regression
+    coverage for the matching path which is the v0 happy path)."""
+    snap = fx.snapshot(breakers=[_bull_breaker()], fvgs=[_bull_fvg()])
+    setups = UnicornEntryDetector().detect(
+        snap, fx.daily_bias(direction=BiasDirection.BULLISH)
+    )
+    assert len(setups) == 1
+    s = setups[0]
+    assert s.quality_flags.bias_aligned is True
+    assert any("matches setup direction" in line for line in s.explain)
+
+
+def test_neutral_bias_emits_both_directions_when_atoms_in_both_directions() -> None:
+    """Snapshot carries both bullish and bearish breaker∩FVG geometry; NEUTRAL
+    bias emits one setup per direction (each with bias_aligned=None)."""
+    snap = fx.snapshot(
+        breakers=[_bull_breaker(), _bear_breaker()],
+        fvgs=[_bull_fvg(), _bear_fvg()],
+        pools=[
+            fx.liquidity_pool(pool_type=LiquidityPoolType.BSL, price=Decimal("18030")),
+            fx.liquidity_pool(pool_type=LiquidityPoolType.SSL, price=Decimal("17970")),
+        ],
+    )
+    setups = UnicornEntryDetector().detect(
+        snap, fx.daily_bias(direction=BiasDirection.NEUTRAL, dol=None)
+    )
+    directions = {s.direction for s in setups}
+    assert directions == {FVGDirection.BULLISH, FVGDirection.BEARISH}
+    for s in setups:
+        assert s.state == SetupState.ARMED
+        assert s.quality_flags.bias_aligned is None
 
 
 def test_setup_specific_flags_default_none_keeps_v0_compat() -> None:

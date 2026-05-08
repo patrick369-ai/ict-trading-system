@@ -535,6 +535,7 @@ class BarPipelineStepHandler:
             atom_count=len(atom_snapshot.fvgs)
             + len(atom_snapshot.breakers)
             + len(atom_snapshot.order_blocks),
+            bias_direction=bias_output.bias_direction.value,
         )
 
         # 5. Confluence per ARMED setup.
@@ -744,6 +745,7 @@ class BarPipelineStepHandler:
         correlation_id: UUID,
         event_ts: datetime,
         atom_count: int,
+        bias_direction: str,
     ) -> None:
         if not setups:
             await self._emit(
@@ -756,10 +758,12 @@ class BarPipelineStepHandler:
                 context={
                     "ts_utc": event_ts.isoformat(),
                     "atom_count": atom_count,
+                    "bias_direction": bias_direction,
                 },
             )
             return
         for setup in setups:
+            quality_flags = setup.quality_flags
             await self._emit(
                 stage="setup",
                 subject_kind="setup",
@@ -781,6 +785,8 @@ class BarPipelineStepHandler:
                     "rr_to_tp2": (
                         None if setup.rr_to_tp2 is None else str(setup.rr_to_tp2)
                     ),
+                    "bias_direction": bias_direction,
+                    "bias_aligned": quality_flags.bias_aligned,
                 },
             )
 

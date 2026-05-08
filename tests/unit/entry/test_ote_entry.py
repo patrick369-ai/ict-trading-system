@@ -99,9 +99,17 @@ def _bear_fvg_in_zone() -> FVG:
 # ---------------------------------------------------------------------------
 
 
-def test_neutral_bias_returns_empty() -> None:
+def test_neutral_bias_still_emits_with_bias_aligned_none() -> None:
+    """INN-199 弹性原则 (2026-05-08 lock): NEUTRAL bias is no longer a hard
+    gate. Setup direction comes from OTEZone.direction; bias becomes a soft
+    quality flag (bias_aligned=None per Decision #25 None ≠ False)."""
     snap = fx.snapshot(otes=[_bull_ote()], fvgs=[_bull_fvg_in_zone()])
-    assert OTEEntryDetector().detect(snap, fx.daily_bias(direction=BiasDirection.NEUTRAL)) == []
+    setups = OTEEntryDetector().detect(snap, fx.daily_bias(direction=BiasDirection.NEUTRAL))
+    assert len(setups) == 1
+    setup = setups[0]
+    assert setup.state == SetupState.ARMED
+    assert setup.direction == FVGDirection.BULLISH
+    assert setup.quality_flags.bias_aligned is None
 
 
 def test_no_active_ote_zones_returns_empty() -> None:
@@ -109,8 +117,10 @@ def test_no_active_ote_zones_returns_empty() -> None:
     assert OTEEntryDetector().detect(snap, fx.daily_bias()) == []
 
 
-def test_ote_direction_mismatch_filtered() -> None:
-    """Bullish bias but only bearish OTE → no emit."""
+def test_ote_atom_direction_mismatch_filtered() -> None:
+    """INN-199 弹性原则: setup direction comes from OTEZone.direction; the
+    confluence FVG/OB must match that direction. Bearish OTE + bullish FVG
+    → step-4 confluence list empty → no emit (regardless of bias)."""
     snap = fx.snapshot(otes=[_bear_ote()], fvgs=[_bull_fvg_in_zone()])
     assert OTEEntryDetector().detect(snap, fx.daily_bias()) == []
 
@@ -997,3 +1007,68 @@ def test_explain_does_not_mention_v1_flags_when_negative() -> None:
     assert "smt_divergence_present" not in joined
     assert "at_htf_pda_overlap" not in joined
     assert "in_killzone_tier" not in joined
+
+
+# ---------------------------------------------------------------------------
+# INN-199 — bias soft confluence (NEUTRAL no-hard-gate + three-valued)
+# ---------------------------------------------------------------------------
+
+
+def test_neutral_bias_emits_short_setup_with_bias_aligned_none() -> None:
+    """NEUTRAL bias + bearish OTE geometry → still emits ARMED bearish
+    setup with bias_aligned=None (atom-driven direction; bias is soft)."""
+    snap = fx.snapshot(otes=[_bear_ote()], fvgs=[_bear_fvg_in_zone()])
+    setups = OTEEntryDetector().detect(
+        snap, fx.daily_bias(direction=BiasDirection.NEUTRAL, dol=Decimal("17800"))
+    )
+    assert len(setups) == 1
+    s = setups[0]
+    assert s.direction == FVGDirection.BEARISH
+    assert s.state == SetupState.ARMED
+    assert s.quality_flags.bias_aligned is None
+
+
+def test_opposing_bias_still_emits_with_bias_aligned_false() -> None:
+    """Bearish bias + bullish OTE geometry → emits ARMED bullish setup with
+    bias_aligned=False (still a setup; bias is a soft confluence flag, not
+    a reject — ConfluenceEngine bias_alignment subscore down-weighs it)."""
+    snap = fx.snapshot(otes=[_bull_ote()], fvgs=[_bull_fvg_in_zone()])
+    setups = OTEEntryDetector().detect(
+        snap, fx.daily_bias(direction=BiasDirection.BEARISH, dol=None)
+    )
+    assert len(setups) == 1
+    s = setups[0]
+    assert s.direction == FVGDirection.BULLISH
+    assert s.state == SetupState.ARMED
+    assert s.quality_flags.bias_aligned is False
+    assert any("opposes OTE direction" in line for line in s.explain)
+
+
+def test_matching_bias_emits_with_bias_aligned_true() -> None:
+    """Bullish bias + bullish OTE geometry → bias_aligned=True (regression
+    coverage for the matching path which is the v0 happy path)."""
+    snap = fx.snapshot(otes=[_bull_ote()], fvgs=[_bull_fvg_in_zone()])
+    setups = OTEEntryDetector().detect(
+        snap, fx.daily_bias(direction=BiasDirection.BULLISH)
+    )
+    assert len(setups) == 1
+    s = setups[0]
+    assert s.quality_flags.bias_aligned is True
+    assert any("matches OTE direction" in line for line in s.explain)
+
+
+def test_neutral_bias_emits_both_directions_when_otes_in_both_directions() -> None:
+    """Snapshot carries both bullish and bearish OTE+FVG geometry; NEUTRAL
+    bias emits one setup per direction (each with bias_aligned=None)."""
+    snap = fx.snapshot(
+        otes=[_bull_ote(), _bear_ote()],
+        fvgs=[_bull_fvg_in_zone(), _bear_fvg_in_zone()],
+    )
+    setups = OTEEntryDetector().detect(
+        snap, fx.daily_bias(direction=BiasDirection.NEUTRAL, dol=None)
+    )
+    directions = {s.direction for s in setups}
+    assert directions == {FVGDirection.BULLISH, FVGDirection.BEARISH}
+    for s in setups:
+        assert s.state == SetupState.ARMED
+        assert s.quality_flags.bias_aligned is None

@@ -8,10 +8,14 @@ ICT canonical: ICT 5 Entry Models p20-24 + cpm_01 70.5% authoritative entry.
 Fib bounds locked at [0.62, 0.79] per conflicts.md #024.
 
 v0 contract (Patrick 2026-04-29 lock — Sprint 3.3 ARMED-only emit) is
-preserved verbatim: ARMED triggers iff active OTEZone in bias direction
-overlaps ≥ ``min_zone_overlap_ticks`` of an active FVG / OB. v1 adds
-**soft confluence quality flags only** — none of the new flags gates
-ARMED formation (Patrick 弹性原则).
+preserved verbatim with the **INN-199 弹性原则 amendment (2026-05-08 lock)**:
+ARMED triggers iff active OTEZone overlaps ≥ ``min_zone_overlap_ticks``
+of an active matching-direction FVG / OB. The setup direction comes from
+``OTEZone.direction`` (atom geometry); the daily bias is no longer a hard
+gate — NEUTRAL bias still emits, and bias becomes a soft quality flag
+(``SetupQualityFlags.bias_aligned`` three-valued: True / False / None).
+v1 adds **soft confluence quality flags only** — none of the new flags
+gates ARMED formation (Patrick 弹性原则).
 
 v1 additions (per W1-01 directive + W2-08 EntryModelProtocol spec §3 / §4):
 
@@ -79,7 +83,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from uuid import UUID
 
-from ..bias_engine.daily import BiasDirection, DailyBiasOutput
+from ..bias_engine.daily import DailyBiasOutput
 from ..pda_engine.models import (
     FVG,
     FVGDirection,
@@ -100,7 +104,7 @@ from ..pda_engine.models import (
 from .base import AtomSnapshot, EntryDetectorError
 from .models import OTESpecificFlags, Setup, SetupModel, SetupQualityFlags
 from .unicorn import (
-    _BIAS_TO_DIRECTION,
+    _bias_aligned,
     _dol_on_protective_side,
     _is_opposing_eql,
     _is_opposing_pool,
@@ -132,16 +136,9 @@ class OTEEntryDetector:
         snapshot: AtomSnapshot,
         bias: DailyBiasOutput,
     ) -> list[Setup]:
-        if bias.bias_direction == BiasDirection.NEUTRAL:
-            return []
-
-        target_dir = _BIAS_TO_DIRECTION[bias.bias_direction]
-
-        active_otes = [
-            z
-            for z in snapshot.ote_zones
-            if z.direction == target_dir and z.state == OTEZoneState.ACTIVE
-        ]
+        # INN-199 弹性原则 (2026-05-08 lock): no NEUTRAL hard gate. Setup
+        # direction comes from OTEZone.direction; bias becomes a quality flag.
+        active_otes = [z for z in snapshot.ote_zones if z.state == OTEZoneState.ACTIVE]
         if not active_otes:
             return []
 
@@ -149,6 +146,7 @@ class OTEEntryDetector:
 
         setups: list[Setup] = []
         for ote in active_otes:
+            target_dir = ote.direction
             confluences = self._zone_confluences(ote, snapshot, target_dir)
             if not confluences:
                 continue
@@ -253,13 +251,30 @@ class OTEEntryDetector:
             bias=bias,
         )
 
+        bias_aligned_flag = _bias_aligned(bias.bias_direction, target_dir)
+        if bias_aligned_flag is None:
+            bias_explain = (
+                f"Step 5: bias direction {bias.bias_direction.value} — soft confluence, "
+                "bias_aligned=None (Decision #25 None ≠ False; INN-199 弹性原则)"
+            )
+        elif bias_aligned_flag is True:
+            bias_explain = (
+                f"Step 5: bias direction {bias.bias_direction.value} matches OTE direction "
+                f"{target_dir.value} (bias_aligned=True)"
+            )
+        else:
+            bias_explain = (
+                f"Step 5: bias direction {bias.bias_direction.value} opposes OTE direction "
+                f"{target_dir.value} (bias_aligned=False — soft confluence, still ARMED)"
+            )
+
         explain: list[str] = [
-            f"Step 3: OTEZone {ote.id} (dir={target_dir.value}) active in bias direction",
+            f"Step 3: OTEZone {ote.id} (dir={target_dir.value}) active",
             (
                 f"Step 4: {confluence_kind.upper()} {confluence_atom.id} overlaps "
                 f"OTE zone [{ote.bottom} .. {ote.top}]"
             ),
-            f"Step 5: bias direction {bias.bias_direction.value} matches OTE direction",
+            bias_explain,
             f"Entry = OTE sweet_spot 0.705 = {entry} (cpm_01 authoritative)",
             f"SL = leg_start ± {self._cfg.sl_buffer_ticks} ticks = {sl}",
             tp1_explain,
@@ -299,7 +314,7 @@ class OTEEntryDetector:
         zone_size_ticks = int((ote.top - ote.bottom) / self._cfg.tick_size)
 
         quality = SetupQualityFlags(
-            bias_aligned=True,
+            bias_aligned=bias_aligned_flag,
             htf_narrative_clear=bias.confidence >= self._cfg.min_bias_confidence,
             near_dol=near_dol_flag,
         )
