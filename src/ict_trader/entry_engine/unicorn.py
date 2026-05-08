@@ -6,8 +6,13 @@ SOP source: ``knowledge/sops/entry/unicorn.yaml`` (7-step detection_sequence).
 ICT canonical: ICT 5 Entry Models p10-15 + Advanced ICT Concepts Ch 22.
 
 v0 contract (Patrick 2026-04-29 lock — Sprint 3.3 ARMED-only emit) is
-preserved verbatim: ARMED triggers iff Breaker∩FVG geometric overlap ≥
-``min_overlap_ticks`` in the bias direction. v1 adds **soft confluence
+preserved verbatim with the **INN-199 弹性原则 amendment (2026-05-08 lock)**:
+ARMED triggers iff Breaker∩FVG geometric overlap ≥ ``min_overlap_ticks``
+**in the atom geometry direction** (Breaker.direction == FVG.direction).
+The daily bias is no longer a hard gate — NEUTRAL bias still emits ARMED
+setups; bias becomes a soft quality flag (``SetupQualityFlags.bias_aligned``
+three-valued: True / False / None) and ``ConfluenceEngine.bias_alignment``
+weighs it via the score, never via reject. v1 adds **soft confluence
 quality flags only** — none of the new flags gates ARMED formation
 (Patrick 弹性原则).
 
@@ -126,6 +131,18 @@ _BIAS_TO_DIRECTION: Final[dict[BiasDirection, FVGDirection]] = {
 }
 
 
+def _bias_aligned(bias_direction: BiasDirection, target_dir: FVGDirection) -> bool | None:
+    """Three-valued bias-aligned quality flag (Decision #25 + INN-199 lock).
+
+    NEUTRAL bias yields None (no alignment information — soft confluence,
+    NOT a reject). Otherwise, True iff the bias direction matches the setup
+    direction derived from atom geometry.
+    """
+    if bias_direction == BiasDirection.NEUTRAL:
+        return None
+    return _BIAS_TO_DIRECTION[bias_direction] == target_dir
+
+
 class UnicornEntryDetector:
     """Stateless Unicorn entry detector — see module docstring for contract."""
 
@@ -137,39 +154,40 @@ class UnicornEntryDetector:
         snapshot: AtomSnapshot,
         bias: DailyBiasOutput,
     ) -> list[Setup]:
-        if bias.bias_direction == BiasDirection.NEUTRAL:
-            return []
-
-        target_dir = _BIAS_TO_DIRECTION[bias.bias_direction]
-
-        active_breakers = [
-            b
-            for b in snapshot.breakers
-            if b.direction == target_dir and b.state in (BreakerState.FORMED, BreakerState.TESTED)
-        ]
-        if not active_breakers:
-            return []
-
-        active_fvgs = [
-            f for f in snapshot.fvgs if f.direction == target_dir and f.state == FVGState.ACTIVE
-        ]
-        if not active_fvgs:
-            return []
-
-        self._validate_snapshot_consistency(snapshot, active_breakers, active_fvgs)
-
+        # INN-199 弹性原则 (2026-05-08 lock): no NEUTRAL hard gate. Setup
+        # direction comes from atom geometry; bias becomes a quality flag.
         setups: list[Setup] = []
-        for breaker in active_breakers:
-            for fvg in active_fvgs:
-                setup = self._try_build(
-                    breaker=breaker,
-                    fvg=fvg,
-                    snapshot=snapshot,
-                    bias=bias,
-                    target_dir=target_dir,
-                )
-                if setup is not None:
-                    setups.append(setup)
+        for target_dir in (FVGDirection.BULLISH, FVGDirection.BEARISH):
+            active_breakers = [
+                b
+                for b in snapshot.breakers
+                if b.direction == target_dir
+                and b.state in (BreakerState.FORMED, BreakerState.TESTED)
+            ]
+            if not active_breakers:
+                continue
+
+            active_fvgs = [
+                f
+                for f in snapshot.fvgs
+                if f.direction == target_dir and f.state == FVGState.ACTIVE
+            ]
+            if not active_fvgs:
+                continue
+
+            self._validate_snapshot_consistency(snapshot, active_breakers, active_fvgs)
+
+            for breaker in active_breakers:
+                for fvg in active_fvgs:
+                    setup = self._try_build(
+                        breaker=breaker,
+                        fvg=fvg,
+                        snapshot=snapshot,
+                        bias=bias,
+                        target_dir=target_dir,
+                    )
+                    if setup is not None:
+                        setups.append(setup)
         return setups
 
     # ------------------------------------------------------------------
@@ -242,10 +260,27 @@ class UnicornEntryDetector:
             bias=bias,
         )
 
+        bias_aligned_flag = _bias_aligned(bias.bias_direction, target_dir)
+        if bias_aligned_flag is None:
+            bias_explain = (
+                f"Bias direction {bias.bias_direction.value} — soft confluence, "
+                "bias_aligned=None (Decision #25 None ≠ False; INN-199 弹性原则)"
+            )
+        elif bias_aligned_flag is True:
+            bias_explain = (
+                f"Bias direction {bias.bias_direction.value} matches setup direction "
+                f"{target_dir.value} (bias_aligned=True)"
+            )
+        else:
+            bias_explain = (
+                f"Bias direction {bias.bias_direction.value} opposes setup direction "
+                f"{target_dir.value} (bias_aligned=False — soft confluence, still ARMED)"
+            )
+
         explain: list[str] = [
             (
                 f"Step 5: Breaker {breaker.id} (dir={target_dir.value}, "
-                f"state={breaker.state.value}) active in bias direction"
+                f"state={breaker.state.value}) active"
             ),
             (
                 f"Step 4: FVG {fvg.id} (dir={target_dir.value}) overlaps Breaker "
@@ -255,7 +290,7 @@ class UnicornEntryDetector:
                 f"Step 6: overlap zone [{overlap_low} .. {overlap_high}] "
                 f"≥ min_overlap_ticks={self._cfg.min_overlap_ticks}"
             ),
-            f"Bias direction {bias.bias_direction.value} matches setup direction",
+            bias_explain,
             tp1_explain,
             tp2_explain,
         ]
@@ -294,7 +329,7 @@ class UnicornEntryDetector:
         )
 
         quality = SetupQualityFlags(
-            bias_aligned=True,
+            bias_aligned=bias_aligned_flag,
             htf_narrative_clear=bias.confidence >= self._cfg.min_bias_confidence,
             near_dol=near_dol_flag,
         )

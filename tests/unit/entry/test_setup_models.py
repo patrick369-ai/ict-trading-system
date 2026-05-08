@@ -291,6 +291,17 @@ def test_quality_flags_bias_aligned_must_be_provided() -> None:
         SetupQualityFlags()  # type: ignore[call-arg]
 
 
+def test_quality_flags_bias_aligned_three_valued() -> None:
+    """INN-199 lock (2026-05-08): bias_aligned is three-valued. None is the
+    canonical value when daily bias is NEUTRAL (Decision #25 None ≠ False)."""
+    matched = SetupQualityFlags(bias_aligned=True)
+    opposed = SetupQualityFlags(bias_aligned=False)
+    neutral = SetupQualityFlags(bias_aligned=None)
+    assert matched.bias_aligned is True
+    assert opposed.bias_aligned is False
+    assert neutral.bias_aligned is None
+
+
 def test_supporting_atom_refs_arbitrary_keys() -> None:
     refs: dict[str, UUID] = {
         "breaker": uuid4(),
