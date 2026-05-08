@@ -684,6 +684,7 @@ async def test_inn197_handler_invocation_log_is_throttled(
     """
 
     import logging as _logging
+
     from ict_trader.data_pipeline.bar_pipeline_step_handler import _INVOKED_LOG_EVERY
 
     handler, _rows = _make_handler()
@@ -879,3 +880,377 @@ def _ascending_bar_series(count: int) -> list[Candle]:
 
 def _series_iter(count: int) -> Iterator[int]:
     yield from range(count)
+
+
+# ---------------------------------------------------------------------------
+# INN-200 — 4-tier narrative wiring tests
+# ---------------------------------------------------------------------------
+
+
+from ict_trader.bias_engine.aggregator import NarrativeAggregator  # noqa: E402
+from ict_trader.bias_engine.intraday import (  # noqa: E402
+    IntradayBiasOutput,
+    MatchedDailyProfile,
+    WeekdayProfile,
+)
+from ict_trader.bias_engine.session import (  # noqa: E402
+    PriorSessionCharacter,
+    SessionBiasOutput,
+    SwingSide,
+)
+from ict_trader.bias_engine.weekly import (  # noqa: E402
+    WeeklyBiasOutput,
+    WeeklyPricePosition,
+    WeeklyProfileID,
+)
+from ict_trader.market_structure.models import Direction as _Direction  # noqa: E402
+from ict_trader.planning.models import MarketNarrative  # noqa: E402
+
+
+class _FakeWeeklyEngine:
+    def __init__(self, output: WeeklyBiasOutput | None = None) -> None:
+        self.calls = 0
+        self._output = output
+
+    async def run(self, _input):  # type: ignore[no-untyped-def]
+        self.calls += 1
+        if self._output is not None:
+            return self._output
+        return WeeklyBiasOutput(
+            generated_at=_input.current_ts,
+            bias_direction=BiasDirection.BULLISH,
+            confidence=0.7,
+            narrative_reason="weekly trigger: HTF bullish.",
+            ipda_20d_range_high=Decimal("18100"),
+            ipda_20d_range_low=Decimal("17900"),
+            current_price_position=WeeklyPricePosition.PREMIUM,
+            primary_dol=Decimal("18100"),
+            matched_weekly_profile=WeeklyProfileID.IV_WEDNESDAY_HIGH,
+        )
+
+
+class _FakeSessionEngine:
+    def __init__(self, output: SessionBiasOutput | None = None) -> None:
+        self.calls = 0
+        self._output = output
+
+    async def run(self, _input):  # type: ignore[no-untyped-def]
+        self.calls += 1
+        if self._output is not None:
+            return self._output
+        return SessionBiasOutput(
+            generated_at=_input.current_ts,
+            bias_direction=BiasDirection.BULLISH,
+            confidence=0.65,
+            narrative_reason="session trigger: London expansion.",
+            session=_input.session_to_analyze,
+            session_dol=Decimal("18100"),
+            prior_session_character=PriorSessionCharacter.ACCUMULATION,
+            swing_quality_smooth_side=SwingSide.LOW,
+            swing_quality_jagged_side=SwingSide.HIGH,
+            expansion_expectation="Higher highs expected.",
+        )
+
+
+class _FakeIntradayEngine:
+    def __init__(self, output: IntradayBiasOutput | None = None) -> None:
+        self.calls = 0
+        self._output = output
+
+    async def run(self, _input):  # type: ignore[no-untyped-def]
+        self.calls += 1
+        if self._output is not None:
+            return self._output
+        return IntradayBiasOutput(
+            generated_at=_input.current_ts,
+            bias_direction=BiasDirection.BULLISH,
+            confidence=0.6,
+            narrative_reason="intraday trigger: NY continuation.",
+            matched_daily_profile=MatchedDailyProfile.LONDON_REV_NY_CONT,
+            profile_confidence=0.7,
+            weekday_profile=WeekdayProfile.MON_RESET,
+            weekly_profile_alignment=True,
+            expected_ny_am_behavior="Trend up.",
+            expected_ny_pm_behavior="Continue trend.",
+            recommended_entry_models=["UNICORN", "OTE"],
+            unified_invalidation="Above premium violates trend.",
+        )
+
+
+def _make_handler_with_4_tiers(
+    *,
+    audit_rows: list[AuditLogEntry] | None = None,
+    setups: list[Setup] | None = None,
+    daily_engine: Any | None = None,
+    weekly_engine: _FakeWeeklyEngine | None = None,
+    session_engine: _FakeSessionEngine | None = None,
+    intraday_engine: _FakeIntradayEngine | None = None,
+    aggregator: NarrativeAggregator | None = None,
+    config: BarPipelineStepHandlerConfig | None = None,
+    detector_pool: Any | None = None,
+) -> tuple[BarPipelineStepHandler, list[AuditLogEntry], dict[str, Any]]:
+    rows: list[AuditLogEntry] = audit_rows if audit_rows is not None else []
+    audit_writer = _FakeAuditWriter(rows=rows)
+    pool = detector_pool if detector_pool is not None else _FakeDetectorPool(
+        output=_minimal_detector_output(),
+    )
+    setups_list = setups or []
+    real_broker = PaperSimBrokerAdapter(
+        BrokerInstrumentRegistry.default_micro_futures(),
+    )
+    risk_config = RiskV1Config()
+    sizing = SizingEngine(risk_config)
+    state_engine = SetupStateEngine()
+
+    daily = daily_engine or _FakeBiasEngine()
+    weekly = weekly_engine or _FakeWeeklyEngine()
+    session = session_engine or _FakeSessionEngine()
+    intraday = intraday_engine or _FakeIntradayEngine()
+    agg = aggregator or NarrativeAggregator()
+
+    handler = BarPipelineStepHandler(
+        symbol=SYMBOL,
+        detector_pool=pool,
+        unicorn_detector=_FakeUnicornDetector(setups_list),
+        ote_detector=_FakeOTEDetector(),
+        confluence_engine=_FakeConfluenceEngine(),
+        bias_engine=daily,
+        setup_state_engine=state_engine,
+        sizing_engine=sizing,
+        broker=real_broker,
+        time_engine=None,
+        audit_writer=audit_writer,
+        account_state_provider=make_static_account_state_provider(broker=real_broker),
+        risk_config=risk_config,
+        config=config or BarPipelineStepHandlerConfig(min_bars_for_detection=2),
+        weekly_bias_engine=weekly,  # type: ignore[arg-type]
+        session_bias_engine=session,  # type: ignore[arg-type]
+        intraday_bias_engine=intraday,  # type: ignore[arg-type]
+        narrative_aggregator=agg,
+    )
+    return handler, rows, {
+        "daily": daily,
+        "weekly": weekly,
+        "session": session,
+        "intraday": intraday,
+    }
+
+
+class _AlwaysAcceptingAggregator:
+    """Test stub for :class:`NarrativeAggregator` that always returns a
+    BULLISH narrative regardless of which engines are present.
+
+    The real aggregator's required-engine fail-closed table would
+    reject default test bars (Thu 10:00 ET → intraday required,
+    intraday short-circuits → aggregator returns None).  Tests that
+    care about the wiring + cache + audit-row contract use this stub;
+    tests that care about the aggregator's own logic live in
+    ``tests/unit/bias/test_narrative_aggregator.py``.
+    """
+
+    def aggregate(
+        self,
+        *,
+        daily_bias,  # type: ignore[no-untyped-def]
+        weekly_bias,
+        session_bias,
+        intraday_bias,
+        current_ts,
+        snapshot_id,
+        instrument="NQ",
+    ):
+        return MarketNarrative(
+            snapshot_id=snapshot_id,
+            generated_at=current_ts,
+            directional_bias=_Direction.BULLISH,
+            confidence=0.7,
+            reasoning="test stub aggregator",
+            aggregator_warnings=[],
+            engine_versions={"daily": "v0"},
+            aggregator_version="v0.test",
+        )
+
+
+@pytest.mark.asyncio
+async def test_four_tier_chain_invokes_all_engines_and_emits_narrative_audit() -> None:
+    """4-tier chain wired → daily + weekly + session + narrative audit rows fire.
+
+    Asserts the INN-200 acceptance: with all 4 engines + aggregator
+    wired, the handler invokes each tier (subject to its own input
+    pre-conditions), emits per-tier ``stage='bias'`` audit rows, and
+    closes with one ``subject_kind='market_narrative'`` row carrying
+    the aggregated directional bias.
+
+    Uses :class:`_AlwaysAcceptingAggregator` so the test isolates the
+    handler-side wiring from the real aggregator's required-engine
+    table (covered separately in ``test_narrative_aggregator.py``).
+    """
+    handler, rows, engines = _make_handler_with_4_tiers(
+        aggregator=_AlwaysAcceptingAggregator(),  # type: ignore[arg-type]
+    )
+    await handler(_step(_candle(minute=0)))
+    await handler(_step(_candle(minute=1)))
+
+    bias_rows = [r for r in rows if r.stage == "bias"]
+    tiers_seen = {r.context.get("tier") for r in bias_rows}
+    assert "daily" in tiers_seen
+    assert "weekly" in tiers_seen
+    assert "session" in tiers_seen
+    # narrative audit row uses subject_kind='market_narrative'
+    narrative_rows = [
+        r for r in rows
+        if r.subject_kind == "market_narrative"
+        and r.outcome == "aggregated"
+    ]
+    assert narrative_rows, "expected at least 1 aggregated narrative row"
+    # Each tier engine ran at least once across the 2 bars (cache hits
+    # short-circuit subsequent invocations within the same key).
+    assert engines["daily"].calls >= 1
+    assert engines["weekly"].calls >= 1
+    assert engines["session"].calls >= 1
+
+
+@pytest.mark.asyncio
+async def test_narrative_harmonizes_direction_into_daily_envelope() -> None:
+    """Detector receives a daily-bias envelope whose ``bias_direction``
+    matches the narrative's ``directional_bias``."""
+    bullish_daily = DailyBiasOutput(
+        bias_direction=BiasDirection.NEUTRAL,  # daily NEUTRAL …
+        confidence=0.3,
+        narrative_reason="daily fail-safe.",
+    )
+    handler, _rows, _ = _make_handler_with_4_tiers(
+        daily_engine=_FakeBiasEngine(output_factory=lambda: bullish_daily),
+        # … but weekly + session + intraday all BULLISH so the
+        # aggregator's intraday>session>daily>weekly priority lands BULLISH.
+        aggregator=_AlwaysAcceptingAggregator(),  # type: ignore[arg-type]
+    )
+
+    setups_received: list[BiasDirection] = []
+
+    class _CapturingDetector:
+        def detect(self, _snapshot, bias):  # type: ignore[no-untyped-def]
+            setups_received.append(bias.bias_direction)
+            return []
+
+    handler._unicorn = _CapturingDetector()  # type: ignore[assignment]
+
+    await handler(_step(_candle(minute=0)))
+    await handler(_step(_candle(minute=1)))
+
+    # At least one detector invocation saw the harmonized direction
+    assert setups_received, "detector must have been invoked"
+    assert BiasDirection.BULLISH in setups_received, (
+        f"expected harmonized BULLISH, saw {setups_received}"
+    )
+
+
+@pytest.mark.asyncio
+async def test_4_tier_caches_short_circuit_within_window() -> None:
+    """Within one (NY date / ISO week / session) window each tier
+    engine is hit at most once; subsequent bars get cache_hit rows."""
+    handler, rows, engines = _make_handler_with_4_tiers(
+        aggregator=_AlwaysAcceptingAggregator(),  # type: ignore[arg-type]
+    )
+    for minute in range(4):
+        await handler(_step(_candle(minute=minute), sequence=minute))
+
+    # Daily / weekly / session engines all called once total (NY date,
+    # ISO week, and session cache windows are all stable across the 4
+    # adjacent M1 bars).
+    assert engines["daily"].calls == 1
+    assert engines["weekly"].calls == 1
+    assert engines["session"].calls == 1
+
+    cache_hit_rows = [r for r in rows if r.outcome == "cache_hit"]
+    assert any(
+        r.subject_kind == "daily_bias_cache" for r in cache_hit_rows
+    ), "expected daily cache_hit"
+    assert any(
+        r.subject_kind == "weekly_bias_cache" for r in cache_hit_rows
+    ), "expected weekly cache_hit"
+    assert any(
+        r.subject_kind == "session_bias_cache" for r in cache_hit_rows
+    ), "expected session cache_hit"
+
+
+@pytest.mark.asyncio
+async def test_legacy_daily_only_path_when_4_tier_not_wired() -> None:
+    """When weekly/session/intraday engines are missing, the chain
+    falls back to single-tier daily-only mode (existing test surface)."""
+    daily = _FakeBiasEngine()
+    handler, rows = _make_handler(bias_engine=daily)
+    # Note: _make_handler doesn't pass any of the 4-tier engines.
+    await handler(_step(_candle(minute=0)))
+    await handler(_step(_candle(minute=1)))
+
+    # Daily fired; no weekly / session / narrative rows in legacy mode.
+    bias_rows = [r for r in rows if r.stage == "bias"]
+    weekly_rows = [
+        r for r in bias_rows if r.context.get("tier") == "weekly"
+    ]
+    narrative_rows = [
+        r for r in rows if r.subject_kind == "market_narrative"
+    ]
+    # Daily entry is unchanged (no "tier" key on legacy daily row in older
+    # baseline, but new code adds tier="daily" to the success row); the
+    # weekly + narrative rows must remain absent in legacy mode.
+    assert daily.calls == 1
+    assert weekly_rows == []
+    assert narrative_rows == []
+
+
+def test_harmonize_daily_with_narrative_overwrites_direction_only() -> None:
+    """Unit test the harmonizer keeps daily-tier-specific anchors intact."""
+    daily = DailyBiasOutput(
+        bias_direction=BiasDirection.NEUTRAL,
+        confidence=0.2,
+        narrative_reason="daily fail-safe to NEUTRAL.",
+        draw_on_liquidity_target=Decimal("18100"),
+        pdh_level=Decimal("18050"),
+        pdl_level=Decimal("17950"),
+        expected_day_type=DailyProfile.T1_TREND_BULLISH_OLHC,
+        warnings=["llm_chain_short_circuit"],
+    )
+    narrative = MarketNarrative(
+        snapshot_id=uuid4(),
+        generated_at=datetime(2026, 5, 7, 14, 0, tzinfo=UTC),
+        directional_bias=_Direction.BULLISH,
+        confidence=0.72,
+        reasoning="weekly+session+intraday all BULLISH",
+        aggregator_warnings=["weekly_disagrees:bearish"],
+        engine_versions={"daily": "v0", "weekly": "v0.1"},
+    )
+    from ict_trader.data_pipeline.bar_pipeline_step_handler import (
+        _harmonize_daily_with_narrative,
+    )
+    out = _harmonize_daily_with_narrative(daily=daily, narrative=narrative)
+    assert out.bias_direction == BiasDirection.BULLISH
+    assert out.confidence == 0.72
+    # Anchor fields preserved
+    assert out.draw_on_liquidity_target == Decimal("18100")
+    assert out.pdh_level == Decimal("18050")
+    assert out.pdl_level == Decimal("17950")
+    assert out.expected_day_type == DailyProfile.T1_TREND_BULLISH_OLHC
+    # Warning carries narrative annotation
+    assert any("narrative_harmonized" in w for w in out.warnings)
+
+
+@pytest.mark.asyncio
+async def test_intraday_skip_input_unavailable_emits_audit_row() -> None:
+    """Intraday tier short-circuits gracefully when London window is not
+    yet in the buffer — emits ``skipped_input_unavailable`` row."""
+    handler, rows, _ = _make_handler_with_4_tiers(
+        aggregator=_AlwaysAcceptingAggregator(),  # type: ignore[arg-type]
+    )
+    # Default _candle starts at 2026-05-07 14:00 UTC (10:00 ET = NY_AM).
+    # No bars from London window, so intraday must skip.
+    await handler(_step(_candle(minute=0)))
+    await handler(_step(_candle(minute=1)))
+
+    skip_rows = [
+        r for r in rows
+        if r.subject_kind == "intraday_bias_input"
+        and r.outcome == "skipped_input_unavailable"
+    ]
+    assert skip_rows, "expected intraday skip audit when London not in buffer"

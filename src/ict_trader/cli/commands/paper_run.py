@@ -41,7 +41,11 @@ from ict_trader.api import (
     build_version_app,
     make_uvicorn_server,
 )
+from ict_trader.bias_engine.aggregator import NarrativeAggregator
 from ict_trader.bias_engine.daily import DailyBiasEngine
+from ict_trader.bias_engine.intraday import IntradayBiasEngine
+from ict_trader.bias_engine.session import SessionBiasEngine
+from ict_trader.bias_engine.weekly import WeeklyBiasEngine
 from ict_trader.cli import lifecycle as lifespan_mod
 from ict_trader.cli.config_loader import RuntimeConfig, load_runtime_config
 from ict_trader.cli.lifecycle import StartupError
@@ -520,6 +524,10 @@ def _build_bar_pipeline_step_handler(
             f"daily-bias LLM client not available: {exc!s}",
         ) from exc
     bias_engine = DailyBiasEngine(llm_client=llm_client)
+    weekly_bias_engine = WeeklyBiasEngine(llm_client=llm_client)
+    session_bias_engine = SessionBiasEngine(llm_client=llm_client)
+    intraday_bias_engine = IntradayBiasEngine(llm_client=llm_client)
+    narrative_aggregator = NarrativeAggregator()
 
     risk_v1_path = config.config_dir / "risk_v1.yaml"
     try:
@@ -564,9 +572,15 @@ def _build_bar_pipeline_step_handler(
         account_state_provider=account_state_provider,
         risk_config=risk_config,
         config=BarPipelineStepHandlerConfig(),
+        weekly_bias_engine=weekly_bias_engine,
+        session_bias_engine=session_bias_engine,
+        intraday_bias_engine=intraday_bias_engine,
+        narrative_aggregator=narrative_aggregator,
     )
     logger.info(
-        "bar_pipeline_step_handler_wired symbol=%s detector_pool=on bias_engine=on confluence_engine=on",
+        "bar_pipeline_step_handler_wired symbol=%s detector_pool=on "
+        "bias_engine=on confluence_engine=on weekly_bias=on session_bias=on "
+        "intraday_bias=on narrative_aggregator=on",
         symbol,
     )
     return handler
