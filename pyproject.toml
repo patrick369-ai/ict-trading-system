@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "ict-trader"
 version = "0.1.0"
 description = "ICT-based automated futures trading system"
+license = {text = "MIT (project) / CC BY-NC-SA 4.0 (Pine-derived detectors)"}
 requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.26",

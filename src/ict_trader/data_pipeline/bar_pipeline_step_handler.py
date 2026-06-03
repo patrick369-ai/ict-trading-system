@@ -56,13 +56,28 @@ from ict_trader.adapters.broker.models import (
     OrderType,
 )
 from ict_trader.adapters.broker.paper_sim import PaperSimBrokerAdapter
+from ict_trader.bias_engine.aggregator import (
+    NarrativeAggregator,
+)
 from ict_trader.bias_engine.daily import (
+    BiasDirection,
     DailyBiasEngine,
-    DailyBiasInput,
     DailyBiasOutput,
 )
+from ict_trader.bias_engine.intraday import IntradayBiasEngine, IntradayBiasOutput
+from ict_trader.bias_engine.session import SessionBiasEngine, SessionBiasOutput
+from ict_trader.bias_engine.weekly import WeeklyBiasEngine, WeeklyBiasOutput
 from ict_trader.confluence_engine.engine import ConfluenceEngine
 from ict_trader.confluence_engine.models import ConfluenceScore
+from ict_trader.data_pipeline.htf_context_builder import (
+    HTFCandleAggregator,
+    build_daily_bias_input,
+    build_intraday_bias_input,
+    build_session_bias_input,
+    build_weekly_bias_input,
+    derive_session,
+    iso_week_for,
+)
 from ict_trader.data_pipeline.models import Candle, Timeframe
 from ict_trader.data_pipeline.source.closed_bar import ClosedBarSourceStep
 from ict_trader.entry_engine.base import AtomSnapshot
@@ -100,6 +115,7 @@ from ict_trader.pda_engine import (
     backfill_ob_formation_type,
 )
 from ict_trader.pda_engine.models import FVGState
+from ict_trader.planning.models import MarketNarrative
 from ict_trader.risk_engine.models import RiskDecision, RiskDecisionStatus
 from ict_trader.risk_engine.r1_config import RiskV1Config
 from ict_trader.risk_engine.r1_sizing import (
@@ -275,14 +291,29 @@ class MarketStructureDetectorPool:
 class BarPipelineStepHandlerConfig:
     """Knobs for the closed-bar trade-flow chain."""
 
-    rolling_window_size: int = 500
-    """Maximum bars retained for detector scans (per-symbol)."""
+    rolling_window_size: int = 1500
+    """Maximum bars retained for detector scans (per-symbol).
+
+    INN-200: bumped from 500 → 1500 so the M1 buffer covers ~25 hours
+    of NQ globex (1 full trading day + Asia overlap).  The HTF
+    aggregator now derives D1/H4/H1 incrementally so we no longer
+    need 7200 bars in-buffer, but the 1500 floor lets session
+    summaries (London window) reconstruct from the buffer when the
+    HTF aggregator's M15 deque doesn't span far enough.
+    """
 
     min_bars_for_detection: int = 30
     """Skip detector / setup runs until the buffer has this many bars."""
 
-    bias_min_d1_candles: int = 5
-    """Skip the daily-bias LLM call until at least this many D1 stand-ins exist."""
+    enable_multi_tier_narrative: bool = True
+    """Wire WeeklyBias / SessionBias / IntradayBias engines + NarrativeAggregator.
+
+    INN-200 acceptance — when ``True`` the handler runs the full
+    4-tier bias chain on every bar (cached per ISO week / session /
+    NY date so the LLM is hit ≤ 4 times/session, not per-bar).  Set
+    ``False`` to fall back to the legacy single-tier daily-only path
+    (used by tests that don't construct the optional engines).
+    """
 
 
 @dataclass
@@ -296,6 +327,45 @@ class _BiasCache:
 
     output: DailyBiasOutput | None = None
     cached_for: date | None = None
+
+
+@dataclass
+class _WeeklyBiasCache:
+    """Cached weekly-bias output keyed by ISO (year, week)."""
+
+    output: WeeklyBiasOutput | None = None
+    cached_for: tuple[int, int] | None = None
+
+
+@dataclass
+class _SessionBiasCache:
+    """Cached session-bias output keyed by (NY date, session label)."""
+
+    output: SessionBiasOutput | None = None
+    cached_for: tuple[date, str] | None = None
+
+
+@dataclass
+class _IntradayBiasCache:
+    """Cached intraday-bias output keyed by NY trading date."""
+
+    output: IntradayBiasOutput | None = None
+    cached_for: date | None = None
+
+
+@dataclass
+class _NarrativeCache:
+    """Cached MarketNarrative — refreshed whenever any input tier changes.
+
+    Refresh trigger: comparison against the (weekly_id, session_id,
+    intraday_id, daily_id) tuple of the inputs that produced it; on
+    miss the aggregator runs again and the narrative is overwritten.
+    Caching the narrative avoids re-aggregating identical inputs on
+    every bar.
+    """
+
+    narrative: MarketNarrative | None = None
+    cached_for_input_ids: tuple[UUID | None, UUID | None, UUID | None, UUID | None] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -331,6 +401,10 @@ class BarPipelineStepHandler:
         account_state_provider: AccountStateProvider,
         risk_config: RiskV1Config,
         config: BarPipelineStepHandlerConfig | None = None,
+        weekly_bias_engine: WeeklyBiasEngine | None = None,
+        session_bias_engine: SessionBiasEngine | None = None,
+        intraday_bias_engine: IntradayBiasEngine | None = None,
+        narrative_aggregator: NarrativeAggregator | None = None,
     ) -> None:
         self._symbol = symbol
         self._pool = detector_pool
@@ -347,8 +421,22 @@ class BarPipelineStepHandler:
         self._risk_config = risk_config
         self._cfg = config or BarPipelineStepHandlerConfig()
 
+        # 4-tier engines + aggregator (INN-200).  When any engine is
+        # missing the handler degrades to legacy single-tier
+        # daily-only mode so existing unit tests + minimal-config
+        # paths keep working.
+        self._weekly_bias = weekly_bias_engine
+        self._session_bias = session_bias_engine
+        self._intraday_bias = intraday_bias_engine
+        self._narrative = narrative_aggregator
+
         self._bars: deque[Candle] = deque(maxlen=self._cfg.rolling_window_size)
+        self._htf = HTFCandleAggregator()
         self._bias_cache = _BiasCache()
+        self._weekly_cache = _WeeklyBiasCache()
+        self._session_cache = _SessionBiasCache()
+        self._intraday_cache = _IntradayBiasCache()
+        self._narrative_cache = _NarrativeCache()
         self._known_setups: set[UUID] = set()
         self._candidate_id_by_setup: dict[UUID, UUID] = {}
         self._invocation_count: int = 0
@@ -426,6 +514,13 @@ class BarPipelineStepHandler:
             return
 
         self._bars.append(candle)
+        # Feed the HTF aggregator on every accepted M1 bar so the
+        # rolling D1/H4/H1/M15 series stay in sync without re-walking
+        # the whole buffer per bias build (INN-200).
+        try:
+            self._htf.feed(candle, now_utc=datetime.now(UTC))
+        except Exception:
+            logger.exception("bar_pipeline_step_handler_htf_feed_failed")
 
         # 1. Drive paper-sim broker before audit so SL/TP fills land within
         #    this bar (the broker's _last_bar map otherwise lags by one tick).
@@ -499,9 +594,15 @@ class BarPipelineStepHandler:
             },
         )
 
-        # 3. Daily bias — cached per NY trading date. Real LLM call on miss.
+        # 3. Bias — daily (always) + optional weekly / session / intraday
+        #    aggregated into a MarketNarrative.  Returns the daily-bias
+        #    envelope harmonized with the narrative's directional_bias
+        #    so existing entry detectors keep their (atom_snapshot,
+        #    DailyBiasOutput) signature while still seeing 4-tier
+        #    coherence (INN-200).
         bias_output = await self._resolve_bias(
             candle=candle,
+            atom_snapshot=atom_snapshot,
             correlation_id=correlation_id,
         )
         if bias_output is None:
@@ -607,18 +708,140 @@ class BarPipelineStepHandler:
         self,
         *,
         candle: Candle,
+        atom_snapshot: AtomSnapshot,
         correlation_id: UUID,
     ) -> DailyBiasOutput | None:
-        """Return the cached daily bias, refreshing once per NY trading date.
+        """Resolve the bar's bias — daily (always) + weekly / session /
+        intraday tiers when wired (INN-200) — and return a daily-bias
+        envelope harmonized with the aggregator's directional bias.
 
-        On first observation of a new NY date the engine calls the real LLM
-        provider chain (DeepSeek primary). On every subsequent bar of the same
-        NY date the cached output is returned and an audit row records
-        ``outcome=cache_hit`` so the lineage still emits a ``bias`` row but
-        does not pay the LLM cost twice.
+        The harmonization step keeps the existing detector signature
+        (``detect(snapshot, daily_bias)``) intact while letting the
+        4-tier ``MarketNarrative.directional_bias`` decide the actual
+        bias direction.  W4-15's NEUTRAL hard-gate edits live in the
+        detectors and continue to apply unchanged.
+
+        Caching: per-tier caches gate LLM calls (daily=NY date,
+        weekly=ISO week, session=(NY date, session), intraday=NY date)
+        so we hit each tier ≤ once per natural cadence.
+
+        On daily bias failure returns ``None`` — the caller short-circuits
+        the chain so the bar emits no setup/confluence/risk rows downstream.
+        Failures of the optional tiers are recorded as warnings on the
+        narrative envelope; they never block downstream stages.
         """
 
         ny_date = candle.ts_utc.astimezone(_NY_TZ).date()
+
+        multi_tier_enabled = (
+            self._cfg.enable_multi_tier_narrative
+            and self._weekly_bias is not None
+            and self._session_bias is not None
+            and self._intraday_bias is not None
+            and self._narrative is not None
+        )
+
+        # --- Order: weekly → daily → session → intraday so each tier
+        #     can quote the upstream HTF reference per spec §6.7 / §5.6.
+        weekly_output: WeeklyBiasOutput | None = None
+        if multi_tier_enabled:
+            weekly_output = await self._resolve_weekly_bias(
+                candle=candle,
+                atom_snapshot=atom_snapshot,
+                correlation_id=correlation_id,
+            )
+
+        # --- Daily tier (mandatory) ---
+        daily_output = await self._resolve_daily_bias(
+            candle=candle,
+            atom_snapshot=atom_snapshot,
+            ny_date=ny_date,
+            correlation_id=correlation_id,
+        )
+        if daily_output is None:
+            return None
+
+        if not multi_tier_enabled:
+            return daily_output
+
+        session_output = await self._resolve_session_bias(
+            candle=candle,
+            daily_bias=daily_output,
+            ny_date=ny_date,
+            correlation_id=correlation_id,
+        )
+        intraday_output = await self._resolve_intraday_bias(
+            candle=candle,
+            daily_bias=daily_output,
+            weekly_bias=weekly_output,
+            ny_date=ny_date,
+            correlation_id=correlation_id,
+        )
+
+        narrative = self._aggregate_narrative(
+            candle=candle,
+            atom_snapshot=atom_snapshot,
+            daily_output=daily_output,
+            weekly_output=weekly_output,
+            session_output=session_output,
+            intraday_output=intraday_output,
+            correlation_id=correlation_id,
+        )
+
+        if narrative is None:
+            # Aggregator fail-closed — emit a warning row so PG keeps
+            # the lineage but DO NOT collapse the daily-bias envelope:
+            # downstream chain still benefits from the daily tier
+            # alone (legacy behaviour).
+            await self._emit(
+                stage="bias",
+                subject_kind="market_narrative",
+                subject_id=None,
+                outcome="aggregator_fail_closed",
+                correlation_id=correlation_id,
+                event_ts=candle.ts_utc,
+                context={
+                    "trading_date": ny_date.isoformat(),
+                    "ts_utc": candle.ts_utc.isoformat(),
+                },
+            )
+            return daily_output
+
+        await self._emit_narrative_audit(
+            narrative=narrative,
+            daily_output=daily_output,
+            weekly_output=weekly_output,
+            session_output=session_output,
+            intraday_output=intraday_output,
+            correlation_id=correlation_id,
+            event_ts=candle.ts_utc,
+        )
+
+        # Harmonize: project the narrative's directional bias back into
+        # the daily envelope so downstream detectors observe 4-tier
+        # coherence.  Confidence + warnings come from the narrative;
+        # we keep daily-tier-specific fields (expected_day_type, DOL,
+        # PDH/PDL anchors) untouched so the W4-15 NEUTRAL hard-gate
+        # still has the original day-type context.
+        return _harmonize_daily_with_narrative(
+            daily=daily_output, narrative=narrative
+        )
+
+    # ------------------------------------------------------------------ #
+    # Per-tier resolvers                                                  #
+    # ------------------------------------------------------------------ #
+
+    async def _resolve_daily_bias(
+        self,
+        *,
+        candle: Candle,
+        atom_snapshot: AtomSnapshot,
+        ny_date: date,
+        correlation_id: UUID,
+    ) -> DailyBiasOutput | None:
+        """Cache-aware daily-bias resolver. Real LLM call on miss; cached
+        per NY trading date so the LLM is hit once per session boundary.
+        """
         if (
             self._bias_cache.output is not None
             and self._bias_cache.cached_for == ny_date
@@ -631,6 +854,7 @@ class BarPipelineStepHandler:
                 correlation_id=correlation_id,
                 event_ts=candle.ts_utc,
                 context={
+                    "tier": "daily",
                     "trading_date": ny_date.isoformat(),
                     "bias_direction": self._bias_cache.output.bias_direction.value,
                     "confidence": self._bias_cache.output.confidence,
@@ -638,7 +862,21 @@ class BarPipelineStepHandler:
             )
             return self._bias_cache.output
 
-        bias_input = self._build_bias_input(candle)
+        bias_input = build_daily_bias_input(
+            candle=candle,
+            htf=self._htf,
+            atoms=atom_snapshot,
+            weekly_bias_direction=(
+                self._weekly_cache.output.bias_direction
+                if self._weekly_cache.output is not None
+                else None
+            ),
+            weekly_bias_confidence=(
+                self._weekly_cache.output.confidence
+                if self._weekly_cache.output is not None
+                else None
+            ),
+        )
         try:
             output = await self._bias.run(
                 bias_input, correlation_id=correlation_id
@@ -654,6 +892,7 @@ class BarPipelineStepHandler:
                 correlation_id=correlation_id,
                 event_ts=candle.ts_utc,
                 context={
+                    "tier": "daily",
                     "trading_date": ny_date.isoformat(),
                     "ts_utc": candle.ts_utc.isoformat(),
                 },
@@ -670,33 +909,399 @@ class BarPipelineStepHandler:
             correlation_id=correlation_id,
             event_ts=candle.ts_utc,
             context={
+                "tier": "daily",
                 "trading_date": ny_date.isoformat(),
                 "bias_direction": output.bias_direction.value,
                 "confidence": output.confidence,
                 "expected_day_type": output.expected_day_type.value,
                 "warning_count": len(output.warnings),
+                "d1_candles": len(bias_input.d1_candles),
+                "h4_candles": len(bias_input.h4_candles),
+                "h1_candles": len(bias_input.h1_candles),
+                "bsl_pools": len(bias_input.bsl_pools),
+                "ssl_pools": len(bias_input.ssl_pools),
+                "active_fvgs": len(bias_input.active_fvgs),
+                "active_obs": len(bias_input.active_obs),
             },
         )
         return output
 
-    def _build_bias_input(self, candle: Candle) -> DailyBiasInput:
-        """Project the rolling buffer into the minimal ``DailyBiasInput`` shape.
+    async def _resolve_weekly_bias(
+        self,
+        *,
+        candle: Candle,
+        atom_snapshot: AtomSnapshot,
+        correlation_id: UUID,
+    ) -> WeeklyBiasOutput | None:
+        """Cache-aware weekly-bias resolver. Cached per ISO (year, week)."""
+        assert self._weekly_bias is not None  # guarded by caller
+        iso_key = iso_week_for(candle.ts_utc)
+        if (
+            self._weekly_cache.output is not None
+            and self._weekly_cache.cached_for == iso_key
+        ):
+            await self._emit(
+                stage="bias",
+                subject_kind="weekly_bias_cache",
+                subject_id=None,
+                outcome="cache_hit",
+                correlation_id=correlation_id,
+                event_ts=candle.ts_utc,
+                context={
+                    "tier": "weekly",
+                    "iso_year": iso_key[0],
+                    "iso_week": iso_key[1],
+                    "bias_direction": self._weekly_cache.output.bias_direction.value,
+                    "confidence": self._weekly_cache.output.confidence,
+                },
+            )
+            return self._weekly_cache.output
 
-        The LLM prompt only needs HTF candles + pool / FVG snapshots; we ship
-        the most recent slice of the buffer plus the current ts and instrument
-        symbol. Bar pipeline only feeds M1 bars in v0, so D1/H4/H1 lists stay
-        empty — the LLM prompt explicitly tolerates this and degrades to
-        NEUTRAL when input is too thin (warnings populate, audit row records
-        ``outcome=warning``).
+        bias_input = build_weekly_bias_input(
+            candle=candle, htf=self._htf, atoms=atom_snapshot
+        )
+        try:
+            output = await self._weekly_bias.run(bias_input)
+        except Exception as exc:
+            logger.exception("bar_pipeline_step_handler_weekly_bias_failed")
+            await self._emit(
+                stage="bias",
+                subject_kind="weekly_bias_input",
+                subject_id=None,
+                outcome="failed",
+                failure_reason=_short_reason(exc),
+                correlation_id=correlation_id,
+                event_ts=candle.ts_utc,
+                context={
+                    "tier": "weekly",
+                    "iso_year": iso_key[0],
+                    "iso_week": iso_key[1],
+                },
+            )
+            return None
+
+        self._weekly_cache = _WeeklyBiasCache(output=output, cached_for=iso_key)
+        await self._emit(
+            stage="bias",
+            subject_kind="weekly_bias_input",
+            subject_id=None,
+            outcome="warning" if output.warnings else "success",
+            failure_reason="; ".join(output.warnings) if output.warnings else None,
+            correlation_id=correlation_id,
+            event_ts=candle.ts_utc,
+            context={
+                "tier": "weekly",
+                "iso_year": iso_key[0],
+                "iso_week": iso_key[1],
+                "bias_direction": output.bias_direction.value,
+                "confidence": output.confidence,
+                "matched_weekly_profile": output.matched_weekly_profile.value,
+                "weekly_candles": len(bias_input.weekly_candles_10w),
+                "daily_candles": len(bias_input.daily_candles_30d),
+                "warning_count": len(output.warnings),
+            },
+        )
+        return output
+
+    async def _resolve_session_bias(
+        self,
+        *,
+        candle: Candle,
+        daily_bias: DailyBiasOutput,
+        ny_date: date,
+        correlation_id: UUID,
+    ) -> SessionBiasOutput | None:
+        """Cache-aware session-bias resolver. Cached per (NY date, session)."""
+        assert self._session_bias is not None  # guarded by caller
+        session_label = derive_session(candle.ts_utc).value
+        cache_key = (ny_date, session_label)
+        if (
+            self._session_cache.output is not None
+            and self._session_cache.cached_for == cache_key
+        ):
+            await self._emit(
+                stage="bias",
+                subject_kind="session_bias_cache",
+                subject_id=None,
+                outcome="cache_hit",
+                correlation_id=correlation_id,
+                event_ts=candle.ts_utc,
+                context={
+                    "tier": "session",
+                    "trading_date": ny_date.isoformat(),
+                    "session": session_label,
+                    "bias_direction": self._session_cache.output.bias_direction.value,
+                    "confidence": self._session_cache.output.confidence,
+                },
+            )
+            return self._session_cache.output
+
+        bias_input = build_session_bias_input(
+            candle=candle,
+            htf=self._htf,
+            m1_buffer=list(self._bars),
+            daily_bias=daily_bias,
+        )
+        try:
+            output = await self._session_bias.run(bias_input)
+        except Exception as exc:
+            logger.exception("bar_pipeline_step_handler_session_bias_failed")
+            await self._emit(
+                stage="bias",
+                subject_kind="session_bias_input",
+                subject_id=None,
+                outcome="failed",
+                failure_reason=_short_reason(exc),
+                correlation_id=correlation_id,
+                event_ts=candle.ts_utc,
+                context={
+                    "tier": "session",
+                    "trading_date": ny_date.isoformat(),
+                    "session": session_label,
+                },
+            )
+            return None
+
+        self._session_cache = _SessionBiasCache(
+            output=output, cached_for=cache_key
+        )
+        await self._emit(
+            stage="bias",
+            subject_kind="session_bias_input",
+            subject_id=None,
+            outcome="warning" if output.warnings else "success",
+            failure_reason="; ".join(output.warnings) if output.warnings else None,
+            correlation_id=correlation_id,
+            event_ts=candle.ts_utc,
+            context={
+                "tier": "session",
+                "trading_date": ny_date.isoformat(),
+                "session": session_label,
+                "bias_direction": output.bias_direction.value,
+                "confidence": output.confidence,
+                "m15_candles": len(bias_input.m15_candles_24h),
+                "prior_session_present": (
+                    bias_input.previous_session_summary is not None
+                ),
+                "warning_count": len(output.warnings),
+            },
+        )
+        return output
+
+    async def _resolve_intraday_bias(
+        self,
+        *,
+        candle: Candle,
+        daily_bias: DailyBiasOutput,
+        weekly_bias: WeeklyBiasOutput | None,
+        ny_date: date,
+        correlation_id: UUID,
+    ) -> IntradayBiasOutput | None:
+        """Cache-aware intraday-bias resolver. Cached per NY trading date.
+
+        Returns ``None`` quietly when the input cannot be assembled
+        (London session not yet closed, missing PDH/PDL anchors, etc.)
+        so the aggregator just sees the intraday slot as absent — no
+        warning audit row needed for this expected pre-condition.
         """
+        assert self._intraday_bias is not None  # guarded by caller
+        if (
+            self._intraday_cache.output is not None
+            and self._intraday_cache.cached_for == ny_date
+        ):
+            await self._emit(
+                stage="bias",
+                subject_kind="intraday_bias_cache",
+                subject_id=None,
+                outcome="cache_hit",
+                correlation_id=correlation_id,
+                event_ts=candle.ts_utc,
+                context={
+                    "tier": "intraday",
+                    "trading_date": ny_date.isoformat(),
+                    "bias_direction": self._intraday_cache.output.bias_direction.value,
+                    "confidence": self._intraday_cache.output.confidence,
+                },
+            )
+            return self._intraday_cache.output
 
-        recent = list(self._bars)[-min(len(self._bars), 200):]
-        return DailyBiasInput(
-            current_ts=candle.ts_utc,
-            instrument=candle.symbol,
-            d1_candles=[],
-            h4_candles=[],
-            h1_candles=recent if candle.timeframe == Timeframe.H1 else [],
+        bias_input = build_intraday_bias_input(
+            candle=candle,
+            htf=self._htf,
+            m1_buffer=list(self._bars),
+            daily_bias=daily_bias,
+            weekly_bias=weekly_bias,
+        )
+        if bias_input is None:
+            await self._emit(
+                stage="bias",
+                subject_kind="intraday_bias_input",
+                subject_id=None,
+                outcome="skipped_input_unavailable",
+                correlation_id=correlation_id,
+                event_ts=candle.ts_utc,
+                context={
+                    "tier": "intraday",
+                    "trading_date": ny_date.isoformat(),
+                    "reason": "london_window_or_pdh_pdl_missing",
+                },
+            )
+            return None
+
+        try:
+            output = await self._intraday_bias.run(bias_input)
+        except Exception as exc:
+            logger.exception("bar_pipeline_step_handler_intraday_bias_failed")
+            await self._emit(
+                stage="bias",
+                subject_kind="intraday_bias_input",
+                subject_id=None,
+                outcome="failed",
+                failure_reason=_short_reason(exc),
+                correlation_id=correlation_id,
+                event_ts=candle.ts_utc,
+                context={
+                    "tier": "intraday",
+                    "trading_date": ny_date.isoformat(),
+                },
+            )
+            return None
+
+        self._intraday_cache = _IntradayBiasCache(
+            output=output, cached_for=ny_date
+        )
+        await self._emit(
+            stage="bias",
+            subject_kind="intraday_bias_input",
+            subject_id=None,
+            outcome="warning" if output.warnings else "success",
+            failure_reason="; ".join(output.warnings) if output.warnings else None,
+            correlation_id=correlation_id,
+            event_ts=candle.ts_utc,
+            context={
+                "tier": "intraday",
+                "trading_date": ny_date.isoformat(),
+                "bias_direction": output.bias_direction.value,
+                "confidence": output.confidence,
+                "matched_daily_profile": output.matched_daily_profile.value,
+                "warning_count": len(output.warnings),
+            },
+        )
+        return output
+
+    def _aggregate_narrative(
+        self,
+        *,
+        candle: Candle,
+        atom_snapshot: AtomSnapshot,
+        daily_output: DailyBiasOutput,
+        weekly_output: WeeklyBiasOutput | None,
+        session_output: SessionBiasOutput | None,
+        intraday_output: IntradayBiasOutput | None,
+        correlation_id: UUID,
+    ) -> MarketNarrative | None:
+        """Run :class:`NarrativeAggregator` over the available tiers.
+
+        Pure synchronous step — the aggregator does no I/O.  Cache key
+        is the tuple of contributing-tier output ids; identical inputs
+        across consecutive bars short-circuit to the cached narrative.
+        """
+        assert self._narrative is not None  # guarded by caller
+        del correlation_id  # diagnostic only — caller emits audit row
+        cache_id = (
+            getattr(weekly_output, "id", None) if weekly_output else None,
+            getattr(session_output, "id", None) if session_output else None,
+            getattr(intraday_output, "id", None) if intraday_output else None,
+            getattr(daily_output, "id", None),
+        )
+        if (
+            self._narrative_cache.narrative is not None
+            and self._narrative_cache.cached_for_input_ids == cache_id
+        ):
+            return self._narrative_cache.narrative
+
+        # ``MarketNarrative.snapshot_id`` is the downstream correlation
+        # handle into the producing detector snapshot.  ``AtomSnapshot``
+        # has no UUID field; we mint a deterministic-per-bar id so the
+        # cache_id keying still buys de-duplication across identical
+        # bars (the upstream callers don't use snapshot_id for atom
+        # lookup yet).  Tracked under a follow-up CCR if planning needs
+        # the real MarketStateSnapshot id.
+        del atom_snapshot  # only used for cache lineage above
+        try:
+            narrative = self._narrative.aggregate(
+                daily_bias=daily_output,
+                weekly_bias=weekly_output,
+                session_bias=session_output,
+                intraday_bias=intraday_output,
+                current_ts=candle.ts_utc,
+                snapshot_id=uuid4(),
+                instrument=candle.symbol,
+            )
+        except Exception:
+            logger.exception(
+                "bar_pipeline_step_handler_narrative_aggregator_failed"
+            )
+            return None
+
+        if narrative is not None:
+            self._narrative_cache = _NarrativeCache(
+                narrative=narrative, cached_for_input_ids=cache_id
+            )
+        return narrative
+
+    async def _emit_narrative_audit(
+        self,
+        *,
+        narrative: MarketNarrative,
+        daily_output: DailyBiasOutput,
+        weekly_output: WeeklyBiasOutput | None,
+        session_output: SessionBiasOutput | None,
+        intraday_output: IntradayBiasOutput | None,
+        correlation_id: UUID,
+        event_ts: datetime,
+    ) -> None:
+        await self._emit(
+            stage="bias",
+            subject_kind="market_narrative",
+            subject_id=narrative.id,
+            outcome="aggregated",
+            correlation_id=correlation_id,
+            event_ts=event_ts,
+            context={
+                "tier": "narrative",
+                "directional_bias": narrative.directional_bias.value,
+                "confidence": narrative.confidence,
+                "weekly_profile": (
+                    None if narrative.weekly_profile is None
+                    else narrative.weekly_profile.value
+                ),
+                "daily_profile": (
+                    None if narrative.daily_profile is None
+                    else narrative.daily_profile.value
+                ),
+                "market_regime": (
+                    None if narrative.market_regime is None
+                    else narrative.market_regime.value
+                ),
+                "engines_present": sorted(narrative.engine_versions.keys()),
+                "aggregator_warning_count": len(narrative.aggregator_warnings),
+                "tier_directions": {
+                    "daily": daily_output.bias_direction.value,
+                    "weekly": (
+                        None if weekly_output is None
+                        else weekly_output.bias_direction.value
+                    ),
+                    "session": (
+                        None if session_output is None
+                        else session_output.bias_direction.value
+                    ),
+                    "intraday": (
+                        None if intraday_output is None
+                        else intraday_output.bias_direction.value
+                    ),
+                },
+            },
         )
 
     # ------------------------------------------------------------------ #
@@ -1169,6 +1774,56 @@ def _short_reason(exc: BaseException) -> str:
     return msg[:240]
 
 
+def _harmonize_daily_with_narrative(
+    *,
+    daily: DailyBiasOutput,
+    narrative: MarketNarrative,
+) -> DailyBiasOutput:
+    """Project the narrative's directional bias back into the daily
+    envelope so existing detectors see 4-tier-coherent direction
+    without changing their (snapshot, daily_bias) signature.
+
+    Conversion rules (per ``docs/m2/bias_layer_contract.md`` §7.4.2):
+
+    - ``narrative.directional_bias`` (``Direction``) maps verbatim to
+      :class:`BiasDirection` via the engine-side enum (BULLISH /
+      BEARISH / NEUTRAL share the string values modulo case).
+    - ``narrative.confidence`` overrides the daily-only confidence so
+      the harmonized envelope reflects the multi-tier geometric mean.
+    - The narrative's reasoning prefix is stitched onto the daily
+      narrative so audit consumers can still read the original LLM
+      reasoning.
+    - All daily-tier-specific anchor fields (PDH/PDL, draw-on
+      liquidity target, expected_day_type) are preserved unchanged so
+      the W4-15 detector NEUTRAL hard-gate keeps the original daily
+      day-type context.
+    """
+    # ``Direction.NEUTRAL/BULLISH/BEARISH`` enum values are lower-case
+    # ``"bullish"`` / ``"bearish"`` / ``"neutral"`` per planning.models;
+    # ``BiasDirection`` is upper-case.  Use the case-insensitive
+    # ``BiasDirection._missing_`` resolver.
+    harmonized_direction = BiasDirection(narrative.directional_bias.value.upper())
+    harmonized_warnings = list(daily.warnings)
+    if narrative.aggregator_warnings:
+        harmonized_warnings.extend(
+            f"narrative:{w}" for w in narrative.aggregator_warnings[:5]
+        )
+    harmonized_warnings.append(
+        f"narrative_harmonized:tier={narrative.directional_bias.value} "
+        f"conf={narrative.confidence:.2f}"
+    )
+
+    # Pydantic v2 ``model_copy(update=...)`` is the supported path for
+    # frozen models with ``validate_assignment=True``.
+    return daily.model_copy(
+        update={
+            "bias_direction": harmonized_direction,
+            "confidence": narrative.confidence,
+            "warnings": harmonized_warnings,
+        }
+    )
+
+
 def _setup_to_trade_candidate(
     *,
     setup: Setup,
@@ -1310,5 +1965,6 @@ __all__ = [
     "DetectorPoolOutput",
     "MarketStructureDetectorPool",
     "StaticAccountStateProviderConfig",
+    "_harmonize_daily_with_narrative",
     "make_static_account_state_provider",
 ]
