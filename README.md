@@ -47,4 +47,4 @@ python -m ict_trader
 
 ## License
 
-Private, not for public distribution.
+MIT (project code). Some Pine-derived detectors inherit CC BY-NC-SA 4.0 — see `docs/LICENSE_TRACKING.md`.
